@@ -55,7 +55,7 @@ const device = (now: number, d: Partial<Device> & Pick<Device, "id" | "name">): 
   os: "linux",
   syncthingId: `${d.id.toUpperCase()}-SYNCTHING-ID`,
   agentVersion: "0.1.0",
-  syncthingVersion: "v2.1.7",
+  syncthingVersion: "v2.2.0",
   approved: true,
   createdAt: now - 30 * DAY,
   lastSeen: now,

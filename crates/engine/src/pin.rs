@@ -1,10 +1,10 @@
 //! The one Syncthing version agent, hub and tests run with.
 //!
 //! Checksums from `sha256sum.txt.asc` of the GitHub release
-//! (<https://github.com/syncthing/syncthing/releases/tag/v2.1.7>). Raising the version means
+//! (<https://github.com/syncthing/syncthing/releases/tag/v2.2.0>). Raising the version means
 //! updating all of them and running the integration tests.
 
-pub const SYNCTHING_VERSION: &str = "v2.1.7";
+pub const SYNCTHING_VERSION: &str = "v2.2.0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ArchiveKind {
@@ -24,12 +24,12 @@ pub struct Asset {
 }
 
 impl Asset {
-    /// `syncthing-linux-amd64-v2.1.7`
+    /// `syncthing-linux-amd64-v2.2.0`
     pub fn dir_name(&self) -> String {
         format!("{}-{SYNCTHING_VERSION}", self.stem)
     }
 
-    /// `syncthing-linux-amd64-v2.1.7.tar.gz`
+    /// `syncthing-linux-amd64-v2.2.0.tar.gz`
     pub fn file_name(&self) -> String {
         let ext = match self.kind {
             ArchiveKind::TarGz => "tar.gz",
@@ -66,27 +66,27 @@ pub fn asset_for(os: &str, arch: &str) -> Option<Asset> {
         ("linux", "x86_64") => asset(
             "syncthing-linux-amd64",
             TarGz,
-            "2edc416e7ed136b7c858ed5f3f02a3b8316589605e54c380228ceea7acbf0142",
+            "7482a95771c7ac7adf1b59dd1c471ca11ab54387c35557a209d09a7b363dcda4",
         ),
         ("linux", "aarch64") => asset(
             "syncthing-linux-arm64",
             TarGz,
-            "48e456690cd2b97e7d26b02b5ac35f62a3b36172267b144cfeaf02c993ab955c",
+            "b318c3e4952685cc339587a5039a704e5f6c74fe39dd734b5623306f83ae4a36",
         ),
         ("macos", "x86_64" | "aarch64") => asset(
             "syncthing-macos-universal",
             Zip,
-            "a98fb709c79412e5586c81a1586bfb256b6e5a97b067ddf7447155bcdf6aac3f",
+            "1bba6d628e0a5598aa24422ab9ccd0045f2bbfdd136468995991848085e3ea08",
         ),
         ("windows", "x86_64") => asset(
             "syncthing-windows-amd64",
             Zip,
-            "3ce7da770f546a8d02b65b2e7ee31f2a3b8b7c3f990ede045590cca4172ecfe1",
+            "b1d231de3656f3f0160f0cac88c6652da8e568827971a7b418b2c07de3184315",
         ),
         ("windows", "aarch64") => asset(
             "syncthing-windows-arm64",
             Zip,
-            "d535ffd611b3af223de64bc5dfc60c378881eb13d5c8ecb1431b7407094c15ff",
+            "d33583e0184a0fbbd0756985f8c521fb488c0a3edacebc0b54ae1e9d0a3e7647",
         ),
         _ => return None,
     };
@@ -102,7 +102,7 @@ mod tests {
         let asset = asset_for("linux", "x86_64").unwrap();
         assert_eq!(
             asset.url(),
-            "https://github.com/syncthing/syncthing/releases/download/v2.1.7/syncthing-linux-amd64-v2.1.7.tar.gz"
+            "https://github.com/syncthing/syncthing/releases/download/v2.2.0/syncthing-linux-amd64-v2.2.0.tar.gz"
         );
         assert_eq!(asset.binary, "syncthing");
     }
@@ -110,7 +110,7 @@ mod tests {
     #[test]
     fn windows_is_a_zip_with_an_exe() {
         let asset = asset_for("windows", "x86_64").unwrap();
-        assert_eq!(asset.file_name(), "syncthing-windows-amd64-v2.1.7.zip");
+        assert_eq!(asset.file_name(), "syncthing-windows-amd64-v2.2.0.zip");
         assert_eq!(asset.binary, "syncthing.exe");
     }
 
