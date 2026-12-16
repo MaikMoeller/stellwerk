@@ -32,6 +32,10 @@ on:
       - "web/**"
       - "package.json"
       - "bun.lock"
+  # The commit with new screenshots comes from the GITHUB_TOKEN and starts no on: push
+  workflow_run:
+    workflows: [Update screenshots]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -46,6 +50,12 @@ concurrency:
 
 jobs:
   build:
+    # After screenshots only if that run succeeded and did not come from a pull request (workflow_run
+    # matches by name, which a workflow from a fork can carry too)
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event != 'pull_request' &&
+      github.event.workflow_run.event != 'pull_request_target')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

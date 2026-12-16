@@ -10,7 +10,7 @@ Before every push, run the same checks as the CI; the commands are in the skill 
 - **The docs in `docs/`** that describe the behavior, in the same pull request, short and written for people; steps for agents belong in a skill, the internals of a script in its comments. The README, when a feature users see is added, changes or goes away.
 - **Changes to the look** come with screenshots before and after in the description; take the “before” images before the first change.
 - **Which tests:** unit tests for pure functions such as the reconciler and the derivation of the desired state, integration tests in `crates/*/tests` against the pinned Syncthing, Vitest for UI logic, Playwright in `e2e/` for what someone does in the UI.
-- **Images in `docs/`** after a change to the look: **Actions → Update screenshots → Run workflow**, then look at the new images.
+- **Images in `docs/`** after a change to the look: they follow with the next release; for the pull request **Actions → Update screenshots → Run workflow**, then look at the new images.
 - **UI texts** come from `web/messages/de.json` and `en.json` (Paraglide, German is the base language); a new key goes into both. Singular and plural are separate keys (`…_one`/`…_other`), picked with `byCount`. The inlang plugin is loaded from `node_modules`, not from a CDN.
 - **UI and server:** `web/` talks to the server only through `web/src/api/types.ts` (Zod schemas mirroring `crates/zentrale/src/api`); both change together. The demo data in `web/src/demo/` (for `bun run dev:demo`, E2E tests and screenshots) follows along.
 

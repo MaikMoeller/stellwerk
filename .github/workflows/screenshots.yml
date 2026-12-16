@@ -1,10 +1,19 @@
 name: Update screenshots
 
+# After each successful release, but only if something the pictures show changed since the last ones
+# (only-if-changed); otherwise the run ends after seconds without a commit. By hand it always takes them.
 on:
   workflow_dispatch:
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
 
 jobs:
   screenshots:
+    # workflow_run matches by name, which a workflow from a fork can carry too: never after a pull request
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.event != 'pull_request_target')
     uses: firsttris/workflows/.github/workflows/screenshots.yml@v1
     with:
       command: bun run screenshots
@@ -12,5 +21,11 @@ jobs:
       install: npm install --global "bun@$(node -p "require('./package.json').packageManager.split('@')[1]")" && bun install --frozen-lockfile
       lockfile: bun.lock
       paths: docs/*.png
+      # What the pictures show: the web app, the demo data of the engine, the e2e screenshots, the social preview
+      only-if-changed: |
+        web
+        crates
+        e2e
+        scripts/social-preview
     permissions:
       contents: write
