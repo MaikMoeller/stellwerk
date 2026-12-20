@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 use stellwerk_agent::discover::discover;
 use stellwerk_agent::service::{self, Service};
-use stellwerk_agent::{Network, Options, default_data_dir, run_until_stopped};
+use stellwerk_agent::{Network, Options, default_data_dir, run_until_stopped, tray_wanted};
 
 /// How long `join` listens for a Zentrale in the LAN.
 const DISCOVERY_TIME: std::time::Duration = std::time::Duration::from_secs(4);
@@ -100,6 +100,7 @@ async fn main() -> anyhow::Result<()> {
                 syncthing_binary: syncthing,
                 network: Network::Lan,
                 name,
+                tray: tray_wanted(std::env::var("STELLWERK_TRAY").ok().as_deref()),
             };
             run_until_stopped(options).await
         }

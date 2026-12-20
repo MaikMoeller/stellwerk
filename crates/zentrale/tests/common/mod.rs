@@ -89,6 +89,7 @@ pub async fn start_agent(data_dir: PathBuf) -> Agent {
         syncthing_binary: Some(syncthing_binary().await),
         network: Network::Isolated,
         name,
+        tray: false,
     };
     let (stop, stopped) = oneshot::channel::<()>();
     let task = tokio::spawn(stellwerk_agent::run(options, async {

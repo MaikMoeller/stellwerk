@@ -311,3 +311,32 @@ browsed; an agent older than v0.1.10 does not answer a search.
   or removes folders. It never deletes files. A folder set to **Off** is no longer synced, and its
   files stay on the disk.
 - The devices keep no versions themselves; the server does that.
+
+### The tray icon on Linux { #tray-icon }
+
+On Linux the agent shows an icon in the panel's tray (system tray, notification area): a rounded
+square in the color of its state.
+
+| Icon | |
+|---|---|
+| green with a check | connected to the server, every folder in sync |
+| blue with the two arrows | connected, a folder is syncing or still has files to fetch |
+| grey with a dash | not connected yet, or the server is not reachable and the agent keeps trying |
+| orange with three dots | the device waits for approval on the server; the tooltip shows its fingerprint |
+| red with `!` | the server turned the agent away, a folder has an error or files that failed to sync, or applying the configuration failed |
+
+An orange or red icon asks the panel for attention; the tooltip says which folder and why. The
+menu opens the server's web UI, lists each error and each folder with its state, and shows the
+device name and the agent's version. The device name is the one the agent suggests (the hostname);
+if you renamed the device in the UI, the menu still shows the hostname. The texts are in German if
+the session's language is German, otherwise in English.
+
+The icon appears when the agent runs as your user with a session bus, which is what
+`stellwerk-agent service install` sets up: a systemd user service. It needs a
+panel that shows StatusNotifierItems: KDE Plasma does; GNOME needs the AppIndicator extension
+(Ubuntu has it switched on). If the service starts before you log in (lingering), the icon appears
+when the panel starts, and again after the panel restarts. Without such a panel, or if you run the
+agent as a system service of your own (it has no session bus), there is no icon and the agent works
+without it. To leave it out, add `Environment=STELLWERK_TRAY=0` with
+`systemctl --user edit stellwerk-agent` and restart the service. macOS and Windows have no icon
+yet.

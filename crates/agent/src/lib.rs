@@ -11,12 +11,15 @@ pub mod run;
 pub mod search;
 pub mod service;
 pub mod session;
+pub mod status;
+#[cfg(target_os = "linux")]
+pub mod tray;
 pub mod update;
 
 use anyhow::Context;
 
 pub use config::AgentConfig;
-pub use run::{Network, Options, run};
+pub use run::{Network, Options, run, tray_wanted};
 
 /// The data directory when none is given: `~/.local/share/stellwerk-agent` on Linux, the
 /// platform's local application data elsewhere.

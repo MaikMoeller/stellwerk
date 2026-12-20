@@ -12,7 +12,7 @@ too.
 |---|---|
 | `crates/protocol` | the messages between agent and server and the desired state; knows devices, folders, modes and paths, not Syncthing |
 | `crates/engine` | everything around Syncthing: the pinned version, download, start, REST client, reconciler, monitor, conflict and version files |
-| `crates/agent` | `stellwerk-agent`: pairing, the connection to the server, the background service; `src/bin/background.rs` is the Windows program without a console |
+| `crates/agent` | `stellwerk-agent`: pairing, the connection to the server, the background service, the tray icon on Linux; `src/bin/background.rs` is the Windows program without a console |
 | `crates/zentrale` | `stellwerk`: the Stellwerk server — axum server, SQLite store with migrations, derivation of the desired state, hub, live status, pairing, mDNS, the embedded UI |
 | `web/` | the web UI: React (built with the TanStack Redact runtime), TanStack Router and Query, Tailwind, Paraglide; `src/demo/` contains the demo data |
 | `e2e/` | Playwright tests and the screenshots, against the UI in demo mode |
@@ -79,7 +79,7 @@ Two agents on one machine need two data directories. Never start a test Syncthin
 
 | Command | What runs |
 |---|---|
-| `cargo test` | each crate's unit tests and the integration tests in `crates/*/tests` against real Syncthing instances (the pinned version is downloaded once to `.syncthing-cache/`) |
+| `cargo test` | each crate's unit tests and the integration tests in `crates/*/tests` against real Syncthing instances (the pinned version is downloaded once to `.syncthing-cache/`); on Linux also the tray icon on a private session bus (`crates/agent/tests/tray.rs`, needs `dbus-daemon`, skipped without it outside CI) |
 | `bun run --filter web check` | Biome, `tsc --noEmit`, Vitest, `vite build` |
 | `bun checks` | files over 400 lines, the UI texts, import cycles between modules (the folders of `web/src`), `let` outside tests and that `e2e/tests/accessibility.spec.ts` opens every page of the router, with the [checks from firsttris/workflows](https://github.com/firsttris/workflows#checks) and `checks.json`; older large files, texts and `let` are listed in `.checks/` and may only shrink. `bun checks pr` gives hints on the branch, such as a function that is new or has grown past 80 lines |
 | `bun run e2e` | Playwright against the demo build, runner and Vite on Bun (`bun --bun playwright test`), with axe on every page in light and dark and every page at 375 px without sideways scrolling; `PW_CHROMIUM=/path/to/chrome` outside the Playwright image, `PW_PORT` if 4173 is taken |

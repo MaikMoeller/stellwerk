@@ -40,6 +40,8 @@ async fn main() -> anyhow::Result<()> {
         syncthing_binary: None,
         network: Network::Lan,
         name: None,
+        // Das Tray-Icon gibt es nur unter Linux; dieses Programm läuft unter Windows.
+        tray: false,
     };
     let result = run_until_stopped(options).await;
     if let Err(err) = &result {

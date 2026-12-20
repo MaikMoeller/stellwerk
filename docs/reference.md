@@ -54,6 +54,7 @@ stellwerk-agent service uninstall            stop and remove the background serv
 | `--ca-sha256 FINGERPRINT` | `join` | the server is behind a private CA with this SHA-256 fingerprint: fetch the CA from `/ca.crt`, keep it if the fingerprint matches, and trust it for the server from then on |
 | `--name NAME` | `run` | the device name suggested to the server when pairing; the hostname by default. Only for `run` in the foreground: the service always suggests the hostname. You rename the device later in the UI |
 | `--syncthing PATH` (`STELLWERK_SYNCTHING`) | `run` | use this Syncthing binary instead of downloading the pinned one |
+| `STELLWERK_TRAY` | `run` | `0` leaves out the [tray icon](user-guide.md#tray-icon) on Linux |
 
 `join` creates the device's Ed25519 key, stores it with the server and code in `agent.json` and
 shows the key's fingerprint; with `--ca-sha256` it also stores the server's CA there. Running `join`

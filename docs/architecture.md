@@ -366,6 +366,17 @@ every second, and wait until the agent has exited before they remove or replace 
 file older than the agent's start is ignored, so a leftover from an interrupted uninstall cannot
 stop a new agent.
 
+**Tray icon** (`crates/agent/src/status.rs`, `tray/`, Linux only): `status.rs` holds what the
+agent knows beyond Syncthing's snapshot (the connection to the server, the folder names from the
+desired state, the errors of the last apply), written by `run.rs` and `session.rs` into a `watch`
+channel. `tray/` reads it together with the monitor's snapshot, only on change, and shows it as a
+StatusNotifierItem with a dbusmenu, directly on zbus: `view.rs` is the pure part, `icon.rs` draws
+the pixmaps, `watcher.rs` registers with the panel whenever `org.kde.StatusNotifierWatcher`
+appears on the session bus (`NameOwnerChanged`, no polling). The item has no `Activate` method,
+since GNOME's AppIndicator extension and Plasma before 6.4 handle a menu-only item badly otherwise.
+Without a session bus or a panel the task ends or waits, and the agent runs without it. The agent's
+tasks (monitor, tray) live in a `JoinSet` and end with it.
+
 ## Engine { #engine }
 
 | Module | Does |

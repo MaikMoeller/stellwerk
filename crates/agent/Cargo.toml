@@ -44,6 +44,11 @@ tokio-tungstenite.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 
+# Das Tray-Icon (StatusNotifierItem und dbusmenu) direkt auf zbus: ksni setzt dasselbe um, ist in
+# seinen Releases aber noch auf zbus 5. Nur unter Linux, wo es diese Protokolle gibt.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "6", default-features = false, features = ["default-rt", "proxy", "service"] }
+
 [dev-dependencies]
 rcgen.workspace = true
 tempfile.workspace = true
