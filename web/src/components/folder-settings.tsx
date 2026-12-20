@@ -6,6 +6,7 @@ import { api } from "../backend";
 import { refresh } from "../backend/queries";
 import { errorMessage } from "../lib/errors";
 import { m } from "../paraglide/messages.js";
+import { ProtonTemplate } from "./proton-template";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { Field, Input } from "./ui/input";
@@ -70,6 +71,11 @@ export function FolderSettings({ folder }: { folder: Folder }) {
       </Card>
       <Card className="flex flex-col gap-3 p-5">
         <h2 className="text-base font-semibold">{m.settings_ignore()}</h2>
+        <ProtonTemplate
+          folderId={folder.id}
+          lines={ignoreLines}
+          onApply={(lines) => setIgnores(lines.join("\n"))}
+        />
         <Field label={m.settings_ignore_label()}>
           {(id) => (
             <textarea

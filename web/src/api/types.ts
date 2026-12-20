@@ -192,6 +192,9 @@ export const fileVersionsSchema = z.object({
 });
 export type FileVersions = z.infer<typeof fileVersionsSchema>;
 
+/** Proton-Prefixe in einem Ordner auf dem Hub. */
+export const protonPrefixesSchema = z.array(z.string());
+
 /** A directory on a device, for the folder picker; the agent lists it on request. */
 export const directorySchema = z.object({
   path: z.string(),
@@ -257,6 +260,8 @@ export type Api = {
   conflictContent(folderId: string, path: string): Promise<ConflictContent>;
   resolveConflict(folderId: string, path: string, keep: Keep): Promise<void>;
   versions(folderId: string): Promise<FileVersions[]>;
+  /** Proton-Prefixe im Ordner auf dem Hub, relativ mit `/`. */
+  protonPrefixes(folderId: string): Promise<string[]>;
   restoreVersion(folderId: string, path: string, versionTime: string): Promise<void>;
   tokens(): Promise<ApiToken[]>;
   createToken(name: string, scope: TokenScope): Promise<CreatedToken>;

@@ -36,6 +36,10 @@ pub fn router() -> Router<App> {
         )
         .route("/api/folders/{id}/versions", get(routes::versions))
         .route(
+            "/api/folders/{id}/proton-prefixes",
+            get(routes::proton_prefixes),
+        )
+        .route(
             "/api/folders/{id}/versions/restore",
             post(routes::restore_version),
         )

@@ -15,6 +15,7 @@ pub mod live;
 pub mod mcp;
 pub mod model;
 pub mod pairing;
+pub mod proton;
 pub mod server;
 pub mod store;
 pub mod waiting;

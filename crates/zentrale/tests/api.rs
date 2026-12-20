@@ -14,12 +14,17 @@ use tower::ServiceExt;
 const PASSWORD: &str = "a long admin password";
 
 async fn app() -> (Router, App, tempfile::TempDir) {
+    app_with_folders_in("/data/folders").await
+}
+
+/// Wie [`app`], der Hub hält seine Ordner in `folders_dir`.
+async fn app_with_folders_in(folders_dir: &str) -> (Router, App, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("stellwerk.db")).await.unwrap();
     let hub = Hub {
         syncthing_id: "HUB".into(),
         address: "tcp://hub:22001".into(),
-        folders_dir: "/data/folders".into(),
+        folders_dir: folders_dir.into(),
     };
     // No Syncthing behind it: the endpoints tested here do not reach the hub.
     let client = stellwerk_engine::Client::new("http://127.0.0.1:9".parse().unwrap(), "none");
@@ -264,6 +269,41 @@ async fn folders_drafts_and_pairing_codes() {
     assert_eq!(status, StatusCode::NO_CONTENT);
     let (_, overview) = browser.send(&router, "GET", "/api/overview", None).await;
     assert_eq!(overview["folders"], json!([]));
+}
+
+#[tokio::test]
+async fn names_the_proton_prefixes_of_a_folder_on_the_hub() {
+    let folders = tempfile::tempdir().unwrap();
+    let (router, app, _dir) = app_with_folders_in(folders.path().to_str().unwrap()).await;
+    let mut browser = logged_in(&router, &app).await;
+    let (_, folder) = browser
+        .send(
+            &router,
+            "POST",
+            "/api/folders",
+            Some(json!({ "label": "Spiel" })),
+        )
+        .await;
+    let id = folder["id"].as_str().unwrap();
+    let uri = format!("/api/folders/{id}/proton-prefixes");
+
+    let (status, none) = browser.send(&router, "GET", &uri, None).await;
+    assert_eq!(status, StatusCode::OK, "noch nichts auf dem Hub");
+    assert_eq!(none, json!([]));
+
+    let prefix = folders
+        .path()
+        .join(folder["syncthingFolderId"].as_str().unwrap())
+        .join("prefix");
+    std::fs::create_dir_all(prefix.join("drive_c")).unwrap();
+    std::fs::write(prefix.join("system.reg"), "WINE REGISTRY Version 2\n").unwrap();
+    let (_, found) = browser.send(&router, "GET", &uri, None).await;
+    assert_eq!(found, json!(["prefix"]));
+
+    let (status, _) = browser
+        .send(&router, "GET", "/api/folders/nope/proton-prefixes", None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
 #[tokio::test]

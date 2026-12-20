@@ -174,6 +174,7 @@ and a request with a token gets `403` there. A new password revokes every token.
 | `POST /api/waiting/{fingerprint}/approve`, `…/reject` | decide on a device waiting in the LAN | |
 | `GET /api/folders/{id}/conflicts/content`, `POST …/conflicts/resolve` | both sides of a conflict, resolve it | |
 | `GET /api/folders/{id}/versions`, `POST …/versions/restore` | versions on the hub, restore one | |
+| `GET /api/folders/{id}/proton-prefixes` | Proton prefixes in the folder on the hub, for the ignore template ([User guide](user-guide.md#settings-rename-ignore-patterns-remove)) | R |
 | `GET /api/events` | activity log | R |
 | `GET /api/status` | live status of devices and hub | R |
 | `GET /api/ws` | WebSocket with one `update` per change: revision, devices online, live status | |

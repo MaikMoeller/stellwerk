@@ -212,6 +212,13 @@ get the restored file with the next sync.
     ```
 
     Ignored files are not deleted where they are; they are just no longer synced.
+- **Template: game (Proton)** appears above the patterns when the server finds a Proton prefix in
+  the folder (a directory with `drive_c/` and `system.reg`). The prefix holds the game's
+  settings, drivers and shader cache for the device that created it, so a PC's resolution or
+  frame limit would otherwise end up on a Steam Deck. The template ignores the prefix and keeps
+  the save games in it: Unreal Engine's `AppData/Local/*/Saved/SaveGames` and `Saved Games`. A game
+  that saves elsewhere needs one more `!` line before the prefix's line. The template only fills
+  in the field; **Save patterns** applies it.
 - **Exclusions from other programs** don't show up here: a program on a device that transfers some
   files itself (for example [Spielstand](https://github.com/firsttris/spielstand) with save games)
   asks the agent on that device to leave exactly those files alone

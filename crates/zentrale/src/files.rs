@@ -97,6 +97,12 @@ fn root(app: &App, folder: &Folder) -> PathBuf {
     PathBuf::from(hub_path(app.hub(), &folder.syncthing_folder_id))
 }
 
+/// Wo der Hub den Ordner `folder_id` hält.
+pub async fn hub_root(app: &App, folder_id: &str) -> Result<PathBuf> {
+    let config = app.store().config().await?;
+    Ok(root(app, folder(&config, folder_id)?))
+}
+
 /// Searches every folder on the hub now; new conflicts go into the activity feed.
 pub async fn scan(app: &App) -> Result<()> {
     let config = app.store().config().await?;

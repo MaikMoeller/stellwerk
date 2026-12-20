@@ -16,6 +16,7 @@ use crate::app::App;
 use crate::files::{self, ConflictContent, FileVersions};
 use crate::model::{Device, DeviceKind, Folder, Share};
 use crate::pairing::{CODE_LIFETIME_SECS, code_hash, new_code};
+use crate::proton;
 use crate::store::{DeviceUpdate, Event, ShareChange, now};
 use crate::waiting::Decision;
 
@@ -399,6 +400,15 @@ pub async fn versions(
     Path(id): Path<String>,
 ) -> ApiResult<Json<Vec<FileVersions>>> {
     Ok(Json(files::versions(&app, &id).await?))
+}
+
+/// Die Proton-Prefixe im Ordner auf dem Hub, für die Vorlage „Spiel (Proton)“ bei den Mustern.
+pub async fn proton_prefixes(
+    State(app): State<App>,
+    _: Reader,
+    Path(id): Path<String>,
+) -> ApiResult<Json<Vec<String>>> {
+    Ok(Json(proton::prefixes(&app, &id).await?))
 }
 
 #[derive(Debug, Deserialize)]

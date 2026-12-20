@@ -14,6 +14,7 @@ import {
   folderSchema,
   liveSchema,
   overviewSchema,
+  protonPrefixesSchema,
   revisionSchema,
   type Session,
   sessionSchema,
@@ -39,11 +40,52 @@ function errorText(json: unknown): string | undefined {
     : undefined;
 }
 
+type Request = (method: string, path: string, body?: unknown) => Promise<unknown>;
+
+const parsed =
+  <T>(schema: z.ZodType<T>) =>
+  (json: unknown): T =>
+    schema.parse(json);
+
+/** Konflikte, Versionen und Prefixe: alles, was die Zentrale in einem Ordner auf dem Hub liest. */
+const folderFilesApi = (
+  request: Request,
+): Pick<
+  Api,
+  "conflictContent" | "resolveConflict" | "versions" | "protonPrefixes" | "restoreVersion"
+> => ({
+  conflictContent: (folderId, path) =>
+    request(
+      "GET",
+      `/api/folders/${encodeURIComponent(folderId)}/conflicts/content?path=${encodeURIComponent(path)}`,
+    ).then(parsed(conflictContentSchema)),
+  resolveConflict: async (folderId, path, keep) => {
+    await request("POST", `/api/folders/${encodeURIComponent(folderId)}/conflicts/resolve`, {
+      path,
+      keep,
+    });
+  },
+  versions: (folderId) =>
+    request("GET", `/api/folders/${encodeURIComponent(folderId)}/versions`).then(
+      parsed(fileVersionsSchema.array()),
+    ),
+  protonPrefixes: (folderId) =>
+    request("GET", `/api/folders/${encodeURIComponent(folderId)}/proton-prefixes`).then(
+      parsed(protonPrefixesSchema),
+    ),
+  restoreVersion: async (folderId, path, versionTime) => {
+    await request("POST", `/api/folders/${encodeURIComponent(folderId)}/versions/restore`, {
+      path,
+      versionTime,
+    });
+  },
+});
+
 /** The real Zentrale. Remembers the CSRF token from the session for every change. */
 export function httpApi(): Api {
   let csrfToken: string | undefined;
 
-  const request = async (method: string, path: string, body?: unknown): Promise<unknown> => {
+  const request: Request = async (method, path, body) => {
     const headers: Record<string, string> = {};
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (method !== "GET" && csrfToken) headers["X-CSRF-Token"] = csrfToken;
@@ -57,11 +99,6 @@ export function httpApi(): Api {
     if (!response.ok) throw new ApiError(response.status, errorText(json) ?? response.statusText);
     return json;
   };
-
-  const parsed =
-    <T>(schema: z.ZodType<T>) =>
-    (json: unknown): T =>
-      schema.parse(json);
 
   const remember = (session: Session): Session => {
     csrfToken = session.csrfToken;
@@ -109,27 +146,7 @@ export function httpApi(): Api {
       await request("POST", `/api/waiting/${encodeURIComponent(fingerprint)}/reject`);
     },
     status: () => request("GET", "/api/status").then(parsed(liveSchema)),
-    conflictContent: (folderId, path) =>
-      request(
-        "GET",
-        `/api/folders/${encodeURIComponent(folderId)}/conflicts/content?path=${encodeURIComponent(path)}`,
-      ).then(parsed(conflictContentSchema)),
-    resolveConflict: async (folderId, path, keep) => {
-      await request("POST", `/api/folders/${encodeURIComponent(folderId)}/conflicts/resolve`, {
-        path,
-        keep,
-      });
-    },
-    versions: (folderId) =>
-      request("GET", `/api/folders/${encodeURIComponent(folderId)}/versions`).then(
-        parsed(fileVersionsSchema.array()),
-      ),
-    restoreVersion: async (folderId, path, versionTime) => {
-      await request("POST", `/api/folders/${encodeURIComponent(folderId)}/versions/restore`, {
-        path,
-        versionTime,
-      });
-    },
+    ...folderFilesApi(request),
     events: (limit = 20) =>
       request("GET", `/api/events?limit=${limit}`).then(parsed(eventSchema.array())),
     tokens: () => request("GET", "/api/tokens").then(parsed(apiTokenSchema.array())),
