@@ -15,3 +15,24 @@ test("the sidebar stays put when switching between a long and a short page", asy
   await expect(page.getByRole("heading", { name: "Ordner", level: 1 })).toBeVisible();
   expect(await language.boundingBox()).toEqual(before);
 });
+
+test("a phone never scrolls sideways", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  for (const path of [
+    "/",
+    "/folders",
+    "/folders/projects",
+    "/devices",
+    "/conflicts",
+    "/tokens",
+    "/login",
+  ]) {
+    await page.goto(path);
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+    const [scroll, inner] = await page.evaluate(() => [
+      document.documentElement.scrollWidth,
+      window.innerWidth,
+    ]);
+    expect(scroll, path).toBeLessThanOrEqual(inner);
+  }
+});

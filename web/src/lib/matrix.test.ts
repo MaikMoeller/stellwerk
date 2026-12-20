@@ -4,6 +4,7 @@ import { demoState } from "../demo/fixtures";
 import {
   cellKey,
   cellMode,
+  cellName,
   cycleCell,
   type Draft,
   draftChanges,
@@ -92,5 +93,14 @@ describe("matrix draft", () => {
     expect(isWaiting(offline, 12)).toBe(true);
     expect(isWaiting(offline, 11)).toBe(false);
     expect(isWaiting({ ...online, appliedRev: 1 }, 12)).toBe(false);
+  });
+});
+
+describe("cellName", () => {
+  it("starts with what the cell shows, badge included, then the long form", () => {
+    expect(cellName("Photos", "laptop", "receiveOnly", "72 %")).toBe(
+      "Photos auf laptop: Empfangen 72 %, nur empfangen. Klicken zum Ändern.",
+    );
+    expect(cellName("Photos", "laptop", "off")).toBe("Photos auf laptop: Aus. Klicken zum Ändern.");
   });
 });

@@ -13,6 +13,7 @@ import {
   type CellMode,
   cellKey,
   cellMode,
+  cellName,
   cycleCell,
   type Draft,
   type DraftPaths,
@@ -20,7 +21,6 @@ import {
   isWaiting,
   matrixDevices,
   modeLabel,
-  modeLong,
   newShares,
   offlineChanges,
 } from "../lib/matrix";
@@ -357,11 +357,13 @@ function MatrixCell({
     !changed && !waiting && mode !== "off" && device.online && percent < 100
       ? Math.floor(percent)
       : undefined;
-  const label = m.matrix_cell_label({
-    folder: folder.label,
-    device: device.name,
-    mode: modeLong(mode),
-  });
+  const badge =
+    progress !== undefined
+      ? m.matrix_progress({ percent: progress })
+      : waiting
+        ? m.matrix_waiting()
+        : undefined;
+  const label = cellName(folder.label, device.name, mode, badge);
   return (
     <td className="border-l border-muted p-2">
       <button
@@ -376,7 +378,7 @@ function MatrixCell({
         )}
       >
         <ModeIcon mode={mode} />
-        <span>{modeLabel(mode)}</span>
+        <span>{modeLabel(mode)}</span>{" "}
         {progress !== undefined && (
           <span className="absolute -top-2 -right-1.5 rounded-full border border-info-border bg-background px-1.5 text-[10px] font-medium text-info-foreground tabular-nums dark:text-info-accent">
             {m.matrix_progress({ percent: progress })}

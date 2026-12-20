@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pairCommand } from "./pairing";
+import { pairCommand, updateCommand } from "./pairing";
 
 const enrollment = { code: "K7Q2-MX9P-41TZ", expiresAt: 0, version: "1.2.3", caSha256: null };
 const origin = "https://stellwerk.home";
@@ -25,6 +25,19 @@ describe("pairCommand", () => {
     );
     expect(pairCommand("windows", origin, withCa)).toMatch(
       new RegExp(`https://stellwerk.home K7Q2-MX9P-41TZ -CaSha256 ${ca}$`),
+    );
+  });
+});
+
+describe("updateCommand", () => {
+  it("runs the install script of the Zentrale's version without a code, which keeps the pairing", () => {
+    expect(updateCommand("linux", origin, "1.2.3")).toBe(
+      "curl -fsSL https://github.com/Speicherstadt/stellwerk/releases/download/v1.2.3/install.sh" +
+        " | sh -s -- https://stellwerk.home",
+    );
+    expect(updateCommand("windows", origin, "1.2.3")).toBe(
+      "& ([scriptblock]::Create((irm https://github.com/Speicherstadt/stellwerk/releases/download/v1.2.3/install.ps1)))" +
+        " https://stellwerk.home",
     );
   });
 });

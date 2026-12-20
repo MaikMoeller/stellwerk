@@ -51,14 +51,11 @@ whether the live connection to the server is up (**Server online**) or being re-
 
 ![The overview](screenshot.png)
 
-### The cards at the top { #die-karten-oben }
+### The status line { #die-karten-oben }
 
-| Card | Shows |
-|---|---|
-| **Devices** | how many devices are online; which device has been offline the longest |
-| **Folders** | how many folders there are, how many are in sync, syncing or have errors |
-| **On the server** | how much the hub holds, in bytes and files (versions come on top) |
-| **Configuration** | the current revision and how many devices have not applied it yet |
+Under the heading, one line sums up the state: how many devices are online, which one has been
+offline the longest, how many folders there are and how much the hub holds, the current revision
+and how many devices have not applied it yet.
 
 ### The matrix { #the-matrix }
 
@@ -80,26 +77,29 @@ A cell that brings a folder to a device for the first time asks below the draft 
 on the device?**: pick the folder there with the folder button or type a path. If the field stays
 empty, the path is `~/Stellwerk/<folder name>`. You can change it later on the folder page.
 
-### Needs attention { #braucht-aufmerksamkeit }
+### Needs you { #braucht-aufmerksamkeit }
 
-Things that might need you, most important first, each with a button to the place where you deal
-with it:
+Only what you have to settle, most important first, one row each with a button to the place where
+you deal with it. With nothing open, the card says **Nothing to do.**
 
-- **Conflict in …**: a file was changed on two devices at the same time
-  ([Conflicts](#conflicts)).
+- **… was changed on two devices at the same time**: a conflict ([Conflicts](#conflicts)).
 - **… is waiting for approval**: a device in the LAN wants to pair without a code
   ([Waiting devices](#waiting-devices)).
 - **Error in … on …**: Syncthing reports files it could not sync on a device, e.g. because a path
   is not writable.
-- **… offline for …**: with the number of changes waiting on the server for the device. This is
-  only for information; they are sent as soon as it is back.
 - **… never connected**: a device was created, but its agent never signed in.
+- **… has agent …, the server …** or, for several, **… agents are older than the server**: one
+  row for all of them; **Devices** updates them
+  ([Updating](installation.md#updating)).
+
+A device that is only offline is not listed: the changes for it wait on the server and are sent as
+soon as it is back.
 
 ### Activity { #aktivitat }
 
 What happened recently: devices paired, gone online and offline, files changed (“Laptop changed 18
 files in Projects”, counted over 30 seconds), conflicts found and resolved, versions restored, and
-errors.
+errors. Grouped by day; a time stands only where it changes.
 
 ### Live updates { #live-aktualisierung }
 
@@ -149,7 +149,7 @@ versions, and when they were last seen. Search by name and filter by online or o
 In the same network as the server, a device can pair without a code. `stellwerk-agent join`
 (without `--server` and without a code) finds the server via mDNS and shows the device's
 **fingerprint**, e.g. `9C41-07AB-E2D5-3F18`. As soon as its agent is running, it shows up under
-**Devices → Waiting devices** and under **Needs attention**.
+**Devices → Waiting devices** and under **Needs you**.
 
 **Approve** only if the fingerprint in the UI is the one the device showed: anyone in your network
 can ask to be paired. **Reject** turns it away until the server restarts. Waiting devices are kept

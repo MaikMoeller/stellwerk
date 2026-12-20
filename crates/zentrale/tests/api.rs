@@ -169,6 +169,7 @@ async fn login_needs_a_password_and_protects_everything_else() {
 }
 
 #[tokio::test]
+#[expect(clippy::too_many_lines, reason = "ein Szenario von Anfang bis Ende")]
 async fn folders_drafts_and_pairing_codes() {
     let (router, app, _dir) = app().await;
     app.store()

@@ -61,6 +61,10 @@ const LISTS_RETRY_MAX: Duration = Duration::from_secs(3600);
 
 /// Runs one connection until it closes. `status` is the monitor's latest snapshot, sent on
 /// connecting and on change.
+#[expect(
+    clippy::too_many_lines,
+    reason = "von vor der Regel; wird in einem eigenen Pull Request geteilt"
+)]
 pub async fn run(
     data_dir: &Path,
     config: &mut AgentConfig,

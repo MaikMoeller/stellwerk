@@ -61,7 +61,7 @@ The workflow “PR-Regeln” from the Werkbank checks every pull request, drafts
 | Function over the limit new or grown, old large file grows noticeably, docs page too long | Note |
 | Sensitive paths (`heikel`): merge only after the maintainer's “OK” | Note |
 | Pull request from outside: bring the self-review and an independent review | Note |
-| CI (`ci.yml`): `cargo fmt`, `cargo clippy -D warnings`, tests, web checks, E2E, `bun checks` (files over 400 lines, UI texts in code, cycles between modules, `let` outside tests) | Error |
+| CI (`ci.yml`): `cargo fmt`, `cargo clippy -D warnings` (also a function over 80 lines, `clippy.toml`), tests, web checks, E2E, `bun checks` (files over 400 lines, UI texts in code, cycles between modules, `let` outside tests, every page of the router in the axe test) | Error |
 
 Before the push, `bun <werkbank>/werkzeug/pr-regeln/pruefen.ts --titel "…" --beschreibung <file>` reports the same in under a second (skill `beitrag`).
 

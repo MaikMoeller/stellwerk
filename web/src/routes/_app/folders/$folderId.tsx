@@ -81,7 +81,8 @@ function FolderPage() {
       <div
         role="tablist"
         aria-label={m.folder_tabs()}
-        className="flex gap-1 border-b border-border"
+        // Scrolls sideways on a phone; the line is a shadow, so no tab hangs out of the box.
+        className="flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--border)]"
       >
         {TABS.map((t) => (
           <button
@@ -91,7 +92,7 @@ function FolderPage() {
             aria-selected={tab === t}
             onClick={() => setTab(t)}
             className={cn(
-              "-mb-px h-10 cursor-pointer border-b-2 px-3 text-sm",
+              "h-10 shrink-0 cursor-pointer border-b-2 px-3 text-sm whitespace-nowrap",
               tab === t ? "border-primary font-medium" : "border-transparent text-muted-foreground",
             )}
           >

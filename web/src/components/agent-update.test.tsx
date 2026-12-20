@@ -32,23 +32,34 @@ const show = (o: Overview, l: Live | undefined, d: Device) =>
 describe("AgentUpdate", () => {
   afterEach(() => vi.clearAllMocks());
 
-  it("links the manual steps where the docs have them", () => {
-    show(overview(), live(false), device());
-    expect(screen.getByRole("link").getAttribute("href")).toBe(
-      "https://speicherstadt.org/stellwerk/installation.html#updating",
-    );
+  it("shows an old agent the command that updates it by hand, for the Zentrale's version", () => {
+    show(overview("0.1.15"), live(false), device({ name: "steamdeck" }));
+    expect(
+      screen.getByText(
+        `curl -fsSL https://github.com/Speicherstadt/stellwerk/releases/download/v0.1.15/install.sh | sh -s -- ${window.location.origin}`,
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.getByRole("button", { name: "Update-Befehl für steamdeck kopieren" }),
+    ).toBeTruthy();
+  });
+
+  it("gives a Windows agent the PowerShell command", () => {
+    show(overview("0.1.15"), live(false), device({ os: "windows" }));
+    expect(screen.getByText(/install\.ps1/)).toBeTruthy();
+    expect(screen.getByText(/In PowerShell/)).toBeTruthy();
   });
 
   it("promises no update from here to an offline agent that cannot do it", () => {
     show(overview(), live(false), device({ online: false }));
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Aktualisieren" })).toBeNull();
     expect(screen.getByText(/nicht selbst aktualisieren/)).toBeTruthy();
   });
 
   it("knows a Windows agent cannot update itself after the Zentrale restarted", () => {
     show(overview(), { devices: {} } as unknown as Live, device({ os: "windows", online: false }));
-    expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.getByText(/nicht selbst aktualisieren/)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Aktualisieren" })).toBeNull();
+    expect(screen.getByText(/aktualisiert sich der Agent nicht selbst/)).toBeTruthy();
   });
 
   it("still offers an offline agent that can update itself the update for later", () => {

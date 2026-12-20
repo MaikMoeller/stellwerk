@@ -52,3 +52,5 @@ unsafe_code = "forbid"
 
 [workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
+# Eine Funktion über ~80 Zeilen wird geteilt (AGENTS.md, Arbeitsweise); die Grenze steht in clippy.toml
+too_many_lines = "warn"

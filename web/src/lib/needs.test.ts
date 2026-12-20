@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import type { Live } from "../api/types";
+import { demoLive, demoState } from "../demo/fixtures";
+import { needKey, needs } from "./needs";
+
+const now = 1_800_000_000;
+const state = demoState(now);
+const overview = {
+  ...state,
+  version: "0.1.0",
+  hub: { syncthingId: "HUB", address: "tcp://nas.local:22001" },
+};
+const live: Live = { ...demoLive(now), conflicts: state.conflicts, waiting: state.waiting };
+
+describe("needs", () => {
+  it("lists conflicts, then devices waiting for approval, then errors", () => {
+    expect(needs(overview, live).map((n) => n.kind)).toEqual(["conflict", "waiting", "error"]);
+  });
+
+  it("adds the agents older than the Zentrale last, in one row, without unapproved ones", () => {
+    const last = needs({ ...overview, version: "0.2.0" }, live).at(-1);
+    expect(last?.kind === "updates" && last.devices.map((d) => d.name)).toEqual(
+      state.devices.filter((d) => d.approved).map((d) => d.name),
+    );
+  });
+
+  it("does not count an offline device as something to settle", () => {
+    const quiet: Live = { ...live, conflicts: {}, waiting: [], devices: {} };
+    expect(needs(overview, quiet)).toEqual([]);
+    expect(state.devices.some((d) => !d.online)).toBe(true);
+  });
+
+  it("names a device whose agent never signed in", () => {
+    const fresh = state.devices.map((d) => (d.online ? d : { ...d, lastSeen: null }));
+    const quiet: Live = { ...live, conflicts: {}, waiting: [], devices: {} };
+    expect(needs({ ...overview, devices: fresh }, quiet).map((n) => n.kind)).toEqual(["never"]);
+  });
+
+  it("keys each case apart", () => {
+    const keys = needs({ ...overview, version: "0.2.0" }, live).map(needKey);
+    expect(new Set(keys).size).toBe(keys.length);
+  });
+});

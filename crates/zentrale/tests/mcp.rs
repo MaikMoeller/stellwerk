@@ -66,6 +66,7 @@ impl Client {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[expect(clippy::too_many_lines, reason = "ein Szenario von Anfang bis Ende")]
 async fn an_assistant_finds_a_folder_and_syncs_it_to_another_device() {
     let tmp = tempfile::tempdir().unwrap();
     let zentrale = start_zentrale(tmp.path()).await;

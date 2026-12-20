@@ -4,6 +4,7 @@ import type { Device, Live, Overview } from "../api/types";
 import { ago, nowSeconds, osLabel } from "../lib/format";
 import { deviceFolderCount, deviceSummary, waitingChanges } from "../lib/live";
 import { isWaiting } from "../lib/matrix";
+import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
 import { AgentUpdate } from "./agent-update";
 import { DeviceActions } from "./device-actions";
@@ -29,7 +30,7 @@ export function DeviceTable({
     m.devices_column_folders(),
     m.devices_column_seen(),
     m.devices_column_agent(),
-    "",
+    m.devices_column_actions(),
   ];
   return (
     <Card aria-label={m.devices_list()} className="overflow-x-auto">
@@ -37,9 +38,9 @@ export function DeviceTable({
         <thead className="border-b border-border bg-subtle text-xs text-muted-foreground">
           <tr>
             {headers.map((header, index) => (
-              // biome-ignore lint/suspicious/noArrayIndexKey: fixed columns; the last has no text
-              <th key={index} scope="col" className={`${cell} font-medium`}>
-                {header}
+              // relative: the sr-only text is absolute and must stay inside the scrolling card
+              <th key={header} scope="col" className={cn(cell, "relative font-medium")}>
+                {index === headers.length - 1 ? <span className="sr-only">{header}</span> : header}
               </th>
             ))}
           </tr>

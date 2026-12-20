@@ -16,9 +16,7 @@ test("mode and path are set per device", async ({ page }) => {
   await expect(page.getByLabel("Pfad auf laptop")).toHaveValue("D:\\Pictures");
 
   await page.getByRole("link", { name: "Übersicht" }).click();
-  await expect(
-    page.getByRole("button", { name: /^Photos auf laptop: nur empfangen/ }),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Photos auf laptop: Empfangen/ })).toBeVisible();
 });
 
 test("a folder can be renamed and removed", async ({ page }) => {

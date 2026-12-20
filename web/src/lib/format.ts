@@ -1,6 +1,6 @@
 import type { Device } from "../api/types";
 import { m } from "../paraglide/messages.js";
-import { byCount } from "./i18n";
+import { byCount, intlLocale } from "./i18n";
 
 // Texts the UI builds from data, in the current language.
 
@@ -104,4 +104,20 @@ export function bothName(original: string, device: string): string {
   const dot = file.lastIndexOf(".");
   const label = device.replace(/[^\p{L}\p{N}_-]/gu, "-");
   return dot > 0 ? `${file.slice(0, dot)}.${label}${file.slice(dot)}` : `${file}.${label}`;
+}
+
+/** "14:32" in the UI's language; `at` in seconds. */
+export function clockTime(at: number): string {
+  return new Intl.DateTimeFormat(intlLocale(), { hour: "2-digit", minute: "2-digit" }).format(
+    at * 1000,
+  );
+}
+
+/** "Mo., 14. Dez." for a day before yesterday; `at` in seconds. */
+export function dayName(at: number): string {
+  return new Intl.DateTimeFormat(intlLocale(), {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  }).format(at * 1000);
 }

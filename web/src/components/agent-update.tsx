@@ -2,12 +2,12 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import type { Device, Live, Overview } from "../api/types";
 import { api } from "../backend";
 import { refresh } from "../backend/queries";
-import { agentOutdated } from "../lib/devices";
+import { agentOutdated, canSelfUpdate } from "../lib/devices";
 import { errorMessage } from "../lib/errors";
+import { updateCommand } from "../lib/pairing";
 import { m } from "../paraglide/messages.js";
+import { CopyableCode } from "./copyable-code";
 import { Button } from "./ui/button";
-
-const UPDATING_DOCS = "https://speicherstadt.org/stellwerk/installation.html#updating";
 
 /** Tells that a device's agent is older than the Zentrale and updates it, or shows how to. */
 export function AgentUpdate({
@@ -25,9 +25,7 @@ export function AgentUpdate({
     onSuccess: () => refresh(queryClient),
   });
   if (!device.approved || !agentOutdated(device, overview.version)) return null;
-  // Without a report, as for an offline device after the Zentrale restarted, only Windows is sure.
-  const canUpdate =
-    live?.devices[device.id]?.canUpdate ?? (!device.online && device.os !== "windows");
+  const canUpdate = canSelfUpdate(device, live);
   // For this version only: the component outlives the update, and the Zentrale can move on.
   const updated = update.isSuccess && update.variables === overview.version;
   const status = () => {
@@ -58,13 +56,22 @@ export function AgentUpdate({
           </span>
         </div>
       ) : (
-        <span className="text-muted-foreground">
-          {m.update_manual()}{" "}
-          <a className="underline" href={UPDATING_DOCS} target="_blank" rel="noreferrer">
-            {m.update_manual_link()}
-          </a>
-        </span>
+        <ManualUpdate device={device} version={overview.version} />
       )}
+    </div>
+  );
+}
+
+/** The command for the device's terminal, for agents that cannot update themselves. */
+function ManualUpdate({ device, version }: { device: Device; version: string }) {
+  const windows = device.os === "windows";
+  const command = updateCommand(windows ? "windows" : "linux", window.location.origin, version);
+  return (
+    <div className="flex flex-col gap-1.5">
+      <span className="text-muted-foreground">
+        {windows ? m.update_manual_windows() : m.update_manual()}
+      </span>
+      <CopyableCode text={command} label={m.update_copy_command({ device: device.name })} />
     </div>
   );
 }

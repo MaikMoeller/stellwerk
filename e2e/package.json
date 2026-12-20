@@ -10,7 +10,8 @@
     "lint": "biome check ."
   },
   "devDependencies": {
-    "@playwright/test": "1.65.1",
-    "@biomejs/biome": "^2.5.15"
+    "@axe-core/playwright": "^4.14.1",
+    "@biomejs/biome": "^2.5.15",
+    "@playwright/test": "1.65.1"
   }
 }

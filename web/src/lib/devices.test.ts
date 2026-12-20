@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
-import type { Device } from "../api/types";
+import type { Device, Live } from "../api/types";
 import { demoState } from "../demo/fixtures";
-import { agentOutdated, filterDevices } from "./devices";
+import { agentOutdated, filterDevices, selfUpdatable } from "./devices";
 
 describe("filterDevices", () => {
   const { devices } = demoState(0);
@@ -37,5 +37,29 @@ describe("agentOutdated", () => {
     expect(agentOutdated(agent(""), "0.1.11")).toBe(false);
     expect(agentOutdated(agent("dev"), "0.1.11")).toBe(false);
     expect(agentOutdated(agent("0.1.9"), "")).toBe(false);
+  });
+});
+
+describe("selfUpdatable", () => {
+  const device = (id: string, patch: Partial<Device> = {}) =>
+    ({ id, approved: true, online: true, agentVersion: "0.1.13", ...patch }) as Device;
+  const live = (canUpdate: Record<string, boolean>) =>
+    ({
+      devices: Object.fromEntries(
+        Object.entries(canUpdate).map(([id, can]) => [id, { at: 1, folders: {}, canUpdate: can }]),
+      ),
+    }) as unknown as Live;
+
+  it("takes only online, approved, older agents that said they can", () => {
+    const devices = [
+      device("ready"),
+      device("old", { agentVersion: "0.1.11" }),
+      device("offline", { online: false }),
+      device("waiting", { approved: false }),
+      device("current", { agentVersion: "0.1.15" }),
+      device("unknown"),
+    ];
+    const status = live({ ready: true, old: false, offline: true, waiting: true, current: true });
+    expect(selfUpdatable(devices, status, "0.1.15").map((d) => d.id)).toEqual(["ready"]);
   });
 });

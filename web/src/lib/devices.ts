@@ -1,4 +1,4 @@
-import type { Device } from "../api/types";
+import type { Device, Live } from "../api/types";
 import { osLabel } from "./format";
 
 export type DeviceFilter = "all" | "online" | "offline";
@@ -31,4 +31,27 @@ export function agentOutdated(device: Device, zentrale: string): boolean {
   if (!agent || !wanted) return false;
   const index = agent.findIndex((part, i) => part !== wanted[i]);
   return index >= 0 && (agent[index] ?? 0) < (wanted[index] ?? 0);
+}
+
+/**
+ * Whether the device's agent takes an update from the Zentrale. Without a report, as for an
+ * offline device after the Zentrale restarted, only Windows is sure not to.
+ */
+export function canSelfUpdate(device: Device, live: Live | undefined): boolean {
+  return live?.devices[device.id]?.canUpdate ?? (!device.online && device.os !== "windows");
+}
+
+/** The devices a click on „Alle aktualisieren“ updates now: approved, online, older, able to. */
+export function selfUpdatable(
+  devices: readonly Device[],
+  live: Live | undefined,
+  zentrale: string,
+): Device[] {
+  return devices.filter(
+    (d) =>
+      d.approved &&
+      d.online &&
+      agentOutdated(d, zentrale) &&
+      live?.devices[d.id]?.canUpdate === true,
+  );
 }

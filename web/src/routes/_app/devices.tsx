@@ -6,6 +6,7 @@ import { overviewQuery, statusQuery } from "../../backend/queries";
 import { DeviceTable } from "../../components/device-table";
 import { PageHeader } from "../../components/layout";
 import { PairDialog } from "../../components/pair-dialog";
+import { UpdateAll } from "../../components/update-all";
 import { WaitingDevices } from "../../components/waiting-devices";
 import { type DeviceFilter, filterDevices } from "../../lib/devices";
 import { cn } from "../../lib/utils";
@@ -29,7 +30,12 @@ function Devices() {
       <PageHeader
         title={m.devices_title()}
         description={m.devices_description()}
-        actions={<PairDialog variant="default" />}
+        actions={
+          <>
+            {overview && <UpdateAll overview={overview} live={live} />}
+            <PairDialog variant="default" />
+          </>
+        }
       />
       <div className="flex flex-wrap items-center gap-3">
         <label className="relative flex min-w-[240px] flex-1 items-center">

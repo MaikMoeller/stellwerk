@@ -235,6 +235,7 @@ async fn a_deletion_blocked_by_a_local_change_is_not_something_to_fetch() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[expect(clippy::too_many_lines, reason = "ein Szenario von Anfang bis Ende")]
 async fn file_from_a_arrives_in_b_and_reapplying_changes_nothing() {
     let binary = ensure_syncthing(&cache_dir()).await.unwrap();
     let tmp = tempfile::tempdir().unwrap();

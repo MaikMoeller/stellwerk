@@ -59,7 +59,7 @@ device whether the hub address is reachable (`nc -vz sync.example.org 22001`, or
 **On Linux the agent stops when I log out.**
 That is how systemd user services work. `loginctl enable-linger $USER` keeps it running.
 
-**“Error in … on …” under Needs attention.**
+**“Error in … on …” under Needs you.**
 Syncthing on that device could not sync some files. The text says why; the most common reasons:
 
 - *path is not writable*: the folder's local path does not exist or belongs to another user.

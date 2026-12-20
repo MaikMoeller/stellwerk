@@ -25,6 +25,17 @@ export const modeLong = (mode: CellMode): string =>
     receiveOnly: m.mode_long_receive,
   })[mode]();
 
+/**
+ * A cell's accessible name. It starts with what the cell shows, its badge included (WCAG 2.5.3,
+ * label in name), then the long form where that says more.
+ */
+export function cellName(folder: string, device: string, mode: CellMode, badge?: string): string {
+  const shown = [modeLabel(mode), badge].filter(Boolean).join(" ");
+  const long = modeLong(mode);
+  const said = long.toLowerCase() === modeLabel(mode).toLowerCase() ? shown : `${shown}, ${long}`;
+  return m.matrix_cell_label({ folder, device, mode: said });
+}
+
 /** Changed cells only, by [`cellKey`]. */
 export type Draft = ReadonlyMap<string, CellMode>;
 

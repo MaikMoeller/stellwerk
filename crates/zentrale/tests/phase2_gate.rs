@@ -78,6 +78,7 @@ fn conflict_copies(dir: &Path) -> Vec<String> {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+#[expect(clippy::too_many_lines, reason = "ein Szenario von Anfang bis Ende")]
 async fn a_conflict_is_resolved_on_the_hub_and_a_version_restored() {
     let tmp = tempfile::tempdir().unwrap();
     let zentrale = start_zentrale(tmp.path()).await;

@@ -2,11 +2,9 @@ import { expect, test } from "@playwright/test";
 
 test("a draft collects changes until it is applied or discarded", async ({ page }) => {
   await page.goto("/");
-  const cell = page.getByRole("button", { name: /^Photos auf laptop: aus/ });
+  const cell = page.getByRole("button", { name: /^Photos auf laptop: Aus/ });
   await cell.click();
-  await expect(
-    page.getByRole("button", { name: /^Photos auf laptop: senden und empfangen/ }),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Photos auf laptop: Beides/ })).toBeVisible();
   await expect(page.getByText("1 ungespeicherte Änderung.")).toBeVisible();
   await expect(
     page.getByText("Wird sofort auf allen betroffenen Geräten angewendet."),
@@ -14,22 +12,20 @@ test("a draft collects changes until it is applied or discarded", async ({ page 
 
   await page.getByRole("button", { name: "Verwerfen" }).click();
   await expect(page.getByText("ungespeicherte Änderung")).toBeHidden();
-  await expect(page.getByRole("button", { name: /^Photos auf laptop: aus/ })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Photos auf laptop: Aus/ })).toBeVisible();
 
-  await page.getByRole("button", { name: /^Photos auf laptop: aus/ }).click();
+  await page.getByRole("button", { name: /^Photos auf laptop: Aus/ }).click();
   await page.getByRole("button", { name: "Anwenden" }).click();
   await expect(
     page.getByText("Angewendet. Alle Geräte haben die neue Konfiguration."),
   ).toBeVisible();
-  await expect(
-    page.getByRole("button", { name: /^Photos auf laptop: senden und empfangen/ }),
-  ).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Photos auf laptop: Beides/ })).toBeVisible();
   await expect(page.getByText("Revision 13", { exact: true })).toBeVisible();
 });
 
 test("a folder new on a device asks where it goes there", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: /^Photos auf laptop: aus/ }).click();
+  await page.getByRole("button", { name: /^Photos auf laptop: Aus/ }).click();
   await expect(page.getByText("Wo soll es auf dem Gerät liegen?")).toBeVisible();
   const path = page.getByRole("textbox", { name: "Photos auf laptop" });
   await expect(path).toHaveAttribute("placeholder", "~/Stellwerk/Photos");
@@ -41,7 +37,7 @@ test("a folder new on a device asks where it goes there", async ({ page }) => {
   await expect(path).toHaveValue("C:\\Users\\demo\\Pictures");
 
   // A share the device already has keeps its path: no field for it.
-  await page.getByRole("button", { name: /^Projects auf laptop: senden und empfangen/ }).click();
+  await page.getByRole("button", { name: /^Projects auf laptop: Beides/ }).click();
   await expect(page.getByRole("textbox", { name: "Projects auf laptop" })).toHaveCount(0);
 
   await page.getByRole("button", { name: "Anwenden" }).click();
@@ -52,7 +48,7 @@ test("a folder new on a device asks where it goes there", async ({ page }) => {
 
 test("changes for an offline device wait for it", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: /^Music auf office-pc: aus/ }).click();
+  await page.getByRole("button", { name: /^Music auf office-pc: Aus/ }).click();
   await expect(
     page.getByText("1 davon betrifft ein Offline-Gerät und wird nachgeholt."),
   ).toBeVisible();
@@ -84,10 +80,13 @@ test("folders and devices show what is happening right now", async ({ page }) =>
   await expect(photos.getByText("61.004 Dateien · 412 GB")).toBeVisible();
   await expect(page.getByRole("row", { name: /Documents/ }).getByText("Fehler")).toBeVisible();
   await expect(page.getByText("Fehler in Documents auf laptop")).toBeVisible();
-  await expect(page.getByText(/214 Änderungen liegen auf dem Server bereit/)).toBeVisible();
+  await expect(page.getByText("office-pc seit 3 Tagen offline", { exact: true })).toBeVisible();
   await expect(page.getByText("workbench hat 18 Dateien in Projects geändert")).toBeVisible();
 
-  await page.getByRole("link", { name: "Geräte" }).click();
+  await page
+    .getByRole("navigation")
+    .getByRole("link", { name: /^Geräte/ })
+    .click();
   await expect(page.getByText("Lädt 18 Änderungen · 72 %")).toBeVisible();
   await expect(page.getByText("214 Änderungen warten auf dem Server")).toBeVisible();
 });

@@ -372,13 +372,26 @@ reconnect on their own within 30 seconds.
 **Agents.** On Linux and macOS, **Devices** shows “Update available” next to an agent that is
 older than the server, with a button that updates it: the agent downloads the server's version
 from the GitHub release, checks it against `SHA256SUMS` and that it runs, replaces itself, and
-the service restarts it. So the device needs access to github.com. The agent must run as a
-service, and the first version with this button has to be installed by hand once. By hand, and
-always on Windows: replace the binary in the same place with the new one (on Windows: run the new
-installer) and run `stellwerk-agent service install` again, which restarts it. Agent and server
-of adjacent versions work together, with one exception: agents up to v0.1.1 sign in the older way
-(only via the nonce), which newer servers reject; so update those agents together with the
-server. The device list shows each agent's version.
+the service restarts it. So the device needs access to github.com. **Update all** at the top of
+**Devices** does this for every online agent that can. The agent must run as a service.
+
+Agents before v0.1.12 cannot update themselves, nor can agents on Windows. For them **Devices**
+shows the command to copy instead: the install script of the server's version, given only the
+server's address, which replaces the agent and keeps its pairing.
+
+```sh
+curl -fsSL https://github.com/Speicherstadt/stellwerk/releases/download/vX.Y.Z/install.sh | sh -s -- https://sync.example.org
+```
+
+On Windows the same in PowerShell with `install.ps1`. After this one update by hand, the button
+does it on Linux and macOS. On Linux and macOS without access to github.com: put the new binary in
+place with `install -m 755 <file> ~/.local/bin/stellwerk-agent` (on macOS also `xattr -d
+com.apple.quarantine ~/.local/bin/stellwerk-agent`), as `install.sh` does, then run
+`stellwerk-agent service install`, which restarts it.
+
+Agent and server of adjacent versions work together, with one exception: agents up to v0.1.1 sign
+in the older way (only via the nonce), which newer servers reject; so update those agents together
+with the server. The device list shows each agent's version.
 
 **Syncthing.** Every Stellwerk version pins one Syncthing version with its checksums. It is
 updated together with Stellwerk, never on its own; Syncthing's own auto-upgrade is off.

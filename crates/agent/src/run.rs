@@ -39,6 +39,10 @@ const MAX_PAUSE: Duration = Duration::from_secs(30);
 const REJECTED_PAUSE: Duration = Duration::from_secs(60);
 
 /// Runs until `shutdown` completes, then stops Syncthing.
+#[expect(
+    clippy::too_many_lines,
+    reason = "von vor der Regel; wird in einem eigenen Pull Request geteilt"
+)]
 pub async fn run(options: Options, shutdown: impl Future<Output = ()>) -> anyhow::Result<()> {
     let data_dir = &options.data_dir;
     let mut config = config::load(data_dir)?;
