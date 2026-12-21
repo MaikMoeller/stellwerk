@@ -107,7 +107,6 @@ fn the_paw_patrol_save_is_kept_on_the_deck_and_newer() {
     assert_eq!(why.source, Source::Device);
     let save = only(&why);
     assert_eq!(save.reason, Reason::KeptLocal);
-    assert_eq!(save.category, Category::Stuck);
     assert_eq!(save.newer, Some(Newer::Device));
     assert_eq!(
         save.device,
@@ -162,17 +161,17 @@ fn local_deletions_and_additions_are_told_apart() {
         ..FolderFiles::default()
     };
     let why = explain_report(&report);
-    let reasons: Vec<(&str, Reason, Category)> = why
+    let reasons: Vec<(&str, Reason)> = why
         .items
         .iter()
-        .map(|i| (i.path.as_str(), i.reason, i.category))
+        .map(|i| (i.path.as_str(), i.reason))
         .collect();
     assert_eq!(
         reasons,
         [
-            (SAVE, Reason::LocalDeleted, Category::Stuck),
-            ("prefix/pfx.lock", Reason::LocalOnly, Category::Info),
-            ("prefix/user.reg", Reason::LocalOnly, Category::Info),
+            (SAVE, Reason::LocalDeleted),
+            ("prefix/pfx.lock", Reason::LocalOnly),
+            ("prefix/user.reg", Reason::LocalOnly),
         ]
     );
     assert!(why.items[1].server.is_none() && why.items[2].server.is_none());
@@ -204,11 +203,10 @@ fn transfers_waits_deletions_and_late_news_run_by_themselves() {
             Reason::Updating
         ]
     );
-    assert!(why.items.iter().all(|i| i.category == Category::Normal));
 }
 
 #[test]
-fn failures_and_ignored_files_come_first_with_their_kind() {
+fn failures_and_ignored_files_carry_their_kind() {
     let mut waiting = item("a.mp4");
     waiting.needed = true;
     let mut ignored = item("prefix/shadercache/1.bin");
@@ -232,14 +230,14 @@ fn failures_and_ignored_files_come_first_with_their_kind() {
     assert_eq!(
         reasons,
         [
+            ("a.mp4", Reason::Waiting),
             ("b.mp4", Reason::Failed),
             ("prefix/shadercache/1.bin", Reason::Ignored),
-            ("a.mp4", Reason::Waiting),
         ]
     );
-    assert_eq!(why.items[0].failure, Some(Failure::NoPermission));
+    assert_eq!(why.items[1].failure, Some(Failure::NoPermission));
     assert_eq!(
-        why.items[0].message.as_deref(),
+        why.items[1].message.as_deref(),
         Some("open /mnt/sd/b.mp4: permission denied")
     );
 }
@@ -263,6 +261,38 @@ fn engine_messages_are_read_on_every_system() {
         Failure::NoSpace
     );
     assert_eq!(failure("peers who had this file went away"), Failure::Other);
+}
+
+/// Syncthing's own texts (lib/fs/basicfs.go, lib/fs/casefs.go) and those of the systems.
+#[test]
+fn names_paths_locks_and_case_are_told_apart() {
+    let cases = [
+        (
+            "name is invalid, contains Windows reserved character: \":\"",
+            Failure::InvalidName,
+        ),
+        (
+            "name is invalid, must not end in space or period on Windows",
+            Failure::InvalidName,
+        ),
+        ("open /a/b: file name too long", Failure::PathTooLong),
+        (
+            "open C:\\x: The filename or extension is too long.",
+            Failure::PathTooLong,
+        ),
+        (
+            "The process cannot access the file because it is being used by another process.",
+            Failure::Locked,
+        ),
+        (
+            "remote \"Foto.jpg\" uses different upper or lowercase characters than local \"foto.jpg\"; change the casing on either side to match the other",
+            Failure::CaseConflict,
+        ),
+        ("chmod /a: operation not permitted", Failure::NoPermission),
+    ];
+    for (message, expected) in cases {
+        assert_eq!(failure(message), expected, "{message}");
+    }
 }
 
 #[test]
@@ -299,7 +329,7 @@ fn without_the_device_only_the_servers_view_is_left() {
         .collect();
     assert_eq!(
         reasons,
-        // By path within a category: `old.txt` before `prefix/…`.
+        // By path: `old.txt` before `prefix/…`.
         [
             (
                 Reason::DeletePending,

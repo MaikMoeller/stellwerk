@@ -12,11 +12,12 @@ mod leftovers;
 mod live;
 pub mod origin;
 mod phones;
+mod revert;
 mod routes;
 mod session;
 mod tokens;
+mod unsynced;
 mod versions;
-mod why;
 
 use axum::Router;
 use axum::routing::{delete, get, patch, post};
@@ -56,10 +57,10 @@ pub fn router() -> Router<App> {
             "/api/folders/{id}/versions/restore",
             post(versions::restore),
         )
-        .route("/api/folders/{id}/devices/{device}/why", get(why::why))
+        .route("/api/folders/{id}/unsynced", get(unsynced::unsynced))
         .route(
             "/api/folders/{id}/devices/{device}/revert",
-            post(why::revert),
+            post(revert::revert),
         )
         .route("/api/leftovers", get(leftovers::list))
         .route("/api/leftovers/{name}", delete(leftovers::delete))

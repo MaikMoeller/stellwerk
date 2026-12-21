@@ -60,6 +60,8 @@ struct Inner {
     webhook: OnceLock<Webhook>,
     /// Whether the hub was searched for conflicts since the start ([`Self::set_conflicts`]).
     conflicts_scanned: AtomicBool,
+    /// What is not in sync per folder, for a few seconds.
+    unsynced: crate::unsynced::Cache,
 }
 
 impl App {
@@ -82,6 +84,7 @@ impl App {
                 ca: OnceLock::new(),
                 webhook: OnceLock::new(),
                 conflicts_scanned: AtomicBool::new(false),
+                unsynced: crate::unsynced::Cache::default(),
             }),
         })
     }
@@ -101,6 +104,11 @@ impl App {
 
     pub fn conflicts(&self) -> BTreeMap<String, Vec<Conflict>> {
         lock(&self.inner.conflicts).clone()
+    }
+
+    /// The last answers of what is not in sync, per folder.
+    pub fn unsynced(&self) -> &crate::unsynced::Cache {
+        &self.inner.unsynced
     }
 
     /// Whether [`Self::set_conflicts`] ran since the start: before, every conflict on the hub

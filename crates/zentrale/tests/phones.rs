@@ -202,15 +202,36 @@ async fn accepts_the_invitation(world: &World, device_id: &str) -> model::Folder
 async fn is_explained_from_the_hub(world: &World, folder: &model::Folder, device_id: &str) {
     let hub_dir = Path::new(&world.hub.folders_dir).join(&folder.syncthing_folder_id);
     std::fs::write(hub_dir.join("from-the-pc.txt"), "only on the server").unwrap();
-    let why = format!("/api/folders/{}/devices/{device_id}/why", folder.id);
+    let unsynced = format!("/api/folders/{}/unsynced", folder.id);
     let explained = wait_for("the hub to count the file as missing", || async {
-        let (_, json) = world.admin.get(&world.router, &why).await;
-        (json["items"].as_array()?.len() == 1).then_some(json)
+        let (_, json) = world.admin.get(&world.router, &unsynced).await;
+        let files = json["dir"]["children"]["files"].as_array()?;
+        files
+            .iter()
+            .any(|f| f["name"] == "from-the-pc.txt")
+            .then_some(json)
     })
     .await;
-    assert_eq!(explained["source"], "server", "{explained}");
-    assert_eq!(explained["items"][0]["path"], "from-the-pc.txt");
-    assert_eq!(explained["canRevert"], false);
+    let column = explained["columns"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|c| c["deviceId"] == device_id)
+        .unwrap();
+    assert_eq!(column["source"], "server", "{explained}");
+    assert_eq!(column["canRevert"], false);
+    assert_eq!(column["canKeep"], false);
+    let file = explained["dir"]["children"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == "from-the-pc.txt")
+        .unwrap();
+    // The phone only sends (the camera folder): it never takes what the PC added.
+    assert_eq!(
+        file["devices"][device_id]["reason"], "othersChanged",
+        "{explained}"
+    );
 
     let revert = format!("/api/folders/{}/devices/{device_id}/revert", folder.id);
     let browse = format!("/api/devices/{device_id}/browse?path=");

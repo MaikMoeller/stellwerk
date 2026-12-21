@@ -1,6 +1,6 @@
-//! Why a folder is not at 100 % on a device: each file that makes the difference with a reason,
+//! Why a folder is not at 100 % on one device: each file that makes the difference with a reason,
 //! both versions and who made them. A pure function of what the hub counts as missing there
-//! and what the device reports about itself; the UI turns the reasons into sentences.
+//! and what the device reports about itself; [`crate::unsynced`] puts the devices side by side.
 //!
 //! Syncthing's view behind it: a device that only receives keeps what it changed itself and
 //! announces it as invalid with an empty version, so every other device counts the file as
@@ -17,8 +17,7 @@ use crate::files::device_by_short_id;
 use crate::model::Config;
 
 /// Why one file keeps the device below 100 %.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Reason {
     /// Being transferred right now.
     Transferring,
@@ -40,39 +39,19 @@ pub enum Reason {
     Failed,
 }
 
-/// How the person should take a reason.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Category {
-    /// Something goes wrong: needs a look.
-    Problem,
-    /// Stays like this until someone decides.
-    Stuck,
-    /// Runs by itself.
-    Normal,
-    /// Counts for nothing, shown for completeness.
-    Info,
-}
-
-impl Reason {
-    pub fn category(self) -> Category {
-        match self {
-            Self::Failed | Self::Ignored => Category::Problem,
-            Self::KeptLocal | Self::LocalDeleted => Category::Stuck,
-            Self::Transferring | Self::Waiting | Self::DeletePending | Self::Updating => {
-                Category::Normal
-            }
-            Self::LocalOnly => Category::Info,
-        }
-    }
-}
-
 /// What a failure is about, as far as the engine's message tells.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Failure {
     NoPermission,
     NoSpace,
+    /// The name is not allowed on the device's system (e.g. `:` or `CON` on Windows).
+    InvalidName,
+    PathTooLong,
+    /// Another program holds the file open.
+    Locked,
+    /// Another file differs from this one only in upper and lower case.
+    CaseConflict,
     Other,
 }
 
@@ -96,34 +75,28 @@ pub struct Version {
 }
 
 /// Which side holds the newer version.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Newer {
     Device,
     Server,
     Same,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Item {
     pub path: String,
     pub reason: Reason,
-    pub category: Category,
     /// On the device; `None` when it does not have the file or did not say.
     pub device: Option<Version>,
     /// The version everyone else has, held by the server.
     pub server: Option<Version>,
     pub newer: Option<Newer>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub failure: Option<Failure>,
     /// The engine's own words for a failure.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConflictCopyView {
     pub path: String,
     pub original: String,
@@ -142,8 +115,7 @@ pub enum Source {
     Server,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Why {
     pub source: Source,
     pub mode: FolderMode,
@@ -172,7 +144,7 @@ pub struct Facts<'a> {
     pub device: Option<&'a FolderFiles>,
 }
 
-/// The reasons for every file, most pressing first.
+/// The reasons for every file, by path.
 pub fn explain(facts: &Facts<'_>) -> Why {
     let failures: BTreeMap<&str, &str> = facts
         .device
@@ -193,7 +165,7 @@ pub fn explain(facts: &Facts<'_>) -> Why {
         .filter(|missing| !reported.iter().any(|f| f.path == missing.path))
         .map(|missing| from_hub(facts, missing, failures.get(missing.path.as_str())));
     let mut items: Vec<Item> = from_device.chain(from_hub).collect();
-    items.sort_by(|a, b| a.category.cmp(&b.category).then(a.path.cmp(&b.path)));
+    items.sort_by(|a, b| a.path.cmp(&b.path));
     let conflicts = facts
         .device
         .map(|d| {
@@ -238,7 +210,6 @@ fn from_report(facts: &Facts<'_>, file: &FileItem, failures: &BTreeMap<&str, &st
     };
     Item {
         path: file.path.clone(),
-        category: reason.category(),
         reason,
         device,
         server: if reason == Reason::LocalOnly {
@@ -293,7 +264,6 @@ fn from_hub(facts: &Facts<'_>, missing: &HubMissing, failed: Option<&&str>) -> I
     Item {
         path: missing.path.clone(),
         reason,
-        category: reason.category(),
         device: None,
         server: Some(version(facts, &missing.global)),
         newer: None,
@@ -303,23 +273,32 @@ fn from_hub(facts: &Facts<'_>, missing: &HubMissing, failed: Option<&&str>) -> I
 }
 
 fn version(facts: &Facts<'_>, file: &FileFacts) -> Version {
+    version_of(facts.config, facts.hub_syncthing_id, file)
+}
+
+/// One version as the UI shows it, its author by the Zentrale's IDs.
+pub fn version_of(config: &Config, hub_syncthing_id: &str, file: &FileFacts) -> Version {
     Version {
         size: file.size,
         modified: seconds(&file.modified),
         deleted: file.deleted,
-        changed_by: author(facts, &file.modified_by),
+        changed_by: author_of(config, hub_syncthing_id, &file.modified_by),
     }
 }
 
-/// The device behind a short engine ID, or the server.
 fn author(facts: &Facts<'_>, short: &str) -> Option<Author> {
+    author_of(facts.config, facts.hub_syncthing_id, short)
+}
+
+/// The device behind a short engine ID, or the server (`hub_syncthing_id`).
+pub fn author_of(config: &Config, hub_syncthing_id: &str, short: &str) -> Option<Author> {
     if short.is_empty() {
         return None;
     }
-    if facts.hub_syncthing_id.starts_with(short) {
+    if hub_syncthing_id.starts_with(short) {
         return Some(Author::Server);
     }
-    device_by_short_id(facts.config, short).map(|d| Author::Device { id: d.id.clone() })
+    device_by_short_id(config, short).map(|d| Author::Device { id: d.id.clone() })
 }
 
 /// RFC 3339 as Syncthing writes it, as seconds since the epoch.
@@ -338,16 +317,32 @@ fn newer(device: &Version, server: &Version) -> Option<Newer> {
     })
 }
 
-/// What an engine message says, in the words of Linux, macOS and Windows.
+/// What an engine message says, in the words of Linux, macOS and Windows, and of Syncthing:
+/// `CheckAvailableSpace` (lib/config/folderconfiguration.go), the invalid names
+/// (lib/fs/basicfs.go, lib/protocol/protocol.go) and `CaseConflictError` (lib/fs/casefs.go).
 pub fn failure(message: &str) -> Failure {
     let lower = message.to_lowercase();
-    if lower.contains("permission denied") || lower.contains("access is denied") {
+    let says = |texts: &[&str]| texts.iter().any(|text| lower.contains(text));
+    if says(&[
+        "permission denied",
+        "access is denied",
+        "operation not permitted",
+    ]) {
         Failure::NoPermission
-    } else if ["no space left", "insufficient space", "not enough space"]
-        .iter()
-        .any(|text| lower.contains(text))
-    {
+    } else if says(&["no space left", "insufficient space", "not enough space"]) {
         Failure::NoSpace
+    } else if says(&["name is invalid", "filename is invalid"]) {
+        Failure::InvalidName
+    } else if says(&["file name too long", "filename or extension is too long"]) {
+        Failure::PathTooLong
+    } else if says(&[
+        "being used by another process",
+        "resource busy",
+        "text file busy",
+    ]) {
+        Failure::Locked
+    } else if says(&["different upper or lowercase"]) {
+        Failure::CaseConflict
     } else {
         Failure::Other
     }
