@@ -10,7 +10,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::app::App;
 use crate::live::summarize_changes;
-use crate::{desired, store};
+use crate::{desired, phones, store};
 
 /// Changes arriving at the hub are collected this long before one activity entry per device
 /// and folder is written ("laptop changed 18 files in Projekte").
@@ -80,8 +80,9 @@ async fn reconcile(app: &App, client: &Client) -> bool {
     }
 }
 
-/// Follows the hub's Syncthing: its folder states and every device's completion go into the
-/// live state, changes that arrive from devices into the activity feed.
+/// Follows the hub's Syncthing: its folder states, every device's completion and connection go
+/// into the live state; changes that arrive from devices and phones coming and going into the
+/// activity feed.
 pub async fn watch(app: App, client: Client, activity_window: Duration) {
     let (snapshots, mut latest) = watch::channel(Snapshot::default());
     let (changes, arrived) = mpsc::unbounded_channel();
@@ -94,7 +95,16 @@ pub async fn watch(app: App, client: Client, activity_window: Duration) {
     let activity = tokio::spawn(record_activity(app.clone(), arrived, activity_window));
     while latest.changed().await.is_ok() {
         let snapshot = latest.borrow_and_update().clone();
+        let before = app.live().hub.connections;
+        let after = snapshot.connections.clone();
         app.set_hub_snapshot(snapshot);
+        if before == after {
+            continue;
+        }
+        if let Ok(config) = app.store().config().await {
+            let changes = phones::connection_changes(&config, &before, &after);
+            phones::record_connections(&app, &changes).await;
+        }
     }
     monitor.abort();
     activity.abort();

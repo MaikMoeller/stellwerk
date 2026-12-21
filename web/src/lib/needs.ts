@@ -1,6 +1,7 @@
 import type { Conflict, Device, Folder, Live, Overview, WaitingDevice } from "../api/types";
 import { agentOutdated } from "./devices";
 import { folderErrors } from "./live";
+import { knockAsWaiting, openInvitations } from "./phones";
 
 /** Something on the overview only the person can settle, one row each in „Braucht dich“. */
 export type Need =
@@ -8,6 +9,7 @@ export type Need =
   | { kind: "waiting"; device: WaitingDevice }
   | { kind: "error"; folder: Folder; deviceId: string | null; device: string; message: string }
   | { kind: "kept"; folder: Folder; device: Device }
+  | { kind: "invitation"; folder: Folder; device: Device }
   | { kind: "never"; device: Device }
   | { kind: "updates"; devices: Device[] };
 
@@ -29,11 +31,22 @@ function kept(overview: Overview, live: Live | undefined) {
     });
 }
 
+/** Folders offered to a phone that nobody accepted in the app yet. */
+function invitations(overview: Overview, live: Live | undefined) {
+  return openInvitations(overview.devices, live, overview.shares).flatMap(
+    ({ device, folderId }) => {
+      const folder = overview.folders.find((f) => f.id === folderId);
+      return folder ? [{ kind: "invitation" as const, folder, device }] : [];
+    },
+  );
+}
+
 /**
- * Conflicts first (a choice is open), then devices waiting for approval, errors, local changes
- * on devices that only receive, devices whose
- * agent never signed in, and last the agents older than the Zentrale, together. A device that is
- * only offline is not here: nothing to settle, the status line names it.
+ * Conflicts first (a choice is open), then devices waiting for approval (agents in the LAN and
+ * phones that knocked at the hub), errors, local changes on devices that only receive, open
+ * invitations on phones, devices whose agent never signed in, and last the agents older than
+ * the Zentrale, together. A device that is only offline is not here: nothing to settle, the
+ * status line names it.
  */
 export function needs(overview: Overview, live: Live | undefined): Need[] {
   const conflicts = overview.folders.flatMap((folder) =>
@@ -43,7 +56,9 @@ export function needs(overview: Overview, live: Live | undefined): Need[] {
       conflict,
     })),
   );
-  const waiting = (live?.waiting ?? []).map((device) => ({ kind: "waiting" as const, device }));
+  const waiting = [...(live?.waiting ?? []), ...(live?.pending ?? []).map(knockAsWaiting)].map(
+    (device) => ({ kind: "waiting" as const, device }),
+  );
   const errors = overview.folders.flatMap((folder) =>
     folderErrors(overview, live, folder.id).map((error) => ({
       kind: "error" as const,
@@ -53,12 +68,20 @@ export function needs(overview: Overview, live: Live | undefined): Need[] {
   );
   // Created, but its agent never signed in: it waits for the install on the device.
   const never = overview.devices
-    .filter((d) => d.approved && !d.online && d.lastSeen === null)
+    .filter((d) => d.approved && d.managed && !d.online && d.lastSeen === null)
     .map((device) => ({ kind: "never" as const, device }));
   // One row for all of them: „Alle aktualisieren“ on the devices page settles them together.
   const outdated = overview.devices.filter((d) => d.approved && agentOutdated(d, overview.version));
   const updates = outdated.length > 0 ? [{ kind: "updates" as const, devices: outdated }] : [];
-  return [...conflicts, ...waiting, ...errors, ...kept(overview, live), ...never, ...updates];
+  return [
+    ...conflicts,
+    ...waiting,
+    ...errors,
+    ...kept(overview, live),
+    ...invitations(overview, live),
+    ...never,
+    ...updates,
+  ];
 }
 
 /** A key that stays the same for the same case while the list changes around it. */
@@ -72,6 +95,8 @@ export function needKey(need: Need): string {
       return `error-${need.folder.id}-${need.deviceId ?? "hub"}`;
     case "kept":
       return `kept-${need.folder.id}-${need.device.id}`;
+    case "invitation":
+      return `invitation-${need.folder.id}-${need.device.id}`;
     case "never":
       return `never-${need.device.id}`;
     case "updates":

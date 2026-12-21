@@ -13,6 +13,7 @@ use stellwerk_protocol::FolderMode;
 use stellwerk_protocol::out_of_sync::MAX_FILES;
 
 use super::access::Reader;
+use super::devices::needs_agent;
 use super::error::{ApiError, ApiResult};
 use super::session::Admin;
 use crate::app::App;
@@ -149,6 +150,7 @@ pub async fn revert(
             "only a device that only receives keeps changes of its own",
         ));
     }
+    needs_agent(device)?;
     if !app
         .live()
         .devices

@@ -2,11 +2,12 @@ import type { Device, Folder, Live, Overview } from "../api/types";
 import { m } from "../paraglide/messages.js";
 import { keepsOwn, syncProgress } from "./live";
 import { type CellMode, cellKey, cellMode, type Draft, isWaiting } from "./matrix";
+import { invitation } from "./phones";
 import { hasReason } from "./why";
 
 // What one folder on one device shows, in the matrix on a wide screen and in its cards on a
 // phone: the mode, whether the draft changed it, and the small label (progress, own version,
-// waiting). Pure, tested without React.
+// waiting, invitation). Pure, tested without React.
 
 export type CellState = {
   mode: CellMode;
@@ -20,6 +21,8 @@ export type CellState = {
   own: boolean;
   /** The device keeps them (receive only): shown as a warning. */
   keeps: boolean;
+  /** A phone has not accepted the folder in its app yet. */
+  invited: boolean;
   /** The label's text, if any. */
   badge: string | undefined;
 };
@@ -47,6 +50,12 @@ export function cellState(
     !waiting &&
     mode !== "off" &&
     (keeps || (settled && hasReason(100, done?.localChanges ?? 0)));
+  // Only a phone takes a folder as an invitation in its app; an agent takes it by itself.
+  const invited =
+    !device.managed &&
+    !changed &&
+    mode !== "off" &&
+    invitation(live, folder.id, device.id) === "offered";
   const badge =
     progress !== undefined
       ? m.matrix_progress({ percent: progress })
@@ -54,8 +63,10 @@ export function cellState(
         ? m.matrix_local_changes()
         : waiting
           ? m.matrix_waiting()
-          : undefined;
-  return { mode, changed, waiting, progress, own, keeps, badge };
+          : invited
+            ? m.matrix_invited()
+            : undefined;
+  return { mode, changed, waiting, progress, own, keeps, invited, badge };
 }
 
 /** Whether the label opens "why": progress below 100 % or changes of its own. */

@@ -169,6 +169,11 @@ export function httpApi(): Api {
     rejectWaiting: async (fingerprint) => {
       await request("POST", `/api/waiting/${encodeURIComponent(fingerprint)}/reject`);
     },
+    addPhone: (syncthingId, name) =>
+      request("POST", "/api/phones", { syncthingId, name }).then(parsed(deviceSchema)),
+    dismissPhone: async (syncthingId) => {
+      await request("DELETE", `/api/phones/pending/${encodeURIComponent(syncthingId)}`);
+    },
     status: () => request("GET", "/api/status").then(parsed(liveSchema)),
     ...folderFilesApi(request),
     events: (limit = 20) =>

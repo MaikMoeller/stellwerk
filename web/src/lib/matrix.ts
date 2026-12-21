@@ -107,26 +107,39 @@ export function draftChanges(
   });
 }
 
-/** Draft cells that put a folder on a device that does not hold it yet: they need a path. */
+/** Whether the agent runs on the device; a phone without it takes folders in its app. */
+const hasAgent = (overview: Overview, deviceId: string) =>
+  overview.devices.find((d) => d.id === deviceId)?.managed ?? true;
+
+/**
+ * Draft cells that put a folder on a device that does not hold it yet: they need a path. Not
+ * on a phone without an agent, which picks the path when it accepts the invitation.
+ */
 export function newShares(
   overview: Overview,
   draft: Draft,
 ): { folderId: string; deviceId: string }[] {
   return draftChanges(overview, draft)
     .filter((c) => c.mode && storedMode(overview, c.folderId, c.deviceId) === "off")
+    .filter((c) => hasAgent(overview, c.deviceId))
     .map(({ folderId, deviceId }) => ({ folderId, deviceId }));
 }
 
-/** How many draft changes touch devices that are offline now. */
+/**
+ * How many draft changes touch devices that are offline now. A phone without an agent waits
+ * for nothing: the hub takes the change at once and offers it when the phone comes.
+ */
 export function offlineChanges(overview: Overview, draft: Draft): number {
-  return draftChanges(overview, draft).filter(
-    (change) => !overview.devices.find((d) => d.id === change.deviceId)?.online,
-  ).length;
+  return draftChanges(overview, draft).filter((change) => {
+    const device = overview.devices.find((d) => d.id === change.deviceId);
+    return device?.managed !== false && !device?.online;
+  }).length;
 }
 
 /** An offline device that has not yet applied the current revision. */
 export function isWaiting(device: Device, revision: number): boolean {
-  return !device.online && (device.appliedRev ?? -1) < revision;
+  // A phone without an agent applies nothing; the hub takes its revisions for it.
+  return device.managed && !device.online && (device.appliedRev ?? -1) < revision;
 }
 
 /** Devices shown as columns: approved ones, in the order the Zentrale lists them. */

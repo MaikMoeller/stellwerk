@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, Copy, Link2 } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import type { Device, Enrollment } from "../api/types";
 import { api } from "../backend";
 import { overviewQuery, refresh } from "../backend/queries";
@@ -12,11 +12,16 @@ import { type Os, pairCommand } from "../lib/pairing";
 import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
 import { PathField } from "./path-field";
+import { PhonePairing } from "./phone-pairing";
+import { PhoneSetup } from "./phone-setup";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "./ui/dialog";
 import { Field, Input } from "./ui/input";
 
-const OS_TABS: readonly Os[] = ["linux", "windows", "macos"];
+/** What is paired: an agent on one of these systems, or a phone with Syncthing-Fork. */
+type Tab = Os | "android";
+const TABS: readonly Tab[] = ["linux", "windows", "macos", "android"];
+const tabLabel = (tab: Tab) => (tab === "android" ? m.phone_tab() : osLabel(tab));
 
 /** Where the manual installation is described, for a device the script does not cover. */
 const MANUAL_INSTALL = "https://speicherstadt.org/stellwerk/installation.html#agent-on-a-device";
@@ -37,6 +42,51 @@ export function PairDialog({ variant = "outline" }: { variant?: "outline" | "def
 }
 
 function PairDialogContent({ onDone }: { onDone: () => void }) {
+  const [tab, setTab] = useState<Tab>("linux");
+  const [phone, setPhone] = useState<Device | undefined>();
+  return (
+    <DialogContent
+      title={m.pair_device()}
+      description={tab === "android" ? m.phone_description() : m.pair_description()}
+    >
+      {phone ? (
+        <PhoneSetup device={phone} onDone={onDone} />
+      ) : tab === "android" ? (
+        <>
+          <Tabs tab={tab} onTab={setTab} />
+          <PhonePairing onAdded={setPhone} />
+        </>
+      ) : (
+        <AgentPairing os={tab} tabs={<Tabs tab={tab} onTab={setTab} />} onDone={onDone} />
+      )}
+    </DialogContent>
+  );
+}
+
+function Tabs({ tab, onTab }: { tab: Tab; onTab: (tab: Tab) => void }) {
+  return (
+    <div role="tablist" aria-label={m.pair_os()} className="flex gap-1 rounded-lg bg-muted p-1">
+      {TABS.map((t) => (
+        <button
+          key={t}
+          type="button"
+          role="tab"
+          aria-selected={t === tab}
+          onClick={() => onTab(t)}
+          className={cn(
+            "h-9 flex-1 cursor-pointer rounded-md px-2 text-sm",
+            t === tab ? "bg-background font-medium shadow-sm" : "text-zinc-700 dark:text-zinc-300",
+          )}
+        >
+          {tabLabel(t)}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** A code for the agent, the command for `os`, then the new device's folders. */
+function AgentPairing({ os, tabs, onDone }: { os: Os; tabs: ReactNode; onDone: () => void }) {
   // A query, not an effect: one code per opened dialog, also under StrictMode; dropped on close.
   const enrollment = useQuery({
     queryKey: ["new-enrollment"],
@@ -56,20 +106,19 @@ function PairDialogContent({ onDone }: { onDone: () => void }) {
   });
   const device = status.data?.device;
 
+  if (device) return <NewDevice device={device} onDone={onDone} />;
   return (
-    <DialogContent title={m.pair_device()} description={m.pair_description()}>
-      {device ? (
-        <NewDevice device={device} onDone={onDone} />
-      ) : (
-        <Waiting
-          enrollment={enrollment.data}
-          expired={expired}
-          onNewCode={() => void enrollment.refetch()}
-          error={enrollment.error ? errorMessage(enrollment.error) : undefined}
-          onCancel={onDone}
-        />
-      )}
-    </DialogContent>
+    <>
+      {tabs}
+      <Waiting
+        os={os}
+        enrollment={enrollment.data}
+        expired={expired}
+        onNewCode={() => void enrollment.refetch()}
+        error={enrollment.error ? errorMessage(enrollment.error) : undefined}
+        onCancel={onDone}
+      />
+    </>
   );
 }
 
@@ -86,19 +135,20 @@ function useExpired(expiresAt: number | undefined): boolean {
 }
 
 function Waiting({
+  os,
   enrollment,
   expired,
   onNewCode,
   error,
   onCancel,
 }: {
+  os: Os;
   enrollment: Enrollment | undefined;
   expired: boolean;
   onNewCode: () => void;
   error: string | undefined;
   onCancel: () => void;
 }) {
-  const [os, setOs] = useState<Os>("linux");
   const [copied, setCopied] = useState<"copied" | "selected" | undefined>();
   const commandRef = useRef<HTMLElement>(null);
   const command = enrollment
@@ -116,25 +166,6 @@ function Waiting({
   return (
     <>
       <div className="flex flex-col gap-4">
-        <div role="tablist" aria-label={m.pair_os()} className="flex gap-1 rounded-lg bg-muted p-1">
-          {OS_TABS.map((tab) => (
-            <button
-              key={tab}
-              type="button"
-              role="tab"
-              aria-selected={tab === os}
-              onClick={() => setOs(tab)}
-              className={cn(
-                "h-9 flex-1 cursor-pointer rounded-md text-sm",
-                tab === os
-                  ? "bg-background font-medium shadow-sm"
-                  : "text-zinc-700 dark:text-zinc-300",
-              )}
-            >
-              {osLabel(tab)}
-            </button>
-          ))}
-        </div>
         <div className="flex flex-col gap-2">
           <span className="text-sm font-medium">{m.pair_step_install()}</span>
           <div className="flex items-stretch gap-2 rounded-lg border border-border bg-subtle p-2 pl-3">

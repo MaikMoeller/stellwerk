@@ -10,12 +10,13 @@ use stellwerk_protocol::{DesiredState, DeviceId, Folder, FolderMode, Peer, Versi
 
 use crate::model::{Config, Device, Hub};
 
-/// The desired state of one device, `None` when it is unknown or blocked.
+/// The desired state of one device, `None` when it is unknown, blocked or has no agent to
+/// apply it (a phone takes its folders as invitations from the hub).
 pub fn for_device(config: &Config, hub: &Hub, device_id: &str) -> Option<DesiredState> {
     let device = config
         .devices
         .iter()
-        .find(|device| device.id == device_id && device.approved)?;
+        .find(|device| device.id == device_id && device.approved && device.managed)?;
     let hub_id = DeviceId::new(&hub.syncthing_id);
     let folders = config
         .shares
@@ -117,6 +118,7 @@ mod tests {
             created_at: 0,
             last_seen: None,
             applied_rev: None,
+            managed: true,
         }
     }
 
@@ -188,6 +190,34 @@ mod tests {
     fn blocked_and_unknown_devices_get_nothing() {
         assert_eq!(for_device(&config(), &hub(), "blocked"), None);
         assert_eq!(for_device(&config(), &hub(), "nope"), None);
+    }
+
+    #[test]
+    fn a_phone_gets_no_desired_state_but_the_hub_shares_its_folders_with_it() {
+        let mut config = config();
+        let mut phone = device("phone", true);
+        phone.managed = false;
+        config.devices.push(phone);
+        config
+            .shares
+            .push(share("fotos", "phone", FolderMode::SendOnly));
+
+        assert_eq!(for_device(&config, &hub(), "phone"), None);
+        let state = for_hub(&config, &hub());
+        assert!(
+            state
+                .peers
+                .iter()
+                .any(|p| p.device_id.as_str() == "ST-phone")
+        );
+        let fotos = &state.folders[1];
+        assert_eq!(
+            fotos.mode,
+            FolderMode::SendReceive,
+            "the hub never follows a phone's mode"
+        );
+        let shared: Vec<_> = fotos.shared_with.iter().map(|d| d.as_str()).collect();
+        assert_eq!(shared, ["ST-a", "ST-phone"]);
     }
 
     #[test]

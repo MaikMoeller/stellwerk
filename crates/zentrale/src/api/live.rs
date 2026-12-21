@@ -16,6 +16,7 @@ use super::session::Admin;
 use crate::app::App;
 use crate::live::{LiveView, view};
 use crate::model::Config;
+use crate::phones::pending_views;
 
 /// Changes closer together than this go to the UI as one update.
 const THROTTLE: Duration = Duration::from_millis(300);
@@ -26,9 +27,11 @@ pub async fn status(State(app): State<App>, _: Reader) -> ApiResult<Json<LiveVie
 }
 
 fn live_view(app: &App, config: &Config) -> LiveView {
+    let live = app.live();
     LiveView {
         waiting: app.waiting(),
-        ..view(config, &app.live(), &app.conflicts())
+        pending: pending_views(config, &app.hub().syncthing_id, &live.hub.pending),
+        ..view(config, &live, &app.conflicts())
     }
 }
 
@@ -91,7 +94,7 @@ async fn update(app: &App) -> ApiResult<String> {
     let config = app.store().config().await?;
     let message = UiMessage::Update {
         revision: config.revision,
-        online: app.online_devices().into_keys().collect(),
+        online: app.online_everywhere(&config).into_keys().collect(),
         status: live_view(app, &config),
     };
     Ok(serde_json::to_string(&message).expect("UI messages serialize"))
@@ -122,6 +125,7 @@ mod tests {
                     "hub": { "folders": {}, "completion": {} },
                     "conflicts": {},
                     "waiting": [],
+                    "pending": [],
                 },
             })
         );

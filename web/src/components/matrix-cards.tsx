@@ -1,10 +1,11 @@
 import { Link } from "@tanstack/react-router";
-import { Clock, Database } from "lucide-react";
+import { Clock, Database, Smartphone } from "lucide-react";
 import type { Device, Folder, Live, Overview } from "../api/types";
 import { cellState, explainable } from "../lib/cell";
 import { deviceStatus, nowSeconds } from "../lib/format";
 import { folderBadge, folderSubline } from "../lib/live";
 import { type CellMode, CYCLE, type Draft, modeLabel } from "../lib/matrix";
+import { appFolderType } from "../lib/phones";
 import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
 import { DeviceIcon, StatusDot } from "./device-icon";
@@ -155,7 +156,17 @@ function DeviceLine({
               {m.matrix_waiting()}
             </span>
           )}
+          {state.invited && (
+            <span className="inline-flex items-center gap-0.5 text-info-foreground dark:text-info-accent">
+              <Smartphone className="size-3" aria-hidden="true" />
+              {m.matrix_invited()}
+            </span>
+          )}
         </span>
+        {/* On a phone the mode is what to set in the app; Stellwerk can't set it there. */}
+        {!device.managed && state.mode !== "off" && (
+          <span className="text-xs text-muted-foreground">{appFolderType(state.mode)}</span>
+        )}
         {explainable(state) && (
           // Short on screen ("72 % – Warum?"); the name says which folder and device.
           <button

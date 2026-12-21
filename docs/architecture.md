@@ -27,8 +27,9 @@ flowchart LR
   every device with a revision number, the connections to all agents, and the web UI.
 - **Hub Syncthing** on the machine running the server: controlled by the Stellwerk server with the
   same code as the devices, a member of every folder, keeps versions.
-- **Agent** (`crates/agent`) on every device: starts its own Syncthing, brings its configuration
-  to the desired state, reports status.
+- **Agent** (`crates/agent`) on every computer: starts its own Syncthing, brings its configuration
+  to the desired state, reports status. Android phones run Syncthing-Fork without it
+  ([Devices without an agent](#ohne-agent)).
 - **`protocol`**: the messages and the desired state. Describes only devices, folders, modes and
   paths.
 - **`engine`**: the only crate that knows about Syncthing.
@@ -143,7 +144,7 @@ SQLite with migrations embedded in the binary (`crates/zentrale/migrations`).
 
 | Table | Columns |
 |---|---|
-| `devices` | id, name, kind, os, public_key, syncthing_id, agent_version, syncthing_version, approved, created_at, last_seen, applied_rev |
+| `devices` | id, name, kind, os, public_key, syncthing_id, agent_version, syncthing_version, approved, created_at, last_seen, applied_rev, managed (0: a phone without an agent; its `public_key` is `syncthing:<device ID>`, which no agent can sign with) |
 | `folders` | id, label, syncthing_folder_id, ignore_patterns, versioning, encrypted_on_hub, created_at |
 | `shares` | folder_id, device_id, mode, path (no row = “off”) |
 | `enrollments` | code_hash, expires_at, used_at, device_id |
@@ -175,10 +176,12 @@ and a request with a token gets `403` there. A new password revokes every token.
 | `DELETE /api/leftovers/{name}` | delete one, with everything in it | |
 | `POST /api/shares` | apply a draft of modes and paths as one revision | M |
 | `PATCH`/`DELETE /api/devices/{id}` | rename, block, unblock, remove a device | |
-| `GET /api/devices/{id}/browse?path=` | the folder picker: a directory on a device that is online, asked of its agent (409 offline, 504 no answer) | R |
+| `GET /api/devices/{id}/browse?path=` | the folder picker: a directory on a device that is online, asked of its agent (409 offline or without an agent, 504 no answer) | R |
 | `GET /api/devices/{id}/search?q=&path=` | directories on a device that is online whose name matches `q`, below `path` (empty: the home directory); asked of its agent like `browse` | R |
 | `POST /api/enrollments`, `POST /api/enrollments/status` | new pairing code, has a device used it yet | |
 | `POST /api/waiting/{fingerprint}/approve`, `…/reject` | decide on a device waiting in the LAN | |
+| `POST /api/phones` | add a phone without an agent by its Syncthing device ID (`syncthingId`, optional `name`), checked by the hub | |
+| `DELETE /api/phones/pending/{syncthingId}` | forget a phone's knock at the hub | |
 | `GET /api/folders/{id}/conflicts/content`, `POST …/conflicts/resolve` | both sides of a conflict, resolve it | |
 | `GET /api/folders/{id}/versions`, `POST …/versions/restore` | versions on the hub, restore one | |
 | `GET /api/folders/{id}/devices/{device}/why?limit=` | why the folder is not at 100 % on the device: per file a reason, both versions and which is newer; the device's conflict copies (see [Why not 100 %](#why-not-100)) | R |
@@ -204,8 +207,40 @@ and one for the hub, as pure functions. The topology is a star:
   `<data>/folders/<Syncthing folder ID>`, in mode “Both”, with staggered versioning (one year by
   default), shared with every device that has the folder;
 - a blocked device gets no desired state and disappears from the hub's peers and folders;
+- a phone without an agent gets no desired state either, only the hub's side: it is a peer of the
+  hub and in the folders it has;
 - a Syncthing device ID is one peer, even if two devices report it; the store rejects a device
   whose Syncthing ID already belongs to another.
+
+## Devices without an agent { #ohne-agent }
+
+Android phones join with the app [Syncthing-Fork](https://github.com/researchxxl/syncthing-android)
+instead of the agent, so Stellwerk steers only the hub's side of them
+(`crates/zentrale/src/phones.rs`, `api/phones.rs`, `crates/engine/src/peers.rs`):
+
+1. The phone gets the hub's device ID from a QR code (the app's scanner fills in the ID only,
+   `DeviceActivity.java`) and the hub's address typed in, since the hub runs without discovery.
+2. It dials the hub, which turns the unknown device away and lists it in
+   `GET /rest/cluster/pending/devices`. The hub's monitor reads that list and
+   `GET /rest/system/connections` with every snapshot (also on `PendingDevicesChanged`), and the
+   live status carries the knocks that are not a device yet as `pending`.
+3. `POST /api/phones` checks the typed or knocked ID with the hub's `GET /rest/svc/deviceid`
+   (check digits, canonical form; lib/protocol/deviceid.go) and stores a device with
+   `managed = 0`. The next revision makes it a peer of the hub.
+4. A share in the matrix adds the phone to the hub's folder; Syncthing offers it to the phone,
+   which shows it as an invitation. `GET /rest/db/completion` says per folder and device whether
+   the phone took it: `remoteState` `notSharing` while the invitation is open, `valid` once it
+   announces the folder, and a disconnected phone that sent an index (`sequence` > 0) counts as
+   accepted (lib/model/model.go). A phone that was connected already when the folder was shared
+   sends no new cluster config until it accepts, so `unknown` while connected is open too. The UI
+   shows `offered`, `accepted` or `unknown`.
+
+Online and last seen come from the hub's connection; coming and going are logged as for agents.
+Everything an agent does (folder picker, search, revert, self-update) answers `409` for a phone,
+and **Why not 100 %?** rests on the hub's view. The phone's folder type and path are set in the
+app; Syncthing has no setting on the hub that makes a device only send or only receive, so the
+hub stays Both and its versions keep what a phone overwrites. Removing the device removes the peer
+from the hub; the phone keeps knocking until the server is removed in the app.
 
 ## MCP server { #mcp-server }
 
@@ -297,8 +332,9 @@ reads `/rest/db/status` for each folder as soon as something has happened, at mo
 second.
 
 - Each agent sends the result as `status` over its WebSocket.
-- The server watches the hub the same way and also reads `/rest/db/completion` for each folder and
-  each device: how much of a folder a device has, known from its index, even while it is offline
+- The server watches the hub the same way, also reads who is connected and who knocked
+  (`/rest/system/connections`, `/rest/cluster/pending/devices`), and reads `/rest/db/completion`
+  for each folder and each device: how much of a folder a device has, known from its index, even while it is offline
   (“214 changes wait on the server”). Items changed locally in a Receive only folder also count as
   missing there, because Syncthing announces them as invalid with an empty version. Only the
   device itself can tell them apart, so its `status` also contains `need_items` and
@@ -471,6 +507,7 @@ stop before it removes `status.json`.
 | `monitor` | event stream, folder status, completion of other devices, incoming changes |
 | `files` | conflict copies and versions in a folder on disk: find, parse, resolve, archive, keep a copy |
 | `out_of_sync` | the files that keep a folder from being complete on this device; revert after keeping a copy of each local change |
+| `peers` | other Syncthings as this one sees them: connections, devices that knocked, device ID check |
 
 ### Reconciler { #reconciler }
 

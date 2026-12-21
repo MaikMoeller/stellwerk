@@ -26,6 +26,7 @@ fn config() -> Config {
         created_at: 0,
         last_seen: None,
         applied_rev: None,
+        managed: true,
     };
     Config {
         revision: 1,

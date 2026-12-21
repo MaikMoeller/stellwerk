@@ -74,7 +74,7 @@ function Devices() {
         view={view}
         onView={choose}
       />
-      <WaitingDevices waiting={live?.waiting ?? []} />
+      <WaitingDevices waiting={live?.waiting ?? []} phones={live?.pending ?? []} />
       {overview &&
         (view === "cards" ? (
           <DeviceCards

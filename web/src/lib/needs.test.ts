@@ -11,14 +11,17 @@ const overview = {
   hub: { syncthingId: "HUB", address: "tcp://nas.local:22001", freeBytes: null },
 };
 const live: Live = { ...demoLive(now), conflicts: state.conflicts, waiting: state.waiting };
+/** The hub without the phone's open invitation. */
+const settled = { ...live.hub, completion: {} };
 
 describe("needs", () => {
-  it("lists conflicts, then devices waiting for approval, errors and changes kept on a device", () => {
+  it("lists conflicts, then devices waiting for approval, errors, changes kept on a device and open invitations", () => {
     expect(needs(overview, live).map((n) => n.kind)).toEqual([
       "conflict",
       "waiting",
       "error",
       "kept",
+      "invitation",
     ]);
   });
 
@@ -42,22 +45,22 @@ describe("needs", () => {
     expect(needs(overview, onlyAdded).some((n) => n.kind === "kept")).toBe(false);
   });
 
-  it("adds the agents older than the Zentrale last, in one row, without unapproved ones", () => {
+  it("adds the agents older than the Zentrale last, in one row, without unapproved ones or phones", () => {
     const last = needs({ ...overview, version: "0.2.0" }, live).at(-1);
     expect(last?.kind === "updates" && last.devices.map((d) => d.name)).toEqual(
-      state.devices.filter((d) => d.approved).map((d) => d.name),
+      state.devices.filter((d) => d.approved && d.managed).map((d) => d.name),
     );
   });
 
   it("does not count an offline device as something to settle", () => {
-    const quiet: Live = { ...live, conflicts: {}, waiting: [], devices: {} };
+    const quiet: Live = { ...live, conflicts: {}, waiting: [], devices: {}, hub: settled };
     expect(needs(overview, quiet)).toEqual([]);
     expect(state.devices.some((d) => !d.online)).toBe(true);
   });
 
   it("names a device whose agent never signed in", () => {
     const fresh = state.devices.map((d) => (d.online ? d : { ...d, lastSeen: null }));
-    const quiet: Live = { ...live, conflicts: {}, waiting: [], devices: {} };
+    const quiet: Live = { ...live, conflicts: {}, waiting: [], devices: {}, hub: settled };
     expect(needs({ ...overview, devices: fresh }, quiet).map((n) => n.kind)).toEqual(["never"]);
   });
 

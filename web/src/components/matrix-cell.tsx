@@ -1,7 +1,8 @@
-import { ArrowDown, ArrowUp, ArrowUpDown, Clock } from "lucide-react";
+import { ArrowDown, ArrowUp, ArrowUpDown, Clock, Smartphone } from "lucide-react";
 import type { Device, Folder, Live, Overview } from "../api/types";
 import { cellState, explainable } from "../lib/cell";
 import { type CellMode, cellName, type Draft, modeLabel } from "../lib/matrix";
+import { appFolderType } from "../lib/phones";
 import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
 
@@ -46,8 +47,10 @@ export function MatrixCell({
   onWhy: () => void;
 }) {
   const state = cellState(overview, live, draft, folder, device);
-  const { mode, changed, waiting, badge } = state;
-  const label = cellName(folder.label, device.name, mode, badge);
+  const { mode, changed, waiting, invited, badge } = state;
+  // On a phone the mode is what to set in the app; Stellwerk can't set it there.
+  const named = cellName(folder.label, device.name, mode, badge);
+  const label = device.managed || mode === "off" ? named : `${named} · ${appFolderType(mode)}`;
   return (
     <td className="border-l border-muted p-2">
       <div className="relative">
@@ -90,6 +93,12 @@ export function MatrixCell({
           <span className={BADGE}>
             <Clock className="size-2.5" strokeWidth={2.6} aria-hidden="true" />
             {m.matrix_waiting()}
+          </span>
+        )}
+        {invited && (
+          <span className={BADGE}>
+            <Smartphone className="size-2.5" strokeWidth={2.6} aria-hidden="true" />
+            {m.matrix_invited()}
           </span>
         )}
       </div>

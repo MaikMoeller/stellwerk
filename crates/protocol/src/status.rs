@@ -60,6 +60,23 @@ pub struct Completion {
     pub percent: f64,
     pub need_bytes: u64,
     pub need_items: u64,
+    /// Whether the other device took the folder.
+    #[serde(default)]
+    pub share: ShareState,
+}
+
+/// How another device holds a folder that is shared with it. A device whose engine is not
+/// managed by Stellwerk (a phone) gets the folder as an invitation and takes it itself.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ShareState {
+    /// It has the folder, or had it when it was last connected.
+    Accepted,
+    /// It is connected but has not taken the folder yet.
+    Offered,
+    /// Not connected, and nothing known from it.
+    #[default]
+    Unknown,
 }
 
 /// A file that changed on another device and arrived here.

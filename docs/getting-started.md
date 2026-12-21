@@ -8,7 +8,8 @@ internet, read the [Installation](installation.md) afterwards; it adds TLS, back
 
 - a **server** that is always on: Linux with Docker or Podman (a NAS, a mini PC, a
   VPS);
-- one or more **devices** that should sync: Linux, Windows or macOS;
+- one or more **devices** that should sync: Linux, Windows or macOS, and Android phones with
+  Syncthing-Fork ([Adding an Android phone](user-guide.md#android-phone));
 - the devices must reach the server on two ports: the web port (8080, or 443 behind a
   proxy) and the hub's sync port (22001).
 

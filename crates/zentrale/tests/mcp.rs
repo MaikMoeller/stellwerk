@@ -457,3 +457,39 @@ async fn a_client_of_2026_07_28_gets_no_more_than_its_token_allows() {
     assert!(after.ignore_patterns.is_empty());
     zentrale.stop().await.unwrap();
 }
+
+/// Ein Handy ohne Agent lässt sich nicht durchsuchen: Das sagt die Antwort, statt das Handy
+/// „offline“ zu nennen, während `list_devices` es online zeigt.
+#[tokio::test(flavor = "multi_thread")]
+async fn browse_and_search_on_a_phone_say_it_has_no_agent() {
+    let tmp = tempfile::tempdir().unwrap();
+    let zentrale = start_zentrale(tmp.path()).await;
+    let store = zentrale.app.store();
+    store
+        .add_unmanaged("PHONE-ID", "pixel", now())
+        .await
+        .unwrap();
+    store
+        .create_api_token("t", Scope::Read, &token_hash("stw_t"), now())
+        .await
+        .unwrap();
+    let mut client = Client {
+        router: router(zentrale.app.clone()),
+        token: "stw_t",
+        next_id: 0,
+    };
+    for (tool, arguments) in [
+        ("browse_device", json!({ "device": "pixel" })),
+        (
+            "search_device",
+            json!({ "device": "pixel", "query": "DCIM" }),
+        ),
+    ] {
+        let error = client.call(tool, arguments).await.unwrap_err();
+        assert_eq!(
+            error, "this device runs Syncthing without the Stellwerk agent",
+            "{tool}"
+        );
+    }
+    zentrale.stop().await.unwrap();
+}

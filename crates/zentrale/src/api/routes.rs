@@ -6,30 +6,21 @@ use axum::http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use super::access::{Manager, Reader};
+use super::devices::{DeviceView, device_view, needs_agent};
 use super::error::{ApiError, ApiResult};
 use super::session::Admin;
 use stellwerk_engine::files::Keep;
-use stellwerk_protocol::messages::{Directory, Matches, fingerprint};
+use stellwerk_protocol::messages::{Directory, Matches};
 
 use crate::agents;
 use crate::app::App;
 use crate::files::{self, ConflictContent, FileVersions};
 use crate::leftovers;
-use crate::model::{Device, DeviceKind, Folder, Share};
+use crate::model::{DeviceKind, Folder, Share};
 use crate::pairing::{CODE_LIFETIME_SECS, code_hash, new_code};
 use crate::proton;
 use crate::store::{DeviceUpdate, Event, ShareChange, now};
 use crate::waiting::Decision;
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct DeviceView {
-    #[serde(flatten)]
-    device: Device,
-    online: bool,
-    online_since: Option<i64>,
-    fingerprint: String,
-}
 
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,16 +41,6 @@ pub struct Overview {
     devices: Vec<DeviceView>,
     folders: Vec<Folder>,
     shares: Vec<Share>,
-}
-
-fn device_view(app: &App, device: Device) -> DeviceView {
-    let online_since = app.online_devices().get(&device.id).copied();
-    DeviceView {
-        fingerprint: fingerprint(&device.public_key),
-        online: online_since.is_some(),
-        online_since,
-        device,
-    }
 }
 
 pub async fn overview(State(app): State<App>, _: Reader) -> ApiResult<Json<Overview>> {
@@ -159,7 +140,7 @@ pub async fn update_agent(
     _: Admin,
     Path(id): Path<String>,
 ) -> ApiResult<StatusCode> {
-    app.store().device(&id).await?;
+    needs_agent(&app.store().device(&id).await?)?;
     if !app.live().devices.get(&id).is_some_and(|d| d.can_update) {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
@@ -177,7 +158,7 @@ pub async fn browse_device(
     Path(id): Path<String>,
     Query(query): Query<BrowseQuery>,
 ) -> ApiResult<Json<Directory>> {
-    app.store().device(&id).await?;
+    needs_agent(&app.store().device(&id).await?)?;
     Ok(Json(app.browse(&id, query.path).await?))
 }
 
@@ -202,7 +183,7 @@ pub async fn search_device(
             "the search needs a name",
         ));
     }
-    app.store().device(&id).await?;
+    needs_agent(&app.store().device(&id).await?)?;
     Ok(Json(app.search(&id, query.path, query.q).await?))
 }
 

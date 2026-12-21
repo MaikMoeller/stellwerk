@@ -13,6 +13,7 @@ const PAGES = [
   "/folders/projects?tab=settings",
   "/devices",
   "/devices/steamdeck",
+  "/devices/pixel",
   "/conflicts",
   "/tokens",
   "/login",

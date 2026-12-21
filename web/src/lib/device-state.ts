@@ -4,6 +4,7 @@ import { agentOutdated } from "./devices";
 import { osLabel, since } from "./format";
 import { byCount } from "./i18n";
 import { deviceProgress, keepsOwn, type Tone, waitingChanges } from "./live";
+import { invitation } from "./phones";
 
 // A device in one word, for its card and its line in the list: does someone have to do
 // something? Pure functions, tested without React.
@@ -13,14 +14,24 @@ export type Rank = 0 | 1 | 2;
 
 export type DeviceState = { tone: Tone | "danger"; text: string; rank: Rank };
 
-/** A folder on the device that needs a look: an error, or changes of its own it keeps. */
-export type FolderIssue = { folderId: string; label: string; kind: "error" | "own" };
+/**
+ * A folder on the device that needs a look: an error, changes of its own it keeps, or on a phone
+ * an invitation nobody accepted in the app yet.
+ */
+export type FolderIssue = { folderId: string; label: string; kind: "error" | "own" | "invited" };
 
-/** "Fehler", "eigene Fassung": what is wrong, after the folder's name. */
+/** "Fehler", "eigene Fassung", "Einladung offen": what is wrong, after the folder's name. */
 export const issueText = (issue: FolderIssue) =>
-  issue.kind === "error" ? m.badge_error() : m.device_issue_own();
+  ({ error: m.badge_error, own: m.device_issue_own, invited: m.device_issue_invited })[
+    issue.kind
+  ]();
 
-/** Folders on the device with an error or changes of its own the others lack. */
+const ISSUE_ORDER: Record<FolderIssue["kind"], number> = { error: 0, own: 1, invited: 2 };
+
+/**
+ * Folders on the device with an error, changes of its own the others lack, or an open
+ * invitation; errors first, so the card's one action goes to the worst.
+ */
 export function folderIssues(
   overview: Overview,
   live: Live | undefined,
@@ -40,8 +51,13 @@ export function folderIssues(
       if (keepsOwn(live, folder.id, device.id)) {
         return [{ folderId: folder.id, label: folder.label, kind: "own" }];
       }
+      // Only a phone takes a folder as an invitation in its app; an agent takes it by itself.
+      if (!device.managed && invitation(live, folder.id, device.id) === "offered") {
+        return [{ folderId: folder.id, label: folder.label, kind: "invited" }];
+      }
       return [];
-    });
+    })
+    .sort((a, b) => ISSUE_ORDER[a.kind] - ISSUE_ORDER[b.kind]);
 }
 
 /** The first thing the card says, and where it sorts. */
@@ -63,14 +79,16 @@ export function deviceState(
       rank: 0,
     };
   }
-  if (issues.length > 0) {
-    const count = issues.length;
+  const own = issues.filter((i) => i.kind === "own").length;
+  if (own > 0) {
     return {
       tone: "warn",
-      text: byCount(count, m.device_state_own_one, () => m.device_state_own_other({ count })),
+      text: byCount(own, m.device_state_own_one, () => m.device_state_own_other({ count: own })),
       rank: 0,
     };
   }
+  // Someone has to accept it in the app, so the phone sorts first; nothing is wrong, hence info.
+  if (issues.length > 0) return { tone: "info", text: m.device_state_invited(), rank: 0 };
   if (!device.online) {
     const text =
       device.lastSeen === null
@@ -103,10 +121,14 @@ export function sortDevices(devices: readonly Device[], rank: (device: Device) =
  * agent (one that runs only Syncthing, as on Android) has no agent version and says nothing
  * about one.
  */
-export function deviceMeta(device: Pick<Device, "os" | "agentVersion">) {
+export function deviceMeta(device: Pick<Device, "os" | "agentVersion" | "managed">) {
   const agent = device.agentVersion ? m.device_meta_agent({ version: device.agentVersion }) : "";
   return [deviceSystem(device), agent].filter(Boolean).join(" · ");
 }
 
-/** The system in words, the one place for cards, list and device page: "Linux", "Windows". */
-export const deviceSystem = (device: Pick<Device, "os">) => osLabel(device.os);
+/**
+ * The system in words, the one place for cards, list and device page: "Linux", "Windows"; a
+ * phone without the agent "Android · Syncthing-Fork · ohne Agent".
+ */
+export const deviceSystem = (device: Pick<Device, "os" | "managed">) =>
+  device.managed ? osLabel(device.os) : m.phone_badge();

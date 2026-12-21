@@ -1,8 +1,11 @@
 //! The UI's API in-process, without Syncthing: login, CSRF, folders, matrix, pairing codes.
 
+mod common;
+
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
+use common::browser::{Browser, PASSWORD, logged_in};
 use serde_json::{Value, json};
 use stellwerk_protocol::FolderMode;
 use stellwerk_zentrale::app::App;
@@ -11,8 +14,6 @@ use stellwerk_zentrale::model::{DeviceKind, Hub};
 use stellwerk_zentrale::server::router;
 use stellwerk_zentrale::store::{NewDevice, ShareChange, Store, now};
 use tower::ServiceExt;
-
-const PASSWORD: &str = "a long admin password";
 
 async fn app() -> (Router, App, tempfile::TempDir) {
     app_with_folders_in("/data/folders").await
@@ -31,78 +32,6 @@ async fn app_with_folders_in(folders_dir: &str) -> (Router, App, tempfile::TempD
     let client = stellwerk_engine::Client::new("http://127.0.0.1:9".parse().unwrap(), "none");
     let app = App::new(store, hub, client).await.unwrap();
     (router(app.clone()), app, dir)
-}
-
-/// A browser logged in as the admin.
-async fn logged_in(router: &Router, app: &App) -> Browser {
-    app.store()
-        .set_admin_password_hash(&hash_password(PASSWORD).unwrap())
-        .await
-        .unwrap();
-    let mut browser = Browser::default();
-    let (status, _) = browser
-        .send(
-            router,
-            "POST",
-            "/api/login",
-            Some(json!({ "password": PASSWORD })),
-        )
-        .await;
-    assert_eq!(status, StatusCode::OK);
-    browser
-}
-
-/// A browser: remembers the session cookie and the CSRF token. With `bearer` it is a script
-/// that sends an API token instead.
-#[derive(Default)]
-struct Browser {
-    cookie: Option<String>,
-    csrf: Option<String>,
-    bearer: Option<String>,
-}
-
-impl Browser {
-    async fn send(
-        &mut self,
-        router: &Router,
-        method: &str,
-        uri: &str,
-        body: Option<Value>,
-    ) -> (StatusCode, Value) {
-        let mut request = Request::builder().method(method).uri(uri);
-        if let Some(cookie) = &self.cookie {
-            request = request.header(header::COOKIE, cookie);
-        }
-        if let Some(csrf) = &self.csrf {
-            request = request.header("x-csrf-token", csrf);
-        }
-        if let Some(token) = &self.bearer {
-            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
-        }
-        let body = match body {
-            Some(json) => {
-                request = request.header(header::CONTENT_TYPE, "application/json");
-                Body::from(json.to_string())
-            }
-            None => Body::empty(),
-        };
-        let response = router
-            .clone()
-            .oneshot(request.body(body).unwrap())
-            .await
-            .unwrap();
-        if let Some(set) = response.headers().get(header::SET_COOKIE) {
-            let pair = set.to_str().unwrap().split(';').next().unwrap().to_string();
-            self.cookie = Some(pair);
-        }
-        let status = response.status();
-        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-        let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
-        if let Some(csrf) = json.get("csrfToken").and_then(Value::as_str) {
-            self.csrf = Some(csrf.to_string());
-        }
-        (status, json)
-    }
 }
 
 #[tokio::test]
@@ -342,6 +271,40 @@ async fn the_folder_picker_needs_a_known_device_that_is_online() {
         .await;
     assert_eq!(status, StatusCode::CONFLICT);
     assert_eq!(error["error"], "the device is offline");
+}
+
+#[tokio::test]
+async fn what_only_an_agent_can_do_is_refused_for_a_phone() {
+    let (router, app, _dir) = app().await;
+    let mut browser = logged_in(&router, &app).await;
+    let phone = app
+        .store()
+        .add_unmanaged("PHONE", "Pixel", now())
+        .await
+        .unwrap();
+    for (method, path) in [
+        ("GET", "browse?path="),
+        ("GET", "search?q=fotos"),
+        ("POST", "update"),
+    ] {
+        let uri = format!("/api/devices/{}/{path}", phone.id);
+        let (status, error) = browser.send(&router, method, &uri, None).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{uri}");
+        assert_eq!(
+            error["error"],
+            "this device runs Syncthing without the Stellwerk agent"
+        );
+    }
+    // Ohne Hub dahinter lässt sich keine Geräte-ID prüfen.
+    let (status, _) = browser
+        .send(
+            &router,
+            "POST",
+            "/api/phones",
+            Some(json!({ "syncthingId": "PHONE" })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
 }
 
 #[tokio::test]
@@ -890,4 +853,40 @@ async fn angriff_ein_token_nimmt_die_eigenen_aenderungen_eines_geraets_nicht_zur
         .send(&router, "POST", &revert("unbekannt"), None)
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{json}");
+}
+
+/// Angriff: Ein Handy annehmen oder ein Anklopfen verwerfen kann nur die Anmeldung im Browser
+/// mit CSRF-Token, kein API-Token (auch nicht „manage“), keine Sitzung ohne Token, niemand
+/// ohne Anmeldung. Abgelehnt wird vor jeder Frage an den Hub.
+#[tokio::test]
+async fn only_the_admin_in_the_browser_accepts_or_dismisses_a_phone() {
+    let (router, app, _dir) = app().await;
+    let mut admin = logged_in(&router, &app).await;
+    let (manage, _) = script(&router, &mut admin, "manage").await;
+    let no_csrf = Browser {
+        csrf: None,
+        ..admin.clone()
+    };
+    let id = "MFZWI3D-BONSGYC-YLTMRWG-C43ENR5-QXGZDMM-FZWI3DP-BONSGYY-LTMRWAD";
+    let body = Some(json!({ "syncthingId": id }));
+    let dismiss = format!("/api/phones/pending/{id}");
+    for (who, mut browser) in [
+        ("anonym", Browser::default()),
+        ("manage-Token", manage),
+        ("ohne CSRF", no_csrf),
+    ] {
+        let (status, _) = browser
+            .send(&router, "POST", "/api/phones", body.clone())
+            .await;
+        assert!(
+            status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN,
+            "{who}: {status}"
+        );
+        let (status, _) = browser.send(&router, "DELETE", &dismiss, None).await;
+        assert!(
+            status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN,
+            "{who}: {status}"
+        );
+    }
+    assert!(app.store().config().await.unwrap().devices.is_empty());
 }

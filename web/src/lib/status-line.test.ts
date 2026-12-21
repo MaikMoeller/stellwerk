@@ -13,7 +13,7 @@ const overview = {
 describe("statusParts", () => {
   it("says who is online, who is offline the longest, folders, size and the revision", () => {
     expect(statusParts(overview, demoLive(now), now)).toEqual([
-      "4 von 5 Geräten online",
+      "5 von 6 Geräten online",
       "office-pc seit 3 Tagen offline",
       "5 Ordner",
       expect.stringMatching(/ auf dem Server$/),

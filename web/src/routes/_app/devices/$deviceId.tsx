@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
+import { Smartphone } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Device, Live, Overview } from "../../../api/types";
 import { overviewQuery, statusQuery } from "../../../backend/queries";
@@ -13,6 +14,7 @@ import { deviceMeta, deviceState } from "../../../lib/device-state";
 import { nowSeconds } from "../../../lib/format";
 import { shareStatus } from "../../../lib/live";
 import { modeLabel } from "../../../lib/matrix";
+import { appFolderType } from "../../../lib/phones";
 import { m } from "../../../paraglide/messages.js";
 
 export const Route = createFileRoute("/_app/devices/$deviceId")({ component: DevicePage });
@@ -61,7 +63,14 @@ function DevicePage() {
         </div>
         <DeviceActions device={device} />
       </div>
-      <AgentUpdate overview={overview} live={live} device={device} />
+      {device.managed ? (
+        <AgentUpdate overview={overview} live={live} device={device} />
+      ) : (
+        <p className="flex items-start gap-2 text-[13px] text-muted-foreground">
+          <Smartphone className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          {m.phone_badge_hint()}
+        </p>
+      )}
       <Facts overview={overview} live={live} device={device} now={now} />
       <DeviceFolders overview={overview} live={live} device={device} />
     </>
@@ -105,7 +114,10 @@ function Facts({
   );
 }
 
-/** The folders on the device: mode, path and progress, each leading to its folder. */
+/**
+ * The folders on the device: mode, path and progress, each leading to its folder. A phone shows
+ * the folder type to pick in its app instead of the path.
+ */
 function DeviceFolders({
   overview,
   live,
@@ -141,9 +153,16 @@ function DeviceFolders({
                   >
                     {folder.label}
                   </Link>
-                  <span className="truncate font-mono text-xs text-muted-foreground">
-                    {share.path}
-                  </span>
+                  {device.managed ? (
+                    <span className="truncate font-mono text-xs text-muted-foreground">
+                      {share.path}
+                    </span>
+                  ) : (
+                    // The phone picks the path in its app; Stellwerk never sees it.
+                    <span className="text-xs text-muted-foreground">
+                      {appFolderType(share.mode)}
+                    </span>
+                  )}
                 </div>
                 <span className="inline-flex items-center gap-1.5 text-sm">
                   <ModeIcon mode={share.mode} />

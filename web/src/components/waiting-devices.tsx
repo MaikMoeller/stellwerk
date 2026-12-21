@@ -1,20 +1,28 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Radar } from "lucide-react";
-import type { WaitingDevice } from "../api/types";
+import type { PendingPhone, WaitingDevice } from "../api/types";
 import { api } from "../backend";
 import { refresh, statusQuery } from "../backend/queries";
 import { errorMessage } from "../lib/errors";
 import { nowSeconds, osLabel, since } from "../lib/format";
 import { m } from "../paraglide/messages.js";
+import { PendingPhoneRow } from "./pending-phones";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 
 /**
- * Devices in the LAN that came without a code (LAN pairing). They are let in here, after
- * comparing the fingerprint with the one the device printed.
+ * Devices in the LAN that came without a code (LAN pairing), and phones that knocked at the hub
+ * with its device ID. They are let in here, after comparing the fingerprint or ID with the one
+ * the device shows.
  */
-export function WaitingDevices({ waiting }: { waiting: readonly WaitingDevice[] }) {
-  if (waiting.length === 0) return null;
+export function WaitingDevices({
+  waiting,
+  phones,
+}: {
+  waiting: readonly WaitingDevice[];
+  phones: readonly PendingPhone[];
+}) {
+  if (waiting.length === 0 && phones.length === 0) return null;
   return (
     <Card aria-labelledby="waiting-title" className="flex flex-col gap-3 px-5 py-4">
       <div className="flex flex-col gap-0.5">
@@ -26,6 +34,9 @@ export function WaitingDevices({ waiting }: { waiting: readonly WaitingDevice[] 
       <ul className="flex flex-col divide-y divide-border">
         {waiting.map((device) => (
           <WaitingRow key={device.fingerprint} device={device} />
+        ))}
+        {phones.map((phone) => (
+          <PendingPhoneRow key={phone.syncthingId} phone={phone} />
         ))}
       </ul>
     </Card>

@@ -94,6 +94,18 @@ describe("matrix draft", () => {
     expect(isWaiting(offline, 11)).toBe(false);
     expect(isWaiting({ ...online, appliedRev: 1 }, 12)).toBe(false);
   });
+
+  it("asks no path of a phone and lets nothing wait for it", () => {
+    const o = overview();
+    const devices = o.devices.map((d) => (d.id === "pixel" ? { ...d, online: false } : d));
+    const offlinePhone = { ...o, devices };
+    const draft = setCell(offlinePhone, new Map(), "music", "pixel", "sendReceive");
+    expect(draftChanges(offlinePhone, draft)).toEqual([
+      { folderId: "music", deviceId: "pixel", mode: "sendReceive" },
+    ]);
+    expect(newShares(offlinePhone, draft)).toEqual([]);
+    expect(offlineChanges(offlinePhone, draft)).toBe(0);
+  });
 });
 
 describe("cellName", () => {

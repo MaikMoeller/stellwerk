@@ -1,10 +1,10 @@
 //! Devices: enrolling with a one-time code or by approval in the UI, updates on every hello,
-//! renaming, blocking.
+//! renaming, blocking; devices without an agent added by their Syncthing ID.
 
 use sqlx::{FromRow, Sqlite, SqliteExecutor, Transaction};
 
 use super::{Result, Store, StoreError, bump, new_id, to_u64};
-use crate::model::{Device, DeviceKind};
+use crate::model::{Device, DeviceKind, unmanaged_key};
 
 /// What an agent reports about itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -48,6 +48,7 @@ struct Row {
     created_at: i64,
     last_seen: Option<i64>,
     applied_rev: Option<i64>,
+    managed: bool,
 }
 
 impl From<Row> for Device {
@@ -65,6 +66,7 @@ impl From<Row> for Device {
             created_at: row.created_at,
             last_seen: row.last_seen,
             applied_rev: row.applied_rev.map(to_u64),
+            managed: row.managed,
         }
     }
 }
@@ -74,7 +76,7 @@ macro_rules! select_devices {
     ($rest:literal) => {
         concat!(
             "SELECT id, name, kind, os, public_key, syncthing_id, agent_version, ",
-            "syncthing_version, approved, created_at, last_seen, applied_rev FROM devices ",
+            "syncthing_version, approved, created_at, last_seen, applied_rev, managed FROM devices ",
             $rest
         )
     };
@@ -127,7 +129,7 @@ impl Store {
         }
         let (id, new) = match known {
             Some((id, _)) => (id, false),
-            None => (insert_device(&mut tx, &device, now).await?, true),
+            None => (insert_device(&mut tx, &device, true, now).await?, true),
         };
         sqlx::query("UPDATE enrollments SET device_id = ? WHERE code_hash = ?")
             .bind(&id)
@@ -145,7 +147,36 @@ impl Store {
     /// Adds a device approved in the UI without a code (LAN pairing).
     pub async fn add_device(&self, device: NewDevice, now: i64) -> Result<Device> {
         let mut tx = self.write().await?;
-        let id = insert_device(&mut tx, &device, now).await?;
+        let id = insert_device(&mut tx, &device, true, now).await?;
+        bump(&mut tx).await?;
+        tx.commit().await?;
+        self.device(&id).await
+    }
+
+    /// Adds a device that runs Syncthing without the agent, known only by its Syncthing ID
+    /// (an Android phone with Syncthing-Fork). The hub gets it as a peer: new revision.
+    pub async fn add_unmanaged(&self, syncthing_id: &str, name: &str, now: i64) -> Result<Device> {
+        let device = NewDevice {
+            name: name.to_string(),
+            kind: DeviceKind::Phone,
+            os: "android".into(),
+            public_key: unmanaged_key(syncthing_id),
+            syncthing_id: syncthing_id.to_string(),
+            agent_version: String::new(),
+            syncthing_version: String::new(),
+        };
+        let mut tx = self.write().await?;
+        let known: Option<(String,)> =
+            sqlx::query_as("SELECT name FROM devices WHERE syncthing_id = ?")
+                .bind(syncthing_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+        if let Some((name,)) = known {
+            return Err(StoreError::Invalid(format!(
+                "this Syncthing device ID already belongs to the device \"{name}\""
+            )));
+        }
+        let id = insert_device(&mut tx, &device, false, now).await?;
         bump(&mut tx).await?;
         tx.commit().await?;
         self.device(&id).await
@@ -280,6 +311,7 @@ async fn refuse_taken_syncthing_id(
 async fn insert_device(
     tx: &mut Transaction<'_, Sqlite>,
     device: &NewDevice,
+    managed: bool,
     now: i64,
 ) -> Result<String> {
     let known: Option<(String,)> = sqlx::query_as("SELECT id FROM devices WHERE public_key = ?")
@@ -293,8 +325,8 @@ async fn insert_device(
     let id = new_id();
     sqlx::query(
         "INSERT INTO devices (id, name, kind, os, public_key, syncthing_id, agent_version, \
-         syncthing_version, approved, created_at, last_seen) \
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?)",
+         syncthing_version, approved, created_at, last_seen, managed) \
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?)",
     )
     .bind(&id)
     .bind(&device.name)
@@ -306,160 +338,12 @@ async fn insert_device(
     .bind(&device.syncthing_version)
     .bind(now)
     .bind(now)
+    .bind(managed)
     .execute(&mut **tx)
     .await?;
     Ok(id)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::store::test_store;
-
-    fn laptop() -> NewDevice {
-        NewDevice {
-            name: "laptop".into(),
-            kind: DeviceKind::Laptop,
-            os: "linux".into(),
-            public_key: "KEY".into(),
-            syncthing_id: "ST-1".into(),
-            agent_version: "0.1.0".into(),
-            syncthing_version: "v2.1.6".into(),
-        }
-    }
-
-    #[tokio::test]
-    async fn a_code_enrolls_once_and_only_before_it_expires() {
-        let (store, _dir) = test_store().await;
-        store.create_enrollment("fresh", 100).await.unwrap();
-        store.create_enrollment("old", 10).await.unwrap();
-
-        assert_eq!(store.enroll("old", laptop(), 50).await.unwrap(), None);
-        assert_eq!(store.enroll("unknown", laptop(), 50).await.unwrap(), None);
-        let enrolled = store.enroll("fresh", laptop(), 50).await.unwrap().unwrap();
-        assert!(enrolled.new);
-        let device = enrolled.device;
-        assert_eq!(device.name, "laptop");
-        assert!(device.approved);
-        assert_eq!(store.revision().await.unwrap(), 1);
-
-        let mut again = laptop();
-        again.public_key = "OTHER".into();
-        assert_eq!(store.enroll("fresh", again, 60).await.unwrap(), None);
-        assert_eq!(
-            store.device_by_key("KEY").await.unwrap().map(|d| d.id),
-            Some(device.id)
-        );
-    }
-
-    #[tokio::test]
-    async fn a_known_key_with_a_fresh_code_gets_its_device_back() {
-        let (store, _dir) = test_store().await;
-        store.create_enrollment("first", 100).await.unwrap();
-        store.create_enrollment("second", 100).await.unwrap();
-        let device = store.enroll("first", laptop(), 1).await.unwrap().unwrap();
-
-        let again = store.enroll("second", laptop(), 2).await.unwrap().unwrap();
-        assert!(!again.new);
-        assert_eq!(again.device.id, device.device.id);
-        assert_eq!(store.revision().await.unwrap(), 1, "no new peer");
-        assert_eq!(
-            store.enrolled_device("second").await.unwrap(),
-            Some(device.device.id.clone()),
-            "the pairing dialog sees the code used"
-        );
-        assert_eq!(store.config().await.unwrap().devices.len(), 1);
-
-        // A blocked device does not use up a code.
-        let block = DeviceUpdate {
-            approved: Some(false),
-            ..DeviceUpdate::default()
-        };
-        store
-            .update_device(&device.device.id, &block)
-            .await
-            .unwrap();
-        store.create_enrollment("third", 100).await.unwrap();
-        assert_eq!(store.enroll("third", laptop(), 3).await.unwrap(), None);
-        assert_eq!(store.enrolled_device("third").await.unwrap(), None);
-    }
-
-    #[tokio::test]
-    async fn a_syncthing_id_belongs_to_one_device() {
-        let (store, _dir) = test_store().await;
-        for code in ["first", "second", "third"] {
-            store.create_enrollment(code, 100).await.unwrap();
-        }
-        store.enroll("first", laptop(), 1).await.unwrap().unwrap();
-
-        let mut copy = laptop();
-        copy.public_key = "COPY".into();
-        let refused = store.enroll("second", copy.clone(), 2).await;
-        assert!(
-            matches!(refused, Err(StoreError::Invalid(_))),
-            "{refused:?}"
-        );
-        assert_eq!(store.config().await.unwrap().devices.len(), 1);
-
-        copy.syncthing_id = "ST-2".into();
-        let other = store
-            .enroll("second", copy.clone(), 3)
-            .await
-            .unwrap()
-            .unwrap();
-        copy.syncthing_id = "ST-1".into();
-        let refused = store.device_seen(&other.device.id, &copy, 4).await;
-        assert!(
-            matches!(refused, Err(StoreError::Invalid(_))),
-            "{refused:?}"
-        );
-        assert_eq!(
-            store.device(&other.device.id).await.unwrap().syncthing_id,
-            "ST-2"
-        );
-    }
-
-    #[tokio::test]
-    async fn only_a_new_syncthing_id_or_blocking_raises_the_revision() {
-        let (store, _dir) = test_store().await;
-        store.create_enrollment("code", 100).await.unwrap();
-        let device = store
-            .enroll("code", laptop(), 1)
-            .await
-            .unwrap()
-            .unwrap()
-            .device;
-
-        assert!(!store.device_seen(&device.id, &laptop(), 2).await.unwrap());
-        let mut fresh = laptop();
-        fresh.syncthing_id = "ST-2".into();
-        assert!(store.device_seen(&device.id, &fresh, 3).await.unwrap());
-        assert_eq!(store.revision().await.unwrap(), 2);
-
-        let rename = DeviceUpdate {
-            name: Some("work".into()),
-            ..DeviceUpdate::default()
-        };
-        assert_eq!(
-            store.update_device(&device.id, &rename).await.unwrap().name,
-            "work"
-        );
-        assert_eq!(store.revision().await.unwrap(), 2);
-
-        let block = DeviceUpdate {
-            approved: Some(false),
-            ..DeviceUpdate::default()
-        };
-        assert!(
-            !store
-                .update_device(&device.id, &block)
-                .await
-                .unwrap()
-                .approved
-        );
-        assert_eq!(store.revision().await.unwrap(), 3);
-
-        store.set_applied(&device.id, 3, 4).await.unwrap();
-        assert_eq!(store.device(&device.id).await.unwrap().applied_rev, Some(3));
-    }
-}
+#[path = "devices_tests.rs"]
+mod tests;

@@ -37,8 +37,9 @@ flowchart LR
 
 - The **Stellwerk server** runs on your server. It stores which folder goes to which device and
   turns that into a *desired state* for each device.
-- A small **agent** runs on every device (Linux, Windows, macOS). It brings its own Syncthing, gets
-  its desired state from the server and sets up its Syncthing accordingly.
+- A small **agent** runs on every computer (Linux, Windows, macOS). It brings its own Syncthing,
+  gets its desired state from the server and sets up its Syncthing accordingly. Android phones
+  use the app Syncthing-Fork instead ([Adding an Android phone](user-guide.md#android-phone)).
 - A **hub Syncthing** on the server is a member of every folder and keeps a full copy with
   versions. The devices sync with the hub, so even two PCs that are never on at the same time get
   each other's changes.

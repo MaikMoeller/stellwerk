@@ -8,6 +8,7 @@ import { errorMessage } from "../lib/errors";
 import { deviceStatus, nowSeconds } from "../lib/format";
 import { folderSize, shareStatus, syncProgress } from "../lib/live";
 import { type CellMode, matrixDevices, storedMode } from "../lib/matrix";
+import { appFolderType } from "../lib/phones";
 import { cn } from "../lib/utils";
 import { hasReason } from "../lib/why";
 import { m } from "../paraglide/messages.js";
@@ -226,16 +227,29 @@ function DeviceRow({
         onValueChange={(mode) => onChange({ mode })}
         options={options()}
       />
-      <PathField
-        device={device}
-        label={m.folder_path_for({ device: device.name })}
-        value={off ? "" : row.path}
-        placeholder={off ? m.folder_not_here() : placeholder}
-        disabled={off}
-        onChange={(path) => onChange({ path })}
-      />
+      {device.managed ? (
+        <PathField
+          device={device}
+          label={m.folder_path_for({ device: device.name })}
+          value={off ? "" : row.path}
+          placeholder={off ? m.folder_not_here() : placeholder}
+          disabled={off}
+          onChange={(path) => onChange({ path })}
+        />
+      ) : (
+        // The phone picks the path when it accepts the invitation; Stellwerk never sees it.
+        <Input
+          disabled
+          aria-label={m.folder_path_for({ device: device.name })}
+          value=""
+          placeholder={off ? m.folder_not_here() : m.phone_path_in_app()}
+        />
+      )}
       <span className="flex flex-wrap items-baseline gap-x-2 text-[13px] text-muted-foreground">
         {off ? m.folder_not_here() : status}
+        {row.mode !== "off" && !device.managed && (
+          <span className="w-full">{appFolderType(row.mode)}</span>
+        )}
         {!off && explain && (
           <button
             type="button"

@@ -3,6 +3,7 @@ import { m } from "../paraglide/messages.js";
 import { ago, nowSeconds } from "./format";
 import { byCount, intlLocale } from "./i18n";
 import { isWaiting } from "./matrix";
+import { invitation, invitationText, openInvitations } from "./phones";
 
 // What the live state means for a folder or a device, in the UI's words. Pure functions.
 
@@ -40,7 +41,8 @@ export function completion(live: Live | undefined, folderId: string, deviceId: s
  */
 export function syncProgress(live: Live | undefined, folderId: string, deviceId: string) {
   const done = completion(live, folderId, deviceId);
-  if (!done) return undefined;
+  // A phone that has not accepted the folder yet is not behind, it has not started.
+  if (!done || done.share === "offered") return undefined;
   const own = live?.devices[deviceId]?.folders[folderId];
   const localChanges = own?.localChanges ?? 0;
   if (!own || localChanges === 0) {
@@ -196,6 +198,12 @@ const loadingWith = (loading: string, local: string | undefined) =>
 /** The second line of a device's status. */
 export function deviceSummary(overview: Overview, live: Live | undefined, device: Device): string {
   if (!device.approved) return m.device_gets_no_folders();
+  const invited = openInvitations([device], live, overview.shares).length;
+  if (invited > 0) {
+    return byCount(invited, m.phone_invitations_one, () =>
+      m.phone_invitations_other({ count: invited }),
+    );
+  }
   const waiting = waitingChanges(overview, live, device.id);
   const count = formatCount(waiting);
   if (!device.online) {
@@ -248,6 +256,10 @@ export function shareStatus(
   folderId: string,
   revision: number,
 ) {
+  if (!device.managed) {
+    const open = invitationText(invitation(live, folderId, device.id), device.online);
+    if (open) return open;
+  }
   const done = syncProgress(live, folderId, device.id);
   const missing = done?.missing ?? 0;
   const count = formatCount(missing);

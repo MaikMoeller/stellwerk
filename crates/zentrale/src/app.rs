@@ -17,7 +17,8 @@ use stellwerk_protocol::out_of_sync::{FolderFiles, Reverted};
 use crate::browse::{self, BrowseError, Jobs, Request};
 use crate::ca::Ca;
 use crate::live::{DeviceLive, Live};
-use crate::model::Hub;
+use crate::model::{Config, Hub};
+use crate::phones;
 use crate::store::{NewDevice, Result, Store};
 use crate::waiting::{Decision, Place, Refused, Waiting, WaitingView};
 use crate::webhook::Webhook;
@@ -217,6 +218,21 @@ impl App {
             .iter()
             .map(|(id, connection)| (id.clone(), connection.since))
             .collect()
+    }
+
+    /// Device ID → connected since, for everything that shows who is online: agents by their
+    /// socket, devices without an agent by the hub's connection to them.
+    pub fn online_everywhere(&self, config: &Config) -> BTreeMap<String, i64> {
+        let connections = lock(&self.inner.live).hub.connections.clone();
+        let phones = config.devices.iter().filter_map(|device| {
+            Some((
+                device.id.clone(),
+                phones::connected_since(device, &connections)?,
+            ))
+        });
+        let mut online = self.online_devices();
+        online.extend(phones);
+        online
     }
 
     /// A directory on a connected device, for the folder picker.

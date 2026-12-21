@@ -20,6 +20,9 @@ pub struct DeviceSummary {
     pub os: String,
     pub online: bool,
     pub blocked: bool,
+    /// `false` for a phone with Syncthing-Fork and no Stellwerk agent: it takes its folders as
+    /// invitations in its app, with the path and mode set there.
+    pub agent: bool,
     /// Seconds since the Unix epoch.
     pub last_seen: Option<i64>,
 }
@@ -34,6 +37,7 @@ pub fn devices(config: &Config, online: &BTreeMap<String, i64>) -> Vec<DeviceSum
             os: device.os.clone(),
             online: online.contains_key(&device.id),
             blocked: !device.approved,
+            agent: device.managed,
             last_seen: device.last_seen,
         })
         .collect()

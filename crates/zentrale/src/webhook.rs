@@ -199,7 +199,7 @@ async fn watch_away(app: App, settings: Settings) {
     loop {
         match app.store().config().await {
             Ok(config) => {
-                let online = app.online_devices().into_keys().collect();
+                let online = app.online_everywhere(&config).into_keys().collect();
                 let away = away_devices(&config, &online, now(), settings.away);
                 reported.retain(|id| away.iter().any(|(away_id, _, _)| away_id == id));
                 for (id, name, seen) in away {
@@ -247,6 +247,7 @@ mod tests {
             created_at: 0,
             last_seen,
             applied_rev: None,
+            managed: true,
         }
     }
 

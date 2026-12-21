@@ -21,6 +21,7 @@ fn device(id: &str, name: &str) -> Device {
         created_at: 0,
         last_seen: Some(5),
         applied_rev: Some(1),
+        managed: true,
     }
 }
 

@@ -183,7 +183,12 @@ function WhyBody({
     <>
       {done && <Done action={done} device={context.device.name} />}
       <Answer summary={summary} />
-      {summary.actions.length > 0 && !done && (
+      {!context.device.managed && (
+        <p className="text-xs text-muted-foreground">
+          {m.why_phone({ device: context.device.name })}
+        </p>
+      )}
+      {summary.actions.length > 0 && !done && context.device.managed && (
         <Actions
           why={why}
           context={context}

@@ -17,6 +17,7 @@ import {
   demoState,
 } from "./fixtures";
 import { demoDirectory } from "./folders";
+import { demoPhoneApi } from "./phones";
 import { demoWhy } from "./why";
 
 /** How many status polls until the demo's "new device" shows up in the pairing dialog. */
@@ -89,7 +90,7 @@ const demoFolderFiles = (
 type RunningState = DemoState & Required<Pick<DemoState, "leftovers">>;
 
 const DEMO_HUB = {
-  syncthingId: "HUB-SYNCTHING-ID",
+  syncthingId: "7NWEN3C-CKTJNSA-XB6VQ3A-3NHVH3I-OLBNJRR-YQAJFEN-NEZGXUG-FGR3BAQ",
   address: "tcp://nas.local:22001",
   freeBytes: 1_240_000_000_000,
 };
@@ -123,6 +124,30 @@ const demoRemovals = (
     }
     set({ ...state, leftovers: state.leftovers.filter((l) => l.name !== name) });
   },
+});
+
+/** A device whose agent just paired, online and on the next revision. */
+const newAgentDevice = (
+  state: DemoState,
+  name = "workshop-pc",
+  os = "linux",
+  fingerprint = "5E21-D0A7-88C3-41F9",
+): Device => ({
+  id: `${name}-${state.devices.length}`,
+  name,
+  kind: "desktop",
+  os,
+  syncthingId: `${name.toUpperCase()}-SYNCTHING-ID`,
+  agentVersion: "0.1.0",
+  syncthingVersion: "v2.2.0",
+  approved: true,
+  createdAt: nowSeconds(),
+  lastSeen: nowSeconds(),
+  appliedRev: state.revision + 1,
+  online: true,
+  onlineSince: nowSeconds(),
+  fingerprint,
+  managed: true,
 });
 
 export function demoApi(seed: DemoState = demoState(nowSeconds())): Api {
@@ -160,26 +185,8 @@ export function demoApi(seed: DemoState = demoState(nowSeconds())): Api {
     shares: state.shares,
   });
 
-  const newDevice = (
-    name = "workshop-pc",
-    os = "linux",
-    fingerprint = "5E21-D0A7-88C3-41F9",
-  ): Device => ({
-    id: `${name}-${state.devices.length}`,
-    name,
-    kind: "desktop",
-    os,
-    syncthingId: `${name.toUpperCase()}-SYNCTHING-ID`,
-    agentVersion: "0.1.0",
-    syncthingVersion: "v2.2.0",
-    approved: true,
-    createdAt: nowSeconds(),
-    lastSeen: nowSeconds(),
-    appliedRev: state.revision + 1,
-    online: true,
-    onlineSince: nowSeconds(),
-    fingerprint,
-  });
+  const newDevice = (name?: string, os?: string, fingerprint?: string) =>
+    newAgentDevice(state, name, os, fingerprint);
 
   const takeWaiting = (fingerprint: string) => {
     const waiting = state.waiting.find((w) => w.fingerprint === fingerprint);
@@ -288,11 +295,17 @@ export function demoApi(seed: DemoState = demoState(nowSeconds())): Api {
     rejectWaiting: async (fingerprint) => {
       takeWaiting(fingerprint);
     },
+    ...demoPhoneApi(
+      () => state,
+      (next) => setState({ ...state, ...next }),
+      bump,
+    ),
     events: async (limit = 20) => state.events.slice(0, limit),
     status: async () => ({
       ...demoLive(nowSeconds()),
       conflicts: structuredClone(state.conflicts),
       waiting: structuredClone(state.waiting),
+      pending: structuredClone(state.pending),
     }),
     conflictContent: async (folderId, path) => {
       if (!state.conflicts[folderId]?.some((c) => c.path === path)) {

@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 use stellwerk_protocol::{FolderMode, Versioning};
 
-/// What kind of machine a device is; only for the icon in the UI.
+/// What kind of machine a device is; for the icon in the UI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DeviceKind {
@@ -50,6 +50,10 @@ pub struct Device {
     pub created_at: i64,
     pub last_seen: Option<i64>,
     pub applied_rev: Option<u64>,
+    /// `true`: a Stellwerk agent runs Syncthing there. `false`: Syncthing without the agent
+    /// (Android with Syncthing-Fork); only the hub is configured, the device takes the
+    /// folders offered to it itself.
+    pub managed: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -82,6 +86,12 @@ pub struct Config {
     pub devices: Vec<Device>,
     pub folders: Vec<Folder>,
     pub shares: Vec<Share>,
+}
+
+/// What a device without an agent stores instead of a public key: unique per device, and no
+/// agent can sign in with it, since it is no key.
+pub fn unmanaged_key(syncthing_id: &str) -> String {
+    format!("syncthing:{syncthing_id}")
 }
 
 /// The server's own Syncthing, member of every folder.

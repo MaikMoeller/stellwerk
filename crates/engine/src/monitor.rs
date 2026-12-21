@@ -10,6 +10,7 @@ use tokio::sync::{mpsc, watch};
 
 use crate::client::Client;
 use crate::error::Result;
+use crate::peers::{PeerConnection, PendingDevice, share_state};
 
 /// At most one fresh read per second, as the plan's status messages need.
 pub const THROTTLE: Duration = Duration::from_secs(1);
@@ -22,7 +23,8 @@ const FAILURES_TO_WARN: u32 = 3;
 /// The events that change what a snapshot shows (lib/events/events.go).
 const EVENTS: &str = "StateChanged,FolderSummary,FolderErrors,FolderCompletion,\
                       LocalIndexUpdated,RemoteIndexUpdated,DeviceConnected,\
-                      DeviceDisconnected,RemoteChangeDetected,ConfigSaved";
+                      DeviceDisconnected,RemoteChangeDetected,ConfigSaved,\
+                      PendingDevicesChanged,ClusterConfigReceived";
 
 /// Everything the monitor knows at one moment.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -30,11 +32,16 @@ pub struct Snapshot {
     pub folders: Vec<FolderStatus>,
     /// Only with [`Options::completion`]: every folder × every other device in it.
     pub completion: Vec<Completion>,
+    /// Only with [`Options::completion`]: every configured device, connected or not.
+    pub connections: Vec<PeerConnection>,
+    /// Only with [`Options::completion`]: devices that knocked without being configured.
+    pub pending: Vec<PendingDevice>,
 }
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Options {
-    /// Also read how far every other device is (the hub does, agents do not).
+    /// Also read how far every other device is, who is connected and who knocked (the hub
+    /// does, agents do not).
     pub completion: bool,
 }
 
@@ -64,6 +71,10 @@ pub struct CompletionReply {
     pub completion: f64,
     pub need_bytes: u64,
     pub need_items: u64,
+    /// `valid`, `notSharing`, `paused` or `unknown` (lib/model/folderstate.go).
+    pub remote_state: String,
+    /// The highest index sequence known from the device; above 0 once it announced the folder.
+    pub sequence: i64,
 }
 
 /// One entry of `GET /rest/events`.
@@ -143,6 +154,10 @@ pub async fn snapshot(client: &Client, options: Options) -> Result<Snapshot> {
         String::new()
     };
     let mut snapshot = Snapshot::default();
+    if options.completion {
+        snapshot.connections = client.connections().await?;
+        snapshot.pending = client.pending_devices().await?;
+    }
     for folder in &config.folders {
         let summary = client.folder_summary(&folder.id).await?;
         snapshot.folders.push(folder_status(&folder.id, &summary));
@@ -151,12 +166,17 @@ pub async fn snapshot(client: &Client, options: Options) -> Result<Snapshot> {
         }
         for device in folder.devices.iter().filter(|d| d.device_id != my_id) {
             let reply = client.completion(&folder.id, &device.device_id).await?;
+            let connected = snapshot
+                .connections
+                .iter()
+                .any(|c| c.device == device.device_id && c.connected);
             snapshot.completion.push(Completion {
                 folder: folder.id.clone(),
                 device: device.device_id.clone(),
                 percent: reply.completion,
                 need_bytes: reply.need_bytes,
                 need_items: reply.need_items,
+                share: share_state(&reply.remote_state, reply.sequence, connected),
             });
         }
     }

@@ -6,6 +6,7 @@
 //! - [`reconcile`] is the pure part: actual config + desired state → list of API calls.
 //! - [`apply`] runs those calls; the only place where reconciling has side effects.
 //! - [`monitor`] follows the event stream: folder states, completion, remote changes.
+//! - [`peers`] other Syncthings: who is connected, who knocked unknown, device ID checks.
 //! - [`out_of_sync`] lists the files that keep a folder from being complete, and reverts.
 //! - [`files`] finds and resolves conflict copies and archives versions in a folder on disk.
 //! - [`ignore`] writes patterns that exclude exactly one path.
@@ -18,6 +19,7 @@ pub mod files;
 pub mod ignore;
 pub mod monitor;
 pub mod out_of_sync;
+pub mod peers;
 pub mod pin;
 pub mod process;
 pub mod reconcile;

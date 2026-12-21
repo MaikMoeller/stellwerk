@@ -71,6 +71,12 @@ export function statusLine(overview: Overview, live: Live | undefined, device: D
     : deviceSummary(overview, live, device);
 }
 
+const ISSUE_COLOR = {
+  error: "text-danger",
+  own: "text-warn-foreground",
+  invited: "text-info-foreground dark:text-info-accent",
+} as const;
+
 /** "3 Ordner", then only the folders with a problem by name. */
 export function FolderSummary({
   overview,
@@ -93,10 +99,7 @@ export function FolderSummary({
       {issues.map((issue) => (
         <span
           key={issue.folderId}
-          className={cn(
-            "font-medium break-words",
-            issue.kind === "error" ? "text-danger" : "text-warn-foreground",
-          )}
+          className={cn("font-medium break-words", ISSUE_COLOR[issue.kind])}
         >
           {issue.label}: {issueText(issue)}
         </span>
@@ -132,7 +135,8 @@ export function AgentVersion({ overview, device }: { overview: Overview; device:
 }
 
 /**
- * The one thing to do, if any: unblock, look at the folder with a problem, or update. Above
+ * The one thing to do, if any: unblock, look at the folder with a problem, or update. On a phone
+ * the problem can be an open invitation: its folder says which type to pick in the app. Above
  * the card's link, so a tap does this and does not open the device.
  */
 export function MainAction({

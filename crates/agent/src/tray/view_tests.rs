@@ -42,7 +42,7 @@ fn folder(id: &str, state: SyncState) -> FolderStatus {
 fn snapshot(folders: Vec<FolderStatus>) -> Snapshot {
     Snapshot {
         folders,
-        completion: vec![],
+        ..Snapshot::default()
     }
 }
 

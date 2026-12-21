@@ -6,12 +6,13 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 use stellwerk_engine::monitor::Snapshot;
-use stellwerk_protocol::status::{FolderStatus, RemoteChange, SyncState};
+use stellwerk_protocol::status::{FolderStatus, RemoteChange, ShareState, SyncState};
 
 use stellwerk_engine::files::Conflict;
 
 use crate::files::{ConflictView, conflict_view, device_by_short_id};
 use crate::model::Config;
+use crate::phones::PendingView;
 use crate::waiting::WaitingView;
 
 /// The latest status of one device, as its agent reported it.
@@ -56,6 +57,8 @@ pub struct CompletionView {
     pub percent: f64,
     pub need_bytes: u64,
     pub need_items: u64,
+    /// Whether the device took the folder: a phone has to accept the invitation itself.
+    pub share: ShareState,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -90,6 +93,9 @@ pub struct LiveView {
     /// Agents waiting for approval (LAN pairing); [`view`] leaves it empty, the API fills it
     /// from the running Zentrale.
     pub waiting: Vec<WaitingView>,
+    /// Devices that knocked at the hub with their Syncthing ID (phones); [`view`] leaves it
+    /// empty, the API fills it ([`crate::phones::pending_views`]).
+    pub pending: Vec<PendingView>,
 }
 
 fn folder_view(status: &FolderStatus) -> FolderView {
@@ -165,6 +171,7 @@ pub fn view(config: &Config, live: &Live, conflicts: &BTreeMap<String, Vec<Confl
                 percent: entry.percent,
                 need_bytes: entry.need_bytes,
                 need_items: entry.need_items,
+                share: entry.share,
             },
         );
     }
@@ -184,6 +191,7 @@ pub fn view(config: &Config, live: &Live, conflicts: &BTreeMap<String, Vec<Confl
         },
         conflicts,
         waiting: Vec::new(),
+        pending: Vec::new(),
     }
 }
 
@@ -233,6 +241,7 @@ mod tests {
             created_at: 0,
             last_seen: None,
             applied_rev: None,
+            managed: true,
         };
         Config {
             revision: 1,
@@ -288,6 +297,7 @@ mod tests {
                         percent: 40.0,
                         need_bytes: 600,
                         need_items: 2,
+                        share: ShareState::Offered,
                     },
                     Completion {
                         folder: "st-docs".into(),
@@ -295,6 +305,7 @@ mod tests {
                         ..Completion::default()
                     },
                 ],
+                ..Snapshot::default()
             },
         };
 
@@ -309,6 +320,7 @@ mod tests {
         let docs = &view.hub.completion["docs"];
         assert_eq!(docs.keys().collect::<Vec<_>>(), ["pc"]);
         assert_eq!(docs["pc"].need_items, 2);
+        assert_eq!(docs["pc"].share, ShareState::Offered);
     }
 
     #[test]

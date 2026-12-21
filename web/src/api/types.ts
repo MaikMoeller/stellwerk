@@ -26,7 +26,10 @@ export const deviceSchema = z.object({
   appliedRev: z.number().nullable(),
   online: z.boolean(),
   onlineSince: z.number().nullable(),
+  /** For a phone without an agent the start of its Syncthing ID, to compare with the app. */
   fingerprint: z.string(),
+  /** False: Syncthing-Fork on Android without the Stellwerk agent; only the hub is steered. */
+  managed: z.boolean().default(true),
 });
 export type Device = z.infer<typeof deviceSchema>;
 
@@ -132,10 +135,15 @@ export const folderViewSchema = z.object({
 });
 export type FolderView = z.infer<typeof folderViewSchema>;
 
+/** Whether a device took a folder offered to it; a phone accepts the invitation in its app. */
+export const shareStateSchema = z.enum(["accepted", "offered", "unknown"]);
+export type ShareState = z.infer<typeof shareStateSchema>;
+
 export const completionSchema = z.object({
   percent: z.number(),
   needBytes: z.number(),
   needItems: z.number(),
+  share: shareStateSchema.optional(),
 });
 export type Completion = z.infer<typeof completionSchema>;
 
@@ -161,6 +169,16 @@ export const waitingSchema = z.object({
 });
 export type WaitingDevice = z.infer<typeof waitingSchema>;
 
+/** A phone that knocked at the hub with its Syncthing ID (crates/zentrale/src/phones.rs). */
+export const pendingPhoneSchema = z.object({
+  syncthingId: z.string(),
+  name: z.string(),
+  /** Where it connected from, `ip:port`. */
+  address: z.string(),
+  since: z.number(),
+});
+export type PendingPhone = z.infer<typeof pendingPhoneSchema>;
+
 /** What is happening right now (crates/zentrale/src/live.rs), by the Zentrale's IDs. */
 export const liveSchema = z.object({
   devices: z.record(
@@ -179,6 +197,7 @@ export const liveSchema = z.object({
   }),
   conflicts: z.record(z.string(), z.array(conflictSchema)),
   waiting: z.array(waitingSchema).default([]),
+  pending: z.array(pendingPhoneSchema).default([]),
 });
 export type Live = z.infer<typeof liveSchema>;
 
@@ -338,6 +357,10 @@ export type Api = {
   enrollmentStatus(code: string): Promise<{ device: Device | null }>;
   approveWaiting(fingerprint: string): Promise<void>;
   rejectWaiting(fingerprint: string): Promise<void>;
+  /** Adds a phone without an agent by its Syncthing ID, typed or from a knock at the hub. */
+  addPhone(syncthingId: string, name?: string): Promise<Device>;
+  /** Forgets a phone's knock at the hub; it shows up again when it knocks next time. */
+  dismissPhone(syncthingId: string): Promise<void>;
   events(limit?: number): Promise<ActivityEvent[]>;
   status(): Promise<Live>;
   conflictContent(folderId: string, path: string): Promise<ConflictContent>;

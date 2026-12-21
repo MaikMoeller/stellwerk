@@ -326,7 +326,7 @@ impl Client {
             .map(drop)
     }
 
-    async fn get_json<T: DeserializeOwned>(&self, path: &[&str]) -> Result<T> {
+    pub(crate) async fn get_json<T: DeserializeOwned>(&self, path: &[&str]) -> Result<T> {
         let response = self.send(Method::GET, path, |r| r).await?;
         Ok(response.json().await?)
     }
@@ -340,7 +340,7 @@ impl Client {
         self.send_to(method, self.url(path), build).await
     }
 
-    async fn send_to(
+    pub(crate) async fn send_to(
         &self,
         method: Method,
         url: Url,
@@ -364,7 +364,7 @@ impl Client {
     }
 
     /// Joins the segments onto the base, percent-encoding each (folder IDs are free text).
-    fn url(&self, segments: &[&str]) -> Url {
+    pub(crate) fn url(&self, segments: &[&str]) -> Url {
         let mut url = self.base.clone();
         url.path_segments_mut()
             .expect("an http base URL has path segments")

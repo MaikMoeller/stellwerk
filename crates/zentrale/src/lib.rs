@@ -21,6 +21,7 @@ pub mod mcp;
 pub mod model;
 pub mod pairing;
 pub mod password_prompt;
+pub mod phones;
 pub mod proton;
 pub mod server;
 pub mod store;
