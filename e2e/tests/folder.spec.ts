@@ -143,3 +143,41 @@ test("the folder's tab row keeps its base line", async ({ page }) => {
   const shadow = await tabs.evaluate((el) => getComputedStyle(el).boxShadow);
   expect(shadow).not.toBe("none");
 });
+
+test("unsaved rows outlive leaving the page and follow what is saved elsewhere", async ({
+  page,
+}) => {
+  await page.goto("/folders");
+  await page.getByRole("link", { name: /Projects/ }).click();
+  const path = page.getByLabel("Pfad auf laptop");
+  await expect(path).not.toHaveValue("");
+  const before = await path.inputValue();
+  await path.fill("D:\\Code");
+
+  // The matrix changes the mode meanwhile: only the path is still unsaved.
+  await page.getByRole("link", { name: "Übersicht" }).click();
+  await page.getByRole("button", { name: /^Projects auf laptop: Beides/ }).click();
+  await page.getByRole("button", { name: "Anwenden" }).click();
+  await expect(page.getByText(/^Angewendet/)).toBeVisible();
+  await page.getByRole("link", { name: "Projects", exact: true }).click();
+  await expect(path).toHaveValue("D:\\Code");
+  await expect(page.getByRole("combobox", { name: "Modus für laptop" })).toHaveText(/Nur senden/);
+
+  await page.getByRole("button", { name: "Verwerfen" }).click();
+  await expect(path).toHaveValue(before);
+  await expect(page.getByRole("button", { name: "Speichern" })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Verwerfen" })).toHaveCount(0);
+});
+
+test("saved rows show what the server made of them", async ({ page }) => {
+  await page.goto("/folders");
+  await page.getByRole("link", { name: /Projects/ }).click();
+  const path = page.getByLabel("Pfad auf laptop");
+  await expect(path).not.toHaveValue("");
+  const before = await path.inputValue();
+  // Without a path the share keeps the one it has.
+  await path.fill("");
+  await page.getByRole("button", { name: "Speichern" }).click();
+  await expect(path).toHaveValue(before);
+  await expect(page.getByRole("button", { name: "Verwerfen" })).toHaveCount(0);
+});

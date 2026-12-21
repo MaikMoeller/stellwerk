@@ -1,9 +1,9 @@
 import type { Mode, Why, WhyItem } from "../api/types";
 
-// Why a demo device is not at 100 %: the PAW Patrol save the Steamdeck keeps as its own, newer
+// Which files a demo device lacks and why: the PAW Patrol save the Steamdeck keeps as its own, newer
 // than the server's (the case from the issue), next to a game update of 2 000 files on its way
-// and a conflict copy; for every other cell a few files on their way, as many as the demo's hub
-// counts.
+// and a conflict copy; two files the laptop cannot write in Documents; for every other cell a few
+// files on their way, as many as the demo's hub counts.
 
 const DAY = 24 * 60 * 60;
 
@@ -70,6 +70,37 @@ const deckConflict = (now: number) => ({
   changedBy: workbench,
 });
 
+/** Two files the laptop tried and failed to write, the errors it reports in Documents. */
+export const LAPTOP_FAILED = 2;
+
+function documents(now: number): WhyItem[] {
+  const server = (size: number) => ({
+    size,
+    modified: now - 3 * DAY,
+    deleted: false,
+    changedBy: workbench,
+  });
+  const failed = { reason: "failed", category: "problem", device: null, newer: null } as const;
+  return [
+    {
+      ...failed,
+      path: "Scans/2026/tax-return.pdf",
+      server: server(4_100_000),
+      failure: "noPermission",
+      // i18n-ignore: the engine's own words
+      message: "open: permission denied",
+    },
+    {
+      ...failed,
+      path: "Reports/budget.xlsx",
+      server: server(88_000),
+      failure: "other",
+      // i18n-ignore: the engine's own words
+      message: "file is being used by another process",
+    },
+  ];
+}
+
 const SAMPLES = ["IMG_4410.HEIC", "IMG_4411.HEIC", "notes.md", "report.pdf", "song.flac"];
 
 /** `count` files on their way, at most five of them listed. */
@@ -111,6 +142,9 @@ export function demoWhy(input: {
       truncated: items.length > input.limit,
       conflicts: input.mode === "receiveOnly" ? [deckConflict(input.now)] : [],
     };
+  }
+  if (input.folderId === "documents" && input.deviceId === "laptop") {
+    return { ...base, source: "device", items: documents(input.now) };
   }
   return {
     ...base,

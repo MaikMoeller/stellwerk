@@ -171,13 +171,18 @@ export function MainAction({
   if (issue) {
     return (
       <Button asChild variant="outline" size="sm" className="relative z-10 self-start">
-        <Link
-          to="/folders/$folderId"
-          params={{ folderId: issue.folderId }}
-          search={issue.kind === "own" ? { why: device.id } : {}}
-        >
-          {m.device_action_look({ folder: issue.label })}
-        </Link>
+        {issue.kind === "own" ? (
+          <Link
+            to="/folders/$folderId/devices/$deviceId"
+            params={{ folderId: issue.folderId, deviceId: device.id }}
+          >
+            {m.device_action_look({ folder: issue.label })}
+          </Link>
+        ) : (
+          <Link to="/folders/$folderId" params={{ folderId: issue.folderId }}>
+            {m.device_action_look({ folder: issue.label })}
+          </Link>
+        )}
       </Button>
     );
   }

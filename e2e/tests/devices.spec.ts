@@ -33,7 +33,7 @@ test("pairing shows a command, waits for the device and sets it up", async ({ pa
   await expect(devicesList(page).getByRole("region", { name: "workshop" })).toContainText("Linux");
   await page.getByRole("link", { name: "Übersicht" }).click();
   await expect(page.getByRole("button", { name: /^Documents auf workshop: Beides/ })).toBeVisible();
-  await page.getByRole("link", { name: "Documents" }).click();
+  await page.getByRole("link", { name: "Documents", exact: true }).click();
   await expect(page.getByLabel("Pfad auf workshop")).toHaveValue("/home/demo/Documents");
 });
 
@@ -74,12 +74,12 @@ test("cards say first what needs someone and sort problems first", async ({ page
     /^Offline seit 3 Tagen.*office-pc/,
     /^Online.*Server/,
   ]);
-  // The one action of a card leads to the folder with the problem, its reasons open.
+  // The one action of a card leads to the files with the problem.
   await cards
     .filter({ hasText: "steamdeck" })
     .getByRole("link", { name: "PAW Patrol World ansehen" })
     .click();
-  await expect(page.getByRole("dialog", { name: "PAW Patrol World auf steamdeck" })).toBeVisible();
+  await expect(page).toHaveURL(/\/folders\/paw\/devices\/steamdeck$/);
 });
 
 test("the list keeps the order, and the choice is remembered", async ({ page }) => {

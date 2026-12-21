@@ -1,3 +1,4 @@
+import { Link } from "@tanstack/react-router";
 import { ArrowDown, ArrowUp, ArrowUpDown, Clock, Smartphone } from "lucide-react";
 import type { Device, Folder, Live, Overview } from "../api/types";
 import { cellState, explainable } from "../lib/cell";
@@ -6,8 +7,8 @@ import { appFolderType } from "../lib/phones";
 import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
 
-// One cell of the matrix: the mode as a button that cycles it, and a label on top that opens
-// "why" when the device is below 100 % or keeps changes of its own.
+// One cell of the matrix: the mode as a button that cycles it, and a label on top that leads
+// to the files not in sync when the device is below 100 % or keeps changes of its own.
 
 const MODE_ICON = { sendReceive: ArrowUpDown, sendOnly: ArrowUp, receiveOnly: ArrowDown };
 
@@ -24,7 +25,7 @@ export function ModeIcon({ mode }: { mode: CellMode }) {
   return <Icon className="size-3.5" strokeWidth={2.4} aria-hidden="true" />;
 }
 
-/** The small label on a cell; progress and local changes open "why". */
+/** The small label on a cell; progress and local changes lead to the files. */
 const BADGE =
   "absolute -top-2 -right-1.5 inline-flex items-center gap-0.5 rounded-full border border-info-border bg-background px-1.5 text-[10px] font-medium text-info-foreground tabular-nums dark:text-info-accent";
 
@@ -36,7 +37,6 @@ export function MatrixCell({
   device,
   draft,
   onCycle,
-  onWhy,
 }: {
   overview: Overview;
   live: Live | undefined;
@@ -44,7 +44,6 @@ export function MatrixCell({
   device: Device;
   draft: Draft;
   onCycle: () => void;
-  onWhy: () => void;
 }) {
   const state = cellState(overview, live, draft, folder, device);
   const { mode, changed, waiting, invited, badge } = state;
@@ -69,25 +68,25 @@ export function MatrixCell({
           <span>{modeLabel(mode)}</span>
         </button>
         {explainable(state) && (
-          <button
-            type="button"
-            onClick={onWhy}
-            aria-label={m.why_open_badge({
+          <Link
+            to="/folders/$folderId/devices/$deviceId"
+            params={{ folderId: folder.id, deviceId: device.id }}
+            aria-label={m.files_open_badge({
               badge: badge ?? "",
               folder: folder.label,
               device: device.name,
             })}
-            title={m.why_open({ folder: folder.label, device: device.name })}
+            title={m.files_open({ folder: folder.label, device: device.name })}
             className={cn(
               BADGE,
               // A finger needs more than the small label: the hit area reaches past it.
-              "cursor-pointer after:absolute after:-inset-x-1 after:-inset-y-3 hover:bg-info",
+              "after:absolute after:-inset-x-1 after:-inset-y-3 hover:bg-info",
               state.keeps &&
                 "border-warn-border bg-warn text-warn-foreground hover:bg-warn/70 dark:text-warn-foreground",
             )}
           >
             {badge}
-          </button>
+          </Link>
         )}
         {waiting && (
           <span className={BADGE}>

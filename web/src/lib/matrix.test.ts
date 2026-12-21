@@ -87,6 +87,19 @@ describe("matrix draft", () => {
     expect(offlineChanges(o, draft)).toBe(1);
   });
 
+  it("drops cells that were saved elsewhere meanwhile", () => {
+    const o = overview();
+    const draft = setCell(o, new Map(), "photos", "laptop", "sendReceive");
+    const saved = {
+      ...o,
+      shares: [
+        ...o.shares,
+        { folderId: "photos", deviceId: "laptop", path: "/p", mode: "sendReceive" as const },
+      ],
+    };
+    expect(draftChanges(saved, draft)).toEqual([]);
+  });
+
   it("waits only for offline devices behind the revision", () => {
     const [online, , offline] = overview().devices;
     if (!online || !offline) throw new Error("fixtures changed");

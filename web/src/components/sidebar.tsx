@@ -30,7 +30,7 @@ export function ConflictCount({ count, className }: { count: number; className?:
   return (
     <span
       className={cn(
-        "rounded-full border border-warn-border bg-warn px-1.5 text-xs leading-[18px] font-semibold text-warn-foreground",
+        "rounded-full border border-warn-border bg-warn px-1.5 text-xs leading-[18px] font-semibold text-warn-foreground tabular-nums",
         className,
       )}
     >
@@ -39,9 +39,18 @@ export function ConflictCount({ count, className }: { count: number; className?:
   );
 }
 
+/** The column at the end of a link: every count centred in the same width. */
+function CountColumn({ children }: { children: ReactNode }) {
+  return <span className="ml-auto flex w-9 shrink-0 justify-center tabular-nums">{children}</span>;
+}
+
 /** A count that only informs: folders, devices. */
 function Count({ children }: { children: ReactNode }) {
-  return <span className="ml-auto font-mono text-xs text-dim">{children}</span>;
+  return (
+    <CountColumn>
+      <span className="font-mono text-xs text-dim">{children}</span>
+    </CountColumn>
+  );
 }
 
 /** The pages; `onNavigate` closes the menu on a phone. */
@@ -67,7 +76,9 @@ export function MainNav({ conflicts, onNavigate }: { conflicts: number; onNaviga
       <Link to="/conflicts" {...link}>
         <TriangleAlert aria-hidden="true" />
         {m.nav_conflicts()}
-        <ConflictCount count={conflicts} className="ml-auto" />
+        <CountColumn>
+          <ConflictCount count={conflicts} />
+        </CountColumn>
       </Link>
       <Link to="/tokens" {...link}>
         <KeyRound aria-hidden="true" />

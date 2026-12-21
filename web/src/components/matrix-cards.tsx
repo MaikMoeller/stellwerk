@@ -35,14 +35,12 @@ export function MatrixCards({
   devices,
   draft,
   onSet,
-  onWhy,
 }: {
   overview: Overview;
   live: Live | undefined;
   devices: readonly Device[];
   draft: Draft;
   onSet: (folderId: string, deviceId: string, mode: CellMode) => void;
-  onWhy: (folderId: string, deviceId: string) => void;
 }) {
   return (
     <ul aria-label={m.matrix_label()} className="flex flex-col">
@@ -55,7 +53,6 @@ export function MatrixCards({
           devices={devices}
           draft={draft}
           onSet={(deviceId, mode) => onSet(folder.id, deviceId, mode)}
-          onWhy={(deviceId) => onWhy(folder.id, deviceId)}
         />
       ))}
     </ul>
@@ -69,7 +66,6 @@ function FolderBlock({
   devices,
   draft,
   onSet,
-  onWhy,
 }: {
   overview: Overview;
   live: Live | undefined;
@@ -77,7 +73,6 @@ function FolderBlock({
   devices: readonly Device[];
   draft: Draft;
   onSet: (deviceId: string, mode: CellMode) => void;
-  onWhy: (deviceId: string) => void;
 }) {
   const badge = folderBadge(overview, live, folder.id);
   const now = nowSeconds();
@@ -112,7 +107,6 @@ function FolderBlock({
             draft={draft}
             now={now}
             onSet={(mode) => onSet(device.id, mode)}
-            onWhy={() => onWhy(device.id)}
           />
         ))}
       </ul>
@@ -128,7 +122,6 @@ function DeviceLine({
   draft,
   now,
   onSet,
-  onWhy,
 }: {
   overview: Overview;
   live: Live | undefined;
@@ -137,7 +130,6 @@ function DeviceLine({
   draft: Draft;
   now: number;
   onSet: (mode: CellMode) => void;
-  onWhy: () => void;
 }) {
   const state = cellState(overview, live, draft, folder, device);
   return (
@@ -168,22 +160,22 @@ function DeviceLine({
           <span className="text-xs text-muted-foreground">{appFolderType(state.mode)}</span>
         )}
         {explainable(state) && (
-          // Short on screen ("72 % – Warum?"); the name says which folder and device.
-          <button
-            type="button"
-            onClick={onWhy}
-            aria-label={m.why_open_badge({
+          // Short on screen ("72 % – Dateien ansehen"); the name says which folder and device.
+          <Link
+            to="/folders/$folderId/devices/$deviceId"
+            params={{ folderId: folder.id, deviceId: device.id }}
+            aria-label={m.files_open_badge({
               badge: state.badge ?? "",
               folder: folder.label,
               device: device.name,
             })}
             className={cn(
-              "-ml-1 min-h-11 cursor-pointer self-start px-1 text-left text-xs font-medium underline underline-offset-2",
+              "-ml-1 inline-flex min-h-11 items-center self-start px-1 text-xs font-medium underline underline-offset-2",
               state.keeps ? "text-warn-foreground" : "text-info-foreground dark:text-info-accent",
             )}
           >
-            {state.badge} – {m.why_link()}
-          </button>
+            {state.badge} – {m.files_link()}
+          </Link>
         )}
       </div>
       <Select

@@ -94,9 +94,8 @@ function NeedRow({ need, zentrale }: { need: Need; zentrale: string }) {
           text={m.needs_kept({ folder: need.folder.label, device: need.device.name })}
           action={
             <Link
-              to="/folders/$folderId"
-              params={{ folderId: need.folder.id }}
-              search={{ why: need.device.id }}
+              to="/folders/$folderId/devices/$deviceId"
+              params={{ folderId: need.folder.id, deviceId: need.device.id }}
             >
               {m.needs_kept_action()}
             </Link>

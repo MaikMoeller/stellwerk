@@ -18,6 +18,7 @@ import { Route as AppDevicesIndexRouteImport } from './routes/_app/devices/index
 import { Route as AppDevicesDeviceIdRouteImport } from './routes/_app/devices/$deviceId'
 import { Route as AppFoldersIndexRouteImport } from './routes/_app/folders/index'
 import { Route as AppFoldersFolderIdRouteImport } from './routes/_app/folders/$folderId'
+import { Route as AppFoldersFolderIdDevicesDeviceIdRouteImport } from './routes/_app/folders/$folderId_.devices.$deviceId'
 
 const AppRoute = AppRouteImport.update({
   id: '/_app',
@@ -63,6 +64,12 @@ const AppFoldersFolderIdRoute = AppFoldersFolderIdRouteImport.update({
   path: '/folders/$folderId',
   getParentRoute: () => AppRoute,
 } as any)
+const AppFoldersFolderIdDevicesDeviceIdRoute =
+  AppFoldersFolderIdDevicesDeviceIdRouteImport.update({
+    id: '/folders/$folderId_/devices/$deviceId',
+    path: '/folders/$folderId/devices/$deviceId',
+    getParentRoute: () => AppRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof AppIndexRoute
@@ -73,6 +80,7 @@ export interface FileRoutesByFullPath {
   '/folders/$folderId': typeof AppFoldersFolderIdRoute
   '/devices/': typeof AppDevicesIndexRoute
   '/folders/': typeof AppFoldersIndexRoute
+  '/folders/$folderId/devices/$deviceId': typeof AppFoldersFolderIdDevicesDeviceIdRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
@@ -83,6 +91,7 @@ export interface FileRoutesByTo {
   '/folders/$folderId': typeof AppFoldersFolderIdRoute
   '/devices': typeof AppDevicesIndexRoute
   '/folders': typeof AppFoldersIndexRoute
+  '/folders/$folderId/devices/$deviceId': typeof AppFoldersFolderIdDevicesDeviceIdRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -95,6 +104,7 @@ export interface FileRoutesById {
   '/_app/folders/$folderId': typeof AppFoldersFolderIdRoute
   '/_app/devices/': typeof AppDevicesIndexRoute
   '/_app/folders/': typeof AppFoldersIndexRoute
+  '/_app/folders/$folderId_/devices/$deviceId': typeof AppFoldersFolderIdDevicesDeviceIdRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -107,6 +117,7 @@ export interface FileRouteTypes {
     | '/folders/$folderId'
     | '/devices/'
     | '/folders/'
+    | '/folders/$folderId/devices/$deviceId'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/login'
@@ -117,6 +128,7 @@ export interface FileRouteTypes {
     | '/folders/$folderId'
     | '/devices'
     | '/folders'
+    | '/folders/$folderId/devices/$deviceId'
   id:
     | '__root__'
     | '/_app'
@@ -128,6 +140,7 @@ export interface FileRouteTypes {
     | '/_app/folders/$folderId'
     | '/_app/devices/'
     | '/_app/folders/'
+    | '/_app/folders/$folderId_/devices/$deviceId'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -200,6 +213,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AppFoldersFolderIdRouteImport
       parentRoute: typeof AppRoute
     }
+    '/_app/folders/$folderId_/devices/$deviceId': {
+      id: '/_app/folders/$folderId_/devices/$deviceId'
+      path: '/folders/$folderId/devices/$deviceId'
+      fullPath: '/folders/$folderId/devices/$deviceId'
+      preLoaderRoute: typeof AppFoldersFolderIdDevicesDeviceIdRouteImport
+      parentRoute: typeof AppRoute
+    }
   }
 }
 
@@ -211,6 +231,7 @@ interface AppRouteChildren {
   AppFoldersFolderIdRoute: typeof AppFoldersFolderIdRoute
   AppDevicesIndexRoute: typeof AppDevicesIndexRoute
   AppFoldersIndexRoute: typeof AppFoldersIndexRoute
+  AppFoldersFolderIdDevicesDeviceIdRoute: typeof AppFoldersFolderIdDevicesDeviceIdRoute
 }
 
 const AppRouteChildren: AppRouteChildren = {
@@ -221,6 +242,8 @@ const AppRouteChildren: AppRouteChildren = {
   AppFoldersFolderIdRoute: AppFoldersFolderIdRoute,
   AppDevicesIndexRoute: AppDevicesIndexRoute,
   AppFoldersIndexRoute: AppFoldersIndexRoute,
+  AppFoldersFolderIdDevicesDeviceIdRoute:
+    AppFoldersFolderIdDevicesDeviceIdRoute,
 }
 
 const AppRouteWithChildren = AppRoute._addFileChildren(AppRouteChildren)

@@ -9,8 +9,6 @@ import { byCount } from "../lib/i18n";
 import {
   type CellMode,
   cycleCell,
-  type Draft,
-  type DraftPaths,
   draftChanges,
   matrixDevices,
   modeLabel,
@@ -20,13 +18,13 @@ import {
 } from "../lib/matrix";
 import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
+import { EMPTY_MATRIX, useDrafts } from "./drafts";
 import { MatrixCards } from "./matrix-cards";
 import { CELL_STYLE, ModeIcon } from "./matrix-cell";
 import { MatrixTable } from "./matrix-table";
 import { NewSharePaths } from "./new-share-paths";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
-import { WhyDialog } from "./why-dialog";
 
 export function Legend() {
   return (
@@ -54,17 +52,16 @@ export function Legend() {
 
 /** Folders × devices. Clicks collect in a draft; "Anwenden" sends it as one revision. */
 export function Matrix({ overview, live }: { overview: Overview; live: Live | undefined }) {
-  const [draft, setDraft] = useState<Draft>(new Map());
-  const [paths, setPaths] = useState<DraftPaths>({});
+  const [drafts, setDrafts] = useDrafts();
+  const { cells: draft, paths } = drafts.matrix;
+  const change = (patch: Partial<typeof drafts.matrix>) =>
+    setDrafts((current) => ({ ...current, matrix: { ...current.matrix, ...patch } }));
   const [toast, setToast] = useState("");
   const queryClient = useQueryClient();
   const devices = matrixDevices(overview);
   const changes = draftChanges(overview, draft, paths);
   const added = newShares(overview, draft);
-  const discard = () => {
-    setDraft(new Map());
-    setPaths({});
-  };
+  const discard = () => change(EMPTY_MATRIX);
   const offline = offlineChanges(overview, draft);
 
   const apply = useMutation({
@@ -86,14 +83,12 @@ export function Matrix({ overview, live }: { overview: Overview; live: Live | un
   });
   const cycle = (folderId: string, deviceId: string) => {
     setToast("");
-    setDraft(cycleCell(overview, draft, folderId, deviceId));
+    change({ cells: cycleCell(overview, draft, folderId, deviceId) });
   };
   const set = (folderId: string, deviceId: string, mode: CellMode) => {
     setToast("");
-    setDraft(setCell(overview, draft, folderId, deviceId, mode));
+    change({ cells: setCell(overview, draft, folderId, deviceId, mode) });
   };
-  const [asked, setAsked] = useState<{ folderId: string; deviceId: string }>();
-  const why = (folderId: string, deviceId: string) => setAsked({ folderId, deviceId });
 
   return (
     <Card aria-labelledby="matrix-title" className="overflow-hidden">
@@ -125,7 +120,7 @@ export function Matrix({ overview, live }: { overview: Overview; live: Live | un
           folders={overview.folders}
           devices={devices}
           paths={paths}
-          onChange={(key, path) => setPaths((current) => ({ ...current, [key]: path }))}
+          onChange={(key, path) => change({ paths: { ...paths, [key]: path } })}
         />
       )}
       {apply.error && (
@@ -151,7 +146,6 @@ export function Matrix({ overview, live }: { overview: Overview; live: Live | un
               devices={devices}
               draft={draft}
               onSet={set}
-              onWhy={why}
             />
           </div>
           <MatrixTable
@@ -160,7 +154,6 @@ export function Matrix({ overview, live }: { overview: Overview; live: Live | un
             devices={devices}
             draft={draft}
             onCycle={cycle}
-            onWhy={why}
           />
         </>
       )}
@@ -170,35 +163,7 @@ export function Matrix({ overview, live }: { overview: Overview; live: Live | un
         <Database className="size-3.5" aria-hidden="true" />
         {m.matrix_footer()}
       </div>
-      <AskedWhy overview={overview} live={live} asked={asked} onClose={() => setAsked(undefined)} />
     </Card>
-  );
-}
-
-/** "Why not 100 %?" for the cell whose label was clicked, if any. */
-function AskedWhy({
-  overview,
-  live,
-  asked,
-  onClose,
-}: {
-  overview: Overview;
-  live: Live | undefined;
-  asked: { folderId: string; deviceId: string } | undefined;
-  onClose: () => void;
-}) {
-  const folder = overview.folders.find((f) => f.id === asked?.folderId);
-  const device = overview.devices.find((d) => d.id === asked?.deviceId);
-  if (!folder || !device) return null;
-  return (
-    <WhyDialog
-      folder={folder}
-      device={device}
-      devices={overview.devices}
-      live={live}
-      open
-      onOpenChange={(open) => !open && onClose()}
-    />
   );
 }
 

@@ -54,7 +54,8 @@ test("a deleted file is found and comes back", async ({ page }) => {
   await dialog.getByRole("button", { name: "Wiederherstellen" }).click();
   await expect(dialog).toBeHidden();
   await expect(page.getByText("haul/src/routes/upload.ts wiederhergestellt.")).toBeVisible();
-  await expect(page.getByRole("button", { name: "upload.ts" })).toBeHidden();
+  // Die Zeile verschwindet kurz nach dem Dialog; toHaveCount wartet darauf, auch bei mehreren Knöpfen.
+  await expect(page.getByRole("button", { name: "upload.ts" })).toHaveCount(0);
 });
 
 test("a version is compared with the file now and can be downloaded", async ({ page }) => {

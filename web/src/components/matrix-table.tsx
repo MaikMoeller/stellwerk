@@ -17,14 +17,12 @@ export function MatrixTable({
   devices,
   draft,
   onCycle,
-  onWhy,
 }: {
   overview: Overview;
   live: Live | undefined;
   devices: readonly Device[];
   draft: Draft;
   onCycle: (folderId: string, deviceId: string) => void;
-  onWhy: (folderId: string, deviceId: string) => void;
 }) {
   // The folder column stays while the devices scroll sideways, as on a phone held sideways;
   // the shadow on its edge says there is more.
@@ -49,7 +47,6 @@ export function MatrixTable({
               devices={devices}
               draft={draft}
               onCycle={onCycle}
-              onWhy={onWhy}
             />
           ))}
         </tbody>
@@ -110,7 +107,6 @@ function FolderRow({
   devices,
   draft,
   onCycle,
-  onWhy,
 }: {
   overview: Overview;
   live: Live | undefined;
@@ -118,7 +114,6 @@ function FolderRow({
   devices: readonly Device[];
   draft: Draft;
   onCycle: (folderId: string, deviceId: string) => void;
-  onWhy: (folderId: string, deviceId: string) => void;
 }) {
   const badge = folderBadge(overview, live, folder.id);
   return (
@@ -161,7 +156,6 @@ function FolderRow({
           device={device}
           draft={draft}
           onCycle={() => onCycle(folder.id, device.id)}
-          onWhy={() => onWhy(folder.id, device.id)}
         />
       ))}
     </tr>

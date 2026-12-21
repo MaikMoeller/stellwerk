@@ -15,7 +15,7 @@ import type {
 } from "../api/types";
 import { demoPending, demoPhone } from "./phone-fixtures";
 import { demoVersions } from "./versions";
-import { UPDATE_BYTES, UPDATE_FILES } from "./why";
+import { LAPTOP_FAILED, UPDATE_BYTES, UPDATE_FILES } from "./why";
 
 // Demo data for `vite --mode demo`, the E2E tests and the screenshots. Times are relative to
 // `now`, so "offline for 3 days" stays true.
@@ -315,7 +315,7 @@ export function demoLive(now: number): Live {
         at: now,
         folders: {
           projects: folderView(48_210, 18_400_000_000),
-          documents: folderView(3_912, 2_100_000_000, { errors: 2 }),
+          documents: folderView(3_912, 2_100_000_000, { errors: LAPTOP_FAILED }),
           music: folderView(9_880, 96_000_000_000),
         },
       },
@@ -343,7 +343,7 @@ export function demoLive(now: number): Live {
         },
         documents: {
           workbench: done,
-          laptop: done,
+          laptop: { percent: 99.8, needBytes: 4_188_000, needItems: LAPTOP_FAILED },
           office: { percent: 99.1, needBytes: 18_000_000, needItems: 12 },
           macbook: done,
           pixel: { percent: 0, needBytes: 2_100_000_000, needItems: 3_912, share: "offered" },

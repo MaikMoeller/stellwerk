@@ -42,11 +42,14 @@ export const leftoversQuery = queryOptions({
   refetchInterval: 30_000,
 });
 
+/** The most files an answer lists (`protocol::out_of_sync::MAX_FILES`), so directories count in full. */
+const MAX_FILES = 5_000;
+
 /** Why a folder is not at 100 % on a device; asked of the device only while someone looks. */
-export const whyQuery = (folderId: string, deviceId: string, limit: number) =>
+export const whyQuery = (folderId: string, deviceId: string) =>
   queryOptions({
-    queryKey: ["why", folderId, deviceId, limit],
-    queryFn: () => api.why(folderId, deviceId, limit),
+    queryKey: ["why", folderId, deviceId],
+    queryFn: () => api.why(folderId, deviceId, MAX_FILES),
     refetchInterval: 10_000,
   });
 

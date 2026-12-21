@@ -185,7 +185,7 @@ and a request with a token gets `403` there. A new password revokes every token.
 | `GET /api/folders/{id}/conflicts/content`, `POST …/conflicts/resolve` | both sides of a conflict, resolve it | |
 | `GET /api/folders/{id}/versions`, `POST …/versions/restore` | versions on the hub, each file marked `deleted` when it is no longer in the folder; restore several in one call (`{ "versions": [{ "path", "versionTime" }] }`) | |
 | `GET /api/folders/{id}/versions/content?path=&versionTime=`, `GET …/versions/file?path=&versionTime=` | one version and the file now in the folder, as UTF-8 text up to 256 KB; the version as a download (`attachment`) | |
-| `GET /api/folders/{id}/devices/{device}/why?limit=` | why the folder is not at 100 % on the device: per file a reason, both versions and which is newer; the device's conflict copies (see [Why not 100 %](#why-not-100)) | R |
+| `GET /api/folders/{id}/devices/{device}/why?limit=` | why the folder is not at 100 % on the device: per file a reason, both versions and which is newer; the device's conflict copies (see [Files that are not in sync](#why-not-100)) | R |
 | `POST /api/folders/{id}/devices/{device}/revert` | the device gives up its own changes in a folder it only receives | |
 | `GET /api/folders/{id}/proton-prefixes` | Proton prefixes in the folder on the hub, for the ignore template ([User guide](user-guide.md#settings-rename-ignore-patterns-remove)) | R |
 | `GET /api/events` | activity log | R |
@@ -238,7 +238,7 @@ instead of the agent, so Stellwerk steers only the hub's side of them
 
 Online and last seen come from the hub's connection; coming and going are logged as for agents.
 Everything an agent does (folder picker, search, revert, self-update) answers `409` for a phone,
-and **Why not 100 %?** rests on the hub's view. The phone's folder type and path are set in the
+and the page of files that are not in sync rests on the hub's view. The phone's folder type and path are set in the
 app; Syncthing has no setting on the hub that makes a device only send or only receive, so the
 hub stays Both and its versions keep what a phone overwrites. Removing the device removes the peer
 from the hub; the phone keeps knocking until the server is removed in the app.
@@ -401,7 +401,7 @@ every device (`crates/engine/src/files.rs`, `crates/zentrale/src/files.rs`).
   `TagFilename` (Go's `filepath.Ext`, where a leading dot starts the extension). Neither the
   version nor the current file is read through a symbolic link, not even a directory on the way.
 
-## Why not 100 % { #why-not-100 }
+## Files that are not in sync { #why-not-100 }
 
 A device below 100 % has reasons only the device itself fully knows. `GET /api/folders/{id}/
 devices/{device}/why` asks the hub for what it counts as missing there (`/rest/db/remoteneed`) and,

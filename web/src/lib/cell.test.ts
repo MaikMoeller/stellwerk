@@ -37,6 +37,11 @@ describe("cellState", () => {
     });
   });
 
+  it("shows a cell that was saved elsewhere meanwhile like any other", () => {
+    const draft = new Map([[cellKey("photos", "workbench"), "receiveOnly" as const]]);
+    expect(cell("photos", "workbench", draft)).toMatchObject({ changed: false, badge: "72 %" });
+  });
+
   it("marks an open invitation on a phone, with nothing to explain", () => {
     const documents = cell("documents", "pixel");
     expect(documents).toMatchObject({ invited: true, progress: undefined, badge: "Einladung" });

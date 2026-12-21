@@ -88,8 +88,8 @@ export function cycleCell(
 /** Paths typed or picked for new shares, by [`cellKey`]. */
 export type DraftPaths = Readonly<Record<string, string>>;
 
-/** What "Apply" sends. Cells of folders or devices that are gone are dropped; a new share takes
- * its path from `paths` when one is given there, else the Zentrale's default. */
+/** What "Apply" sends. Cells of folders or devices that are gone or already stored that way are
+ * dropped; a new share takes its path from `paths` when one is given there, else the Zentrale's default. */
 export function draftChanges(
   overview: Overview,
   draft: Draft,
@@ -100,7 +100,7 @@ export function draftChanges(
     const known =
       overview.folders.some((f) => f.id === folderId) &&
       overview.devices.some((d) => d.id === deviceId);
-    if (!known) return [];
+    if (!known || mode === storedMode(overview, folderId, deviceId)) return [];
     if (mode === "off") return [{ folderId, deviceId, mode: null }];
     const path = storedMode(overview, folderId, deviceId) === "off" ? paths[key]?.trim() : "";
     return [path ? { folderId, deviceId, mode, path } : { folderId, deviceId, mode }];

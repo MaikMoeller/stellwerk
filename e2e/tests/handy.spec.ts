@@ -11,6 +11,8 @@ const PAGES = [
   "/folders",
   "/folders/projects",
   "/folders/projects?tab=settings",
+  "/folders/paw/devices/steamdeck",
+  "/folders/documents/devices/laptop",
   "/devices",
   "/devices/steamdeck",
   "/devices/pixel",
@@ -36,6 +38,7 @@ async function onScreen(page: Page, locator: Locator) {
 for (const size of [
   { width: 360, height: 780 },
   { width: 390, height: 844 },
+  { width: 430, height: 932 },
   { width: 844, height: 390 },
 ]) {
   test(`no page scrolls sideways at ${size.width}×${size.height}`, async ({ page }) => {
@@ -111,16 +114,31 @@ test("a share's mode is picked from a list and applied from the bar at the botto
   await expect(mode).toHaveText("Beides");
 });
 
-test("the reasons below 100 % open from the folder's list, inside the screen", async ({ page }) => {
+test("the files behind a percentage open from the folder's list and fit the screen", async ({
+  page,
+}) => {
   await page.goto("/");
   await page
-    .getByRole("button", { name: /^73 % – Warum\? PAW Patrol World auf steamdeck/ })
+    .getByRole("link", { name: "73 % – Dateien ansehen: PAW Patrol World auf steamdeck" })
     .click();
-  const why = page.getByRole("dialog", { name: "PAW Patrol World auf steamdeck" });
-  await expect(why.getByText(/Darum bleibt steamdeck unter 100 %/)).toBeVisible();
-  expect(await onScreen(page, why)).toBe(true);
-  await why.getByRole("button", { name: "Dialog schließen" }).click();
-  await expect(why).toBeHidden();
+  for (const width of [360, 390, 430]) {
+    await page.setViewportSize({ width, height: 844 });
+    const save = page.getByRole("button", { name: /^GameProgression\.sav/ });
+    expect((await save.boundingBox())?.height).toBeGreaterThanOrEqual(44);
+    await save.click();
+    await page.getByRole("button", { name: "Stand vom Server holen" }).click();
+    const yes = page.getByRole("button", { name: "Ja, vom Server holen" });
+    await yes.scrollIntoViewIfNeeded();
+    expect(await onScreen(page, yes), `${width}`).toBe(true);
+    expect(await scrollsSideways(page), `${width}`).toBe(false);
+    // The signs stay beside the names, without scrolling the tree sideways.
+    const table = page.getByRole("table", { name: "Nicht synchrone Dateien" });
+    const fits = await table.evaluate(
+      (el) => el.parentElement && el.parentElement.scrollWidth <= el.parentElement.clientWidth,
+    );
+    expect(fits, `${width}`).toBe(true);
+    await save.click();
+  }
 });
 
 test("a conflict is resolved on a phone", async ({ page }) => {
@@ -182,7 +200,7 @@ test("device cards stack in one column", async ({ page }) => {
 for (const colorScheme of ["light", "dark"] as const) {
   test(`the phone layout has no accessibility violations in ${colorScheme}`, async ({ page }) => {
     await page.emulateMedia({ colorScheme });
-    for (const path of ["/", "/devices", "/folders/projects"]) {
+    for (const path of ["/", "/devices", "/folders/projects", "/folders/paw/devices/steamdeck"]) {
       await page.goto(path);
       await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
       const { violations } = await new AxeBuilder({ page }).analyze();

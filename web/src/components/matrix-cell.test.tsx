@@ -36,7 +36,6 @@ const show = (d: Device) =>
             device={d}
             draft={new Map()}
             onCycle={() => {}}
-            onWhy={() => {}}
           />
         </tr>
       </tbody>

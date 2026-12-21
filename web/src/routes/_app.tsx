@@ -1,5 +1,6 @@
 import { createFileRoute, Outlet, redirect } from "@tanstack/react-router";
 import { sessionQuery } from "../backend/queries";
+import { DraftsProvider } from "../components/drafts";
 import { Layout } from "../components/layout";
 
 /** Everything but the login page: only for the logged-in admin. */
@@ -10,8 +11,10 @@ export const Route = createFileRoute("/_app")({
     if (!session.loggedIn) throw redirect({ to: "/login" });
   },
   component: () => (
-    <Layout>
-      <Outlet />
-    </Layout>
+    <DraftsProvider>
+      <Layout>
+        <Outlet />
+      </Layout>
+    </DraftsProvider>
   ),
 });

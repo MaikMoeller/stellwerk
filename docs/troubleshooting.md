@@ -70,8 +70,8 @@ Syncthing on that device could not sync some files. The text says why; the most 
 
 **A device stays below 100 % or shows “own” / a folder is set to “Receive only” but has local changes.**
 In mode Receive only, changes on the device stay there and are not sent, and the server counts the
-file as missing there. Click the percentage or **own** in the matrix: the answer names the files and offers to keep the
-device's version or to use the server's ([Why is a device not at 100 %?](user-guide.md#why-not-100)).
+file as missing there. Click the percentage or **own** in the matrix: while the device is online,
+a click on such a file offers to use the device's version everywhere or to get the server's ([Files that are not in sync](user-guide.md#why-not-100)).
 
 **A file I deleted is back.**
 Another device in mode Both still had it and sent it again before it learned of the deletion, or

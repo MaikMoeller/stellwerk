@@ -7,6 +7,7 @@ const PAGES = [
   "/",
   "/folders",
   "/folders/projects",
+  "/folders/paw/devices/steamdeck",
   "/devices",
   "/devices/steamdeck",
   "/conflicts",

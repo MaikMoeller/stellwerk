@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FileVersions } from "../api/types";
-import { filesIn, filterVersions, newest, oldestVersion, versionTree } from "./version-tree";
+import { filesIn } from "./path-tree";
+import { filterVersions, newest, oldestVersion, versionTree } from "./version-tree";
 
 const file = (path: string, times: string[] = ["2026-12-01T10:00:00Z"], deleted = false) => ({
   path,
