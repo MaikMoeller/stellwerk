@@ -1,112 +1,104 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { History, Search } from "lucide-react";
-import { useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { useMemo, useRef, useState } from "react";
+import type { Folder } from "../api/types";
 import { api } from "../backend";
-import { eventsQuery } from "../backend/queries";
 import { errorMessage } from "../lib/errors";
-import { intlLocale } from "../lib/i18n";
-import { formatBytes } from "../lib/live";
+import { filterVersions, versionTree } from "../lib/version-tree";
 import { m } from "../paraglide/messages.js";
-import { Button } from "./ui/button";
 import { Card } from "./ui/card";
+import { Entries, type TreeState } from "./versions/version-tree";
+import {
+  SelectionBar,
+  useRestore,
+  useSelection,
+  VersionsFilter,
+  VersionsIntro,
+} from "./versions/versions-parts";
 
-const formatDate = (iso: string) =>
-  new Intl.DateTimeFormat(intlLocale(), { dateStyle: "medium", timeStyle: "short" }).format(
-    new Date(iso),
-  );
+/** Bis zu so vielen Dateien sind alle Verzeichnisse offen; darüber klappt man sie selbst auf. */
+const OPEN_DIRS_UP_TO = 20;
+/** Bis zu so vielen Treffern einer Suche zeigt jede Datei gleich ihre Versionen. */
+const OPEN_FILES_UP_TO = 5;
 
-/** Archived versions on the server, per file; restoring keeps the current file as a version. */
-export function VersionsList({ folderId }: { folderId: string }) {
+/** Welche Zeilen offen sind: was man selbst auf- oder zugeklappt hat, sonst ein Standard je Art. */
+function useOpenRows(dirsOpen: boolean, filesOpen: boolean) {
+  const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const isOpen = (key: string) =>
+    chosen.get(key) ?? (key.startsWith("dir:") ? dirsOpen : filesOpen);
+  const toggle = (key: string) => setChosen(new Map(chosen).set(key, !isOpen(key)));
+  return { isOpen, toggle };
+}
+
+/** Versionen auf dem Server als Baum; gelöschte Dateien markiert, mehrere auf einmal zurück. */
+export function VersionsList({ folder }: { folder: Folder }) {
   const [search, setSearch] = useState("");
-  const [restored, setRestored] = useState("");
-  const queryClient = useQueryClient();
+  const [onlyDeleted, setOnlyDeleted] = useState(false);
+  const selection = useSelection();
+  const { restore, done } = useRestore(folder.id, selection.clear);
   const versions = useQuery({
-    queryKey: ["versions", folderId],
-    queryFn: () => api.versions(folderId),
+    queryKey: ["versions", folder.id],
+    queryFn: () => api.versions(folder.id),
   });
-  const restore = useMutation({
-    mutationFn: ({ path, versionTime }: { path: string; versionTime: string }) =>
-      api.restoreVersion(folderId, path, versionTime),
-    onSuccess: async (_, { path }) => {
-      setRestored(path);
-      await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["versions", folderId] }),
-        queryClient.invalidateQueries({ queryKey: eventsQuery.queryKey }),
-      ]);
-    },
-  });
-  const files = (versions.data ?? []).filter((f) =>
-    f.path.toLowerCase().includes(search.trim().toLowerCase()),
+  const all = versions.data ?? [];
+  const shown = useMemo(
+    () => filterVersions(versions.data ?? [], search, onlyDeleted),
+    [versions.data, search, onlyDeleted],
   );
+  const tree = useMemo(() => versionTree(shown), [shown]);
+  const filtering = search.trim() !== "" || onlyDeleted;
+  const rows = useOpenRows(
+    filtering || shown.length <= OPEN_DIRS_UP_TO,
+    filtering && shown.length <= OPEN_FILES_UP_TO,
+  );
+  const state: TreeState = { folderId: folder.id, ...selection, ...rows, restore };
+  const chosen = all.filter((f) => selection.selected.has(f.path));
+  const status = useRef<HTMLParagraphElement>(null);
 
   return (
     <div className="flex flex-col gap-4">
-      <p className="text-[13px] text-muted-foreground">{m.versions_explained()}</p>
-      <label className="relative flex items-center">
-        <span className="sr-only">{m.versions_search_label()}</span>
-        <Search
-          className="pointer-events-none absolute left-3 size-4 text-muted-foreground"
-          aria-hidden="true"
-        />
-        <input
-          type="search"
-          placeholder={m.versions_search()}
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          className="h-9 w-full rounded-md border border-border bg-background pr-3 pl-9 pointer-coarse:h-11 pointer-coarse:text-base"
-        />
-      </label>
-      {restored && (
-        <p className="rounded-md border border-ok-border bg-ok-surface px-3 py-2 text-ok-foreground">
-          {m.versions_restored({ path: restored })}
+      <VersionsIntro folder={folder} files={all} />
+      <VersionsFilter
+        search={search}
+        // Was ausgewählt ist, soll man sehen: Ein anderer Filter fängt neu an.
+        onSearch={(text) => {
+          setSearch(text);
+          selection.clear();
+        }}
+        onlyDeleted={onlyDeleted}
+        onOnlyDeleted={(on) => {
+          setOnlyDeleted(on);
+          selection.clear();
+        }}
+      />
+      {done && (
+        <p
+          ref={status}
+          role="status"
+          tabIndex={-1}
+          className="rounded-md border border-ok-border bg-ok-surface px-3 py-2 text-ok-foreground"
+        >
+          {done}
         </p>
       )}
-      {restore.error && <p className="text-sm text-danger">{errorMessage(restore.error)}</p>}
       {versions.error && <p className="text-sm text-danger">{errorMessage(versions.error)}</p>}
-      {versions.data && files.length === 0 && (
+      {versions.data && shown.length === 0 && (
         <p className="text-muted-foreground">
-          {search ? m.versions_none_search() : m.versions_none()}
+          {filtering ? m.versions_none_search() : m.versions_none()}
         </p>
       )}
-      <Card className="divide-y divide-muted">
-        {files.map((file) => (
-          <div key={file.path} className="flex flex-col gap-2 px-5 py-3">
-            <span className="inline-flex items-center gap-2 font-mono text-[13px] font-medium break-all">
-              <History className="size-4 shrink-0" aria-hidden="true" />
-              {file.path}
-            </span>
-            <ul className="flex flex-col gap-1.5">
-              {file.versions.map((version) => (
-                <li
-                  key={version.versionTime}
-                  className="flex flex-wrap items-center justify-between gap-2 pl-6 text-[13px]"
-                >
-                  <span>
-                    {formatDate(version.versionTime)}
-                    <span className="text-muted-foreground"> · {formatBytes(version.size)}</span>
-                  </span>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={restore.isPending}
-                    aria-label={m.versions_restore_label({
-                      path: file.path,
-                      date: formatDate(version.versionTime),
-                    })}
-                    onClick={() => {
-                      if (window.confirm(m.versions_restore_confirm({ path: file.path }))) {
-                        restore.mutate({ path: file.path, versionTime: version.versionTime });
-                      }
-                    }}
-                  >
-                    {m.versions_restore()}
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
-      </Card>
+      {shown.length > 0 && (
+        <Card className="px-3 py-2">
+          <Entries dir={tree} state={state} root />
+        </Card>
+      )}
+      {chosen.length > 0 && (
+        <SelectionBar
+          files={chosen}
+          onClear={selection.clear}
+          restore={restore}
+          returnFocus={status}
+        />
+      )}
     </div>
   );
 }

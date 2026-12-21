@@ -8,8 +8,8 @@ import { conflictLines, type DiffLine } from "../lib/diff";
 import { errorMessage } from "../lib/errors";
 import { ago, bothName, nowSeconds } from "../lib/format";
 import { formatBytes } from "../lib/live";
-import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
+import { DiffText } from "./diff-text";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 
@@ -38,28 +38,7 @@ function Side({
         </span>
       </div>
       {!file ? null : lines ? (
-        <pre
-          // A scrollable region must be focusable to scroll it with the keyboard (WCAG 2.1.1).
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: see above
-          tabIndex={0}
-          className="max-h-72 overflow-auto rounded-md bg-subtle p-2 font-mono text-xs leading-5"
-        >
-          {lines.map((line, index) => (
-            <span
-              // Lines can repeat; their position is their identity here.
-              // biome-ignore lint/suspicious/noArrayIndexKey: see above
-              key={index}
-              className={cn(
-                "block whitespace-pre-wrap",
-                line.kind === "removed" && "bg-danger-surface text-danger",
-                line.kind === "added" && "bg-ok-surface text-ok-foreground",
-              )}
-            >
-              {line.kind === "removed" ? "- " : line.kind === "added" ? "+ " : "  "}
-              {line.text}
-            </span>
-          ))}
-        </pre>
+        <DiffText lines={lines} />
       ) : (
         <p className="rounded-md bg-subtle p-3 text-[13px] text-muted-foreground">
           {m.conflict_no_preview()}

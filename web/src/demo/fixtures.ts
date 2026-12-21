@@ -14,6 +14,7 @@ import type {
   WaitingDevice,
 } from "../api/types";
 import { demoPending, demoPhone } from "./phone-fixtures";
+import { demoVersions } from "./versions";
 import { UPDATE_BYTES, UPDATE_FILES } from "./why";
 
 // Demo data for `vite --mode demo`, the E2E tests and the screenshots. Times are relative to
@@ -55,8 +56,6 @@ export const demoConflictContent = (now: number): ConflictContent => ({
     text: "export const config = {\n  retries: 3,\n  timeoutMs: 30_000,\n  parallel: 4,\n  hoster: 'ddownload',\n};\n",
   },
 });
-
-const iso = (seconds: number) => new Date(seconds * 1000).toISOString();
 
 const device = (now: number, d: Partial<Device> & Pick<Device, "id" | "name">): Device => ({
   kind: "desktop",
@@ -144,25 +143,6 @@ const demoConflicts = (now: number): Record<string, Conflict[]> => ({
     },
   ],
 });
-
-/** Versions the hub keeps of a few files. */
-function demoVersions(now: number): Record<string, FileVersions[]> {
-  const version = (ago: number, size: number) => ({
-    versionTime: iso(now - ago),
-    modTime: iso(now - ago - 300),
-    size,
-  });
-  return {
-    projects: [
-      {
-        path: "haul/src/config.ts",
-        versions: [version(2 * 3600, 4_050), version(DAY, 3_900), version(9 * DAY, 3_700)],
-      },
-      { path: "README.md", versions: [version(3 * DAY, 12_400)] },
-    ],
-    documents: [{ path: "Taxes/2025/Receipts.pdf", versions: [version(5 * DAY, 2_400_000)] }],
-  };
-}
 
 export function demoState(now: number): DemoState {
   const devices = [

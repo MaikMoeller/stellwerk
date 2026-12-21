@@ -1,4 +1,7 @@
 import { z } from "zod";
+import type { ConflictContent, FileVersions, VersionContent, VersionRef } from "./content-types";
+
+export * from "./content-types";
 
 // The Zentrale's JSON, checked at the boundary (crates/zentrale/src/api).
 
@@ -209,25 +212,6 @@ export const uiMessageSchema = z.object({
 });
 export type UiMessage = z.infer<typeof uiMessageSchema>;
 
-const fileContentSchema = z.object({
-  size: z.number(),
-  modified: z.number(),
-  text: z.string().nullable(),
-});
-export type FileContent = z.infer<typeof fileContentSchema>;
-
-export const conflictContentSchema = z.object({
-  original: fileContentSchema.nullable(),
-  copy: fileContentSchema,
-});
-export type ConflictContent = z.infer<typeof conflictContentSchema>;
-
-export const fileVersionsSchema = z.object({
-  path: z.string(),
-  versions: z.array(z.object({ versionTime: z.string(), modTime: z.string(), size: z.number() })),
-});
-export type FileVersions = z.infer<typeof fileVersionsSchema>;
-
 /** Who made a version of a file: a device by its ID, or the server (crates/zentrale/src/why.rs). */
 export const authorSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("device"), id: z.string() }),
@@ -368,7 +352,11 @@ export type Api = {
   versions(folderId: string): Promise<FileVersions[]>;
   /** Proton-Prefixe im Ordner auf dem Hub, relativ mit `/`. */
   protonPrefixes(folderId: string): Promise<string[]>;
-  restoreVersion(folderId: string, path: string, versionTime: string): Promise<void>;
+  /** Legt Versionen in einem Aufruf zurück; jede aktuelle Datei wird vorher selbst Version. */
+  restoreVersions(folderId: string, versions: VersionRef[]): Promise<void>;
+  versionContent(folderId: string, version: VersionRef): Promise<VersionContent>;
+  /** Wo der Browser die Datei einer Version herunterlädt. */
+  versionFileUrl(folderId: string, version: VersionRef): string;
   /** Why the folder is not at 100 % on the device: at most `limit` files and their reasons. */
   why(folderId: string, deviceId: string, limit: number): Promise<Why>;
   /** The device gives up its own changes and takes the server's; resolves with its copies. */

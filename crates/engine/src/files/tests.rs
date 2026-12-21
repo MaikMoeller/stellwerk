@@ -195,3 +195,47 @@ fn a_kept_copy_stays_inside_the_folder() {
     assert_eq!(escaped.len(), 2, "{escaped:?}");
     assert!(!root.join(".stversions").exists());
 }
+
+#[cfg(unix)]
+#[test]
+fn files_within_the_folder_do_not_lead_through_symbolic_links() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    std::fs::write(outside.path().join("secret.txt"), "secret").unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.path().join("link")).unwrap();
+    std::fs::create_dir_all(root.path().join("a/b")).unwrap();
+    std::fs::write(root.path().join("a/b/plain.txt"), "plain").unwrap();
+
+    assert!(file_within(root.path(), Path::new("link/secret.txt")).is_none());
+    assert!(
+        file_within(root.path(), Path::new("a/b")).is_none(),
+        "a directory"
+    );
+    assert!(file_within(root.path(), Path::new("a/missing.txt")).is_none());
+    let (full, meta) = file_within(root.path(), Path::new("a/b/plain.txt")).unwrap();
+    assert_eq!((full, meta.len()), (root.path().join("a/b/plain.txt"), 5));
+}
+
+#[cfg(unix)]
+#[test]
+fn resolving_does_not_lead_through_a_linked_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let outside = tempfile::tempdir().unwrap();
+    let copy = "config.sync-conflict-20261012-103112-ABCDEFG.ts";
+    std::fs::write(outside.path().join("config.ts"), "outside").unwrap();
+    std::fs::write(outside.path().join(copy), "copy").unwrap();
+    std::os::unix::fs::symlink(outside.path(), root.path().join("link")).unwrap();
+
+    let linked = format!("link/{copy}");
+    assert!(resolve(root.path(), &linked, Keep::Copy, "laptop", 0, &utc).is_err());
+    let read = |name: &str| std::fs::read_to_string(outside.path().join(name)).unwrap();
+    assert_eq!(
+        (read("config.ts"), read(copy)),
+        ("outside".into(), "copy".into())
+    );
+    assert!(!no_linked_dirs(root.path(), Path::new("link/x/y.txt")));
+    assert!(
+        no_linked_dirs(root.path(), Path::new("new/dir/y.txt")),
+        "not there yet"
+    );
+}

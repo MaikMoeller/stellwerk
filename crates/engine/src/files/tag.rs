@@ -79,6 +79,34 @@ pub fn tag_filename(path: &str, tag: &str) -> String {
     format!("{dir}{stem}~{tag}{ext}")
 }
 
+/// The file of a version in `.stversions`, relative to it, from the path and the time Syncthing
+/// lists the version with. That time is the tag read in the hub's local time and printed in it
+/// (lib/versioner/util.go, `ParseInLocation(…, time.Local)`), so its clock reading is the tag;
+/// the name follows Go's `filepath.Ext`, where a leading dot starts the extension
+/// (lib/versioner/util.go, `TagFilename`). `None` for a time that is not such a reading.
+pub fn version_file(path: &str, version_time: &str) -> Option<String> {
+    let clock = version_time.get(..19)?;
+    let bytes = clock.as_bytes();
+    let separators = [(4, b'-'), (7, b'-'), (10, b'T'), (13, b':'), (16, b':')];
+    if !separators.iter().all(|&(at, sep)| bytes[at] == sep) {
+        return None;
+    }
+    let tag = format!(
+        "{}{}{}-{}{}{}",
+        &clock[0..4],
+        &clock[5..7],
+        &clock[8..10],
+        &clock[11..13],
+        &clock[14..16],
+        &clock[17..19]
+    );
+    civil_seconds(&tag)?;
+    let (dir, file) = split_path(path);
+    let ext = file.rfind('.').map_or("", |dot| &file[dot..]);
+    let stem = &file[..file.len() - ext.len()];
+    Some(format!("{dir}{stem}~{tag}{ext}"))
+}
+
 // Howard Hinnant's algorithms for the proleptic Gregorian calendar.
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let year = if month <= 2 { year - 1 } else { year };
@@ -121,6 +149,37 @@ mod tests {
             tag_filename(".bashrc", "20261012-103112"),
             ".bashrc~20261012-103112"
         );
+    }
+
+    #[test]
+    fn version_files_are_named_like_syncthing_finds_them() {
+        let at = "2026-12-13T21:40:05+01:00";
+        assert_eq!(
+            version_file("a/b/config.ts", at).as_deref(),
+            Some("a/b/config~20261213-214005.ts")
+        );
+        assert_eq!(
+            version_file("Makefile", "2026-12-13T21:40:05Z").as_deref(),
+            Some("Makefile~20261213-214005")
+        );
+        assert_eq!(
+            version_file("archive.tar.gz", at).as_deref(),
+            Some("archive.tar~20261213-214005.gz")
+        );
+        // Go's filepath.Ext: a leading dot starts the extension.
+        assert_eq!(
+            version_file(".bashrc", at).as_deref(),
+            Some("~20261213-214005.bashrc")
+        );
+        for bad in [
+            "",
+            "2026-12-13",
+            "2026-13-13T21:40:05Z",
+            "2026/12/13T21:40:05Z",
+            "../../x/y/zzzzzzzz",
+        ] {
+            assert_eq!(version_file("a.txt", bad), None, "{bad}");
+        }
     }
 
     /// Central European Time: UTC+1, from the last Sunday of March 01:00 UTC to the last Sunday

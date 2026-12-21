@@ -15,6 +15,7 @@ mod phones;
 mod routes;
 mod session;
 mod tokens;
+mod versions;
 mod why;
 
 use axum::Router;
@@ -44,14 +45,16 @@ pub fn router() -> Router<App> {
             "/api/folders/{id}/conflicts/resolve",
             post(routes::resolve_conflict),
         )
-        .route("/api/folders/{id}/versions", get(routes::versions))
+        .route("/api/folders/{id}/versions", get(versions::list))
+        .route("/api/folders/{id}/versions/content", get(versions::content))
+        .route("/api/folders/{id}/versions/file", get(versions::download))
         .route(
             "/api/folders/{id}/proton-prefixes",
             get(routes::proton_prefixes),
         )
         .route(
             "/api/folders/{id}/versions/restore",
-            post(routes::restore_version),
+            post(versions::restore),
         )
         .route("/api/folders/{id}/devices/{device}/why", get(why::why))
         .route(

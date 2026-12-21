@@ -16,6 +16,7 @@ use common::{start_zentrale, wait_for};
 use stellwerk_engine::files::Keep;
 use stellwerk_zentrale::files;
 use stellwerk_zentrale::store::now;
+use stellwerk_zentrale::versions::{self, VersionRef};
 
 const ZONE: &str = "Europe/Berlin";
 /// Dieselbe Zone als POSIX-Regel, wie sie `TZ` auch tragen darf (POSIX.1, 8.3).
@@ -92,7 +93,7 @@ async fn conflicts_and_versions(conflict_at: i64) {
         .await
         .unwrap();
     let version = wait_for("the version to be listed", || async {
-        let listing = files::versions(&app, &folder.id).await.ok()?;
+        let listing = versions::list(&app, &folder.id).await.ok()?;
         let archived = listing.into_iter().find(|f| f.path == copy)?;
         archived.versions.into_iter().next()
     })
@@ -104,5 +105,12 @@ async fn conflicts_and_versions(conflict_at: i64) {
         "Syncthing lists the version {off_by} s away from when it was made ({})",
         version.version_time
     );
+    // Die Vorschau findet die Datei der Version über die Zeit, wie die Liste sie nennt.
+    let chosen = VersionRef {
+        path: copy.into(),
+        version_time: version.version_time,
+    };
+    let content = versions::content(&app, &folder.id, &chosen).await.unwrap();
+    assert_eq!(content.version.text.as_deref(), Some("copy, longer\n"));
     zentrale.stop().await.unwrap();
 }

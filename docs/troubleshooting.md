@@ -75,8 +75,8 @@ device's version or to use the server's ([Why is a device not at 100 %?](user-gu
 
 **A file I deleted is back.**
 Another device in mode Both still had it and sent it again before it learned of the deletion, or
-the device that deleted it is set to Receive only. Old versions of deleted files are in the
-folder's **Versions** tab.
+the device that deleted it is set to Receive only. Deleted files are in the folder's **Versions**
+tab; tick **Deleted only** to see just them.
 
 ## Conflicts { #konflikte }
 

@@ -2,4 +2,3 @@
 # They may grow; split them in a pull request of their own. `checks file-size --clean` removes the
 # ones that are gone or small again.
 crates/protocol/src/messages.rs
-crates/zentrale/src/api/routes.rs

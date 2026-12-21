@@ -20,6 +20,8 @@ import {
   revisionSchema,
   type Session,
   sessionSchema,
+  type VersionRef,
+  versionContentSchema,
   whySchema,
 } from "./types";
 
@@ -54,6 +56,10 @@ const parsed =
 const shareUrl = (folderId: string, deviceId: string) =>
   `/api/folders/${encodeURIComponent(folderId)}/devices/${encodeURIComponent(deviceId)}`;
 
+const versionsUrl = (folderId: string) => `/api/folders/${encodeURIComponent(folderId)}/versions`;
+const versionQuery = ({ path, versionTime }: VersionRef) =>
+  new URLSearchParams({ path, versionTime }).toString();
+
 /** Konflikte, Versionen, Prefixe und warum ein Gerät nicht bei 100 % ist: Dateien in einem Ordner. */
 const folderFilesApi = (
   request: Request,
@@ -63,7 +69,9 @@ const folderFilesApi = (
   | "resolveConflict"
   | "versions"
   | "protonPrefixes"
-  | "restoreVersion"
+  | "restoreVersions"
+  | "versionContent"
+  | "versionFileUrl"
   | "why"
   | "revert"
 > => ({
@@ -86,12 +94,14 @@ const folderFilesApi = (
     request("GET", `/api/folders/${encodeURIComponent(folderId)}/proton-prefixes`).then(
       parsed(protonPrefixesSchema),
     ),
-  restoreVersion: async (folderId, path, versionTime) => {
-    await request("POST", `/api/folders/${encodeURIComponent(folderId)}/versions/restore`, {
-      path,
-      versionTime,
-    });
+  restoreVersions: async (folderId, versions) => {
+    await request("POST", `${versionsUrl(folderId)}/restore`, { versions });
   },
+  versionContent: (folderId, version) =>
+    request("GET", `${versionsUrl(folderId)}/content?${versionQuery(version)}`).then(
+      parsed(versionContentSchema),
+    ),
+  versionFileUrl: (folderId, version) => `${versionsUrl(folderId)}/file?${versionQuery(version)}`,
   why: (folderId, deviceId, limit) =>
     request("GET", `${shareUrl(folderId, deviceId)}/why?limit=${limit}`).then(parsed(whySchema)),
   revert: (folderId, deviceId) =>

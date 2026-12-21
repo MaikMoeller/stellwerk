@@ -38,6 +38,9 @@ describe("format", () => {
       "laptop hat 1 Datei in Photos geändert",
     );
     expect(describeEvent(event("offline"), devices, folders)).toBe("laptop ist offline");
+    expect(describeEvent(event("restored_many", "3"), devices, folders)).toBe(
+      "3 Dateien in Photos wiederhergestellt",
+    );
   });
 
   it("names the copy kept next to the file like the engine does", () => {

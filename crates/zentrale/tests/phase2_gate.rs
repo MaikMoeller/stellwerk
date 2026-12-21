@@ -14,6 +14,7 @@ use stellwerk_zentrale::files;
 use stellwerk_zentrale::live::view;
 use stellwerk_zentrale::model::Device;
 use stellwerk_zentrale::store::{ShareChange, now};
+use stellwerk_zentrale::versions::{self, VersionRef};
 
 async fn device_named(app: &App, name: &str) -> Device {
     wait_for(&format!("{name} to pair"), || async {
@@ -174,14 +175,18 @@ async fn a_conflict_is_resolved_on_the_hub_and_a_version_restored() {
     // The discarded side is a version on the hub; restoring it brings it back everywhere. The
     // two sides have different lengths, so the size tells the versions apart.
     let version = wait_for("the discarded version to be listed", || async {
-        let listing = files::versions(&app, &folder.id).await.ok()?;
+        let listing = versions::list(&app, &folder.id).await.ok()?;
         let plan = listing.into_iter().find(|f| f.path == "plan.txt")?;
         plan.versions
             .into_iter()
             .find(|v| v.size == original_text.len() as u64)
     })
     .await;
-    files::restore(&app, &folder.id, "plan.txt", &version.version_time)
+    let chosen = VersionRef {
+        path: "plan.txt".into(),
+        version_time: version.version_time,
+    };
+    versions::restore(&app, &folder.id, &[chosen])
         .await
         .unwrap();
     for dir in [&a_dir, &b_dir] {

@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::error::{Error, Result, io_at};
 
 mod tag;
-pub use tag::{Offset, format_tag, parse_tag, tag_filename, utc};
+pub use tag::{Offset, format_tag, parse_tag, tag_filename, utc, version_file};
 
 const CONFLICT_MARK: &str = ".sync-conflict-";
 pub const VERSIONS_DIR: &str = ".stversions";
@@ -178,6 +178,33 @@ pub fn regular_file(path: &Path) -> Option<std::fs::Metadata> {
         .filter(std::fs::Metadata::is_file)
 }
 
+/// Whether no directory on the way from `root` to `relative` is a symbolic link: a device can sync
+/// a link to a directory outside the folder, and nothing may be read or written through it.
+/// Directories that do not exist yet are fine; whoever writes creates them as real ones.
+pub fn no_linked_dirs(root: &Path, relative: &Path) -> bool {
+    let parents = relative
+        .parent()
+        .map(Path::components)
+        .into_iter()
+        .flatten();
+    parents
+        .scan(root.to_path_buf(), |dir, part| {
+            dir.push(part);
+            Some(std::fs::symlink_metadata(&*dir).ok())
+        })
+        .all(|meta| meta.is_none_or(|m| m.is_dir()))
+}
+
+/// The regular file at `relative` under `root`, if no directory on the way is a symbolic link
+/// ([`no_linked_dirs`]). `None` for anything else.
+pub fn file_within(root: &Path, relative: &Path) -> Option<(PathBuf, std::fs::Metadata)> {
+    let full = root.join(relative);
+    if !no_linked_dirs(root, relative) {
+        return None;
+    }
+    regular_file(&full).map(|meta| (full, meta))
+}
+
 fn slashes(path: &Path) -> String {
     path.components()
         .map(|c| c.as_os_str().to_string_lossy())
@@ -234,7 +261,13 @@ pub fn resolve(
 ) -> Result<()> {
     let (original, _, _) = conflict_original(copy, offset)
         .ok_or_else(|| Error::Archive(format!("not a conflict copy: {copy}")))?;
-    let copy_path = root.join(safe_relative(copy)?);
+    let relative = safe_relative(copy)?;
+    if !no_linked_dirs(root, &relative) {
+        return Err(Error::Archive(format!(
+            "a directory on the way is a symbolic link: {copy}"
+        )));
+    }
+    let copy_path = root.join(relative);
     if regular_file(&copy_path).is_none() {
         return Err(Error::Archive(format!(
             "conflict copy is gone or not a file: {copy}"

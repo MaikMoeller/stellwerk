@@ -18,6 +18,7 @@ import {
 } from "./fixtures";
 import { demoDirectory } from "./folders";
 import { demoPhoneApi } from "./phones";
+import { demoVersionsApi } from "./versions";
 import { demoWhy } from "./why";
 
 /** How many status polls until the demo's "new device" shows up in the pairing dialog. */
@@ -67,22 +68,22 @@ const demoWhyApi = (current: () => DemoState): Pick<Api, "why" | "revert"> => {
 const demoFolderFiles = (
   current: () => DemoState,
   findFolder: (id: string) => Folder,
-): Pick<Api, "versions" | "protonPrefixes" | "restoreVersion" | "why" | "revert"> => ({
+): Pick<
+  Api,
+  | "versions"
+  | "protonPrefixes"
+  | "restoreVersions"
+  | "versionContent"
+  | "versionFileUrl"
+  | "why"
+  | "revert"
+> => ({
   ...demoWhyApi(current),
-  versions: async (folderId) => {
-    findFolder(folderId);
-    return structuredClone(current().versions[folderId] ?? []);
-  },
+  ...demoVersionsApi(() => current().versions, findFolder),
   // Die Demo hat keine Spiele-Ordner, also auch keine Proton-Prefixe.
   protonPrefixes: async (folderId) => {
     findFolder(folderId);
     return [];
-  },
-  restoreVersion: async (folderId, path) => {
-    findFolder(folderId);
-    if (!current().versions[folderId]?.some((f) => f.path === path)) {
-      throw new ApiError(400, "no such version");
-    }
   },
 });
 

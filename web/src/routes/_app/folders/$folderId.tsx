@@ -126,7 +126,7 @@ function FolderPage() {
           onWhy={setWhy}
         />
       )}
-      {tab === "versions" && <VersionsList folderId={folder.id} />}
+      {tab === "versions" && <VersionsList folder={folder} />}
       {tab === "conflicts" &&
         (conflicts.length === 0 ? (
           <Card className="p-5 text-muted-foreground">{m.folder_no_conflicts()}</Card>

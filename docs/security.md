@@ -8,7 +8,7 @@ server the way you would protect the devices themselves.
 
 | Party | Can |
 |---|---|
-| **Admin** (the one login) | decide for every device which folders it syncs, in which mode and under which local path; read every file on the server; resolve conflicts and restore versions |
+| **Admin** (the one login) | decide for every device which folders it syncs, in which mode and under which local path; read every file on the server and download its versions (always as an attachment, never shown by the browser itself, and never through a symbolic link a device synced); resolve conflicts and restore versions |
 | **Server** (root on the host, or the container's volume) | read and change every synced file in the hub's copy, the database and the hub's identity |
 | **A paired device** | send its changes into the folders it holds in mode Both or Send only; they reach the server and every other device of those folders |
 | **Someone on the LAN** | ask to be paired without a code; only becomes a device once the admin approves it |

@@ -25,6 +25,7 @@ pub mod phones;
 pub mod proton;
 pub mod server;
 pub mod store;
+pub mod versions;
 pub mod waiting;
 pub mod web;
 pub mod webhook;

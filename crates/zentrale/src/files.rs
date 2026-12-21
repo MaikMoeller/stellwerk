@@ -6,10 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Serialize;
-use stellwerk_engine::client::FileVersion;
 use stellwerk_engine::files::{self, Conflict, Keep, safe_relative};
-
-use stellwerk_protocol::Versioning;
 
 use crate::app::App;
 use crate::desired::hub_path;
@@ -89,7 +86,7 @@ pub fn conflict_view(config: &Config, conflict: &Conflict) -> ConflictView {
     }
 }
 
-fn folder<'a>(config: &'a Config, id: &str) -> Result<&'a Folder> {
+pub(crate) fn folder<'a>(config: &'a Config, id: &str) -> Result<&'a Folder> {
     config
         .folders
         .iter()
@@ -97,7 +94,7 @@ fn folder<'a>(config: &'a Config, id: &str) -> Result<&'a Folder> {
         .ok_or(FilesError::NotFound("folder"))
 }
 
-fn root(app: &App, folder: &Folder) -> PathBuf {
+pub(crate) fn root(app: &App, folder: &Folder) -> PathBuf {
     PathBuf::from(hub_path(app.hub(), &folder.syncthing_folder_id))
 }
 
@@ -184,10 +181,11 @@ pub struct ConflictContent {
     pub copy: FileContent,
 }
 
-fn read(root: &Path, path: &str) -> Result<Option<FileContent>> {
-    let full = root.join(safe_relative(path)?);
-    // A symbolic link is not followed: a device could make one point at any file here.
-    let Some(meta) = files::regular_file(&full) else {
+/// A file under `root` for showing it; `None` when it is not there or not a regular file.
+pub(crate) fn read(root: &Path, path: &str) -> Result<Option<FileContent>> {
+    // No symbolic link is followed, not even a directory on the way: a device could make one
+    // point at any file here.
+    let Some((full, meta)) = files::file_within(root, &safe_relative(path)?) else {
         return Ok(None);
     };
     let text = (meta.len() <= TEXT_LIMIT)
@@ -242,55 +240,6 @@ pub async fn resolve(app: &App, folder_id: &str, copy: &str, keep: Keep) -> Resu
         .add_event(now(), None, Some(folder_id), "resolved", text)
         .await;
     scan(app).await
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FileVersions {
-    pub path: String,
-    /// Newest first.
-    pub versions: Vec<FileVersion>,
-}
-
-/// Every archived version on the hub, by file, newest first. None while the folder keeps no
-/// versions: Syncthing then has no versioner to ask (lib/model/model.go, `errNoVersioner`).
-pub async fn versions(app: &App, folder_id: &str) -> Result<Vec<FileVersions>> {
-    let config = app.store().config().await?;
-    let folder = folder(&config, folder_id)?;
-    if folder.versioning == Versioning::None {
-        return Ok(Vec::new());
-    }
-    let listing = app
-        .hub_client()
-        .versions(&folder.syncthing_folder_id)
-        .await?;
-    Ok(listing
-        .into_iter()
-        .map(|(path, mut versions)| {
-            versions.sort_by(|a, b| b.version_time.cmp(&a.version_time));
-            FileVersions { path, versions }
-        })
-        .collect())
-}
-
-/// Puts a version back on the hub; Syncthing archives the current file first and then sends
-/// the restored one to every device.
-pub async fn restore(app: &App, folder_id: &str, path: &str, version_time: &str) -> Result<()> {
-    safe_relative(path)?;
-    let config = app.store().config().await?;
-    let folder = folder(&config, folder_id)?;
-    let errors = app
-        .hub_client()
-        .restore_version(&folder.syncthing_folder_id, path, version_time)
-        .await?;
-    if let Some(error) = errors.values().next() {
-        return Err(FilesError::Invalid(error.clone()));
-    }
-    let _ = app
-        .store()
-        .add_event(now(), None, Some(folder_id), "restored", path)
-        .await;
-    Ok(())
 }
 
 // The only test needs symbolic links, which Windows creates only with extra rights.

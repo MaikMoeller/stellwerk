@@ -301,19 +301,17 @@ impl Client {
         Ok(self.send_to(Method::GET, url, |r| r).await?.json().await?)
     }
 
-    /// `POST /rest/folder/versions?folder={id}`: puts the version back; Syncthing archives the
-    /// current file first. `version_time` as the listing gave it. Returns errors by path.
-    pub async fn restore_version(
+    /// `POST /rest/folder/versions?folder={id}`: puts versions back, path → `version_time` as
+    /// the listing gave it; Syncthing archives each current file first. Returns errors by path.
+    pub async fn restore_versions(
         &self,
         folder: &str,
-        path: &str,
-        version_time: &str,
+        versions: &BTreeMap<String, String>,
     ) -> Result<BTreeMap<String, String>> {
         let mut url = self.url(&["rest", "folder", "versions"]);
         url.query_pairs_mut().append_pair("folder", folder);
-        let body = serde_json::json!({ path: version_time });
         Ok(self
-            .send_to(Method::POST, url, |r| r.json(&body))
+            .send_to(Method::POST, url, |r| r.json(versions))
             .await?
             .json()
             .await?)

@@ -14,7 +14,7 @@ use stellwerk_protocol::messages::{Directory, Matches};
 
 use crate::agents;
 use crate::app::App;
-use crate::files::{self, ConflictContent, FileVersions};
+use crate::files::{self, ConflictContent};
 use crate::leftovers;
 use crate::model::{DeviceKind, Folder, Share};
 use crate::pairing::{CODE_LIFETIME_SECS, code_hash, new_code};
@@ -330,14 +330,6 @@ pub async fn resolve_conflict(
     Ok(StatusCode::NO_CONTENT)
 }
 
-pub async fn versions(
-    State(app): State<App>,
-    _: Admin,
-    Path(id): Path<String>,
-) -> ApiResult<Json<Vec<FileVersions>>> {
-    Ok(Json(files::versions(&app, &id).await?))
-}
-
 /// Die Proton-Prefixe im Ordner auf dem Hub, für die Vorlage „Spiel (Proton)“ bei den Mustern.
 pub async fn proton_prefixes(
     State(app): State<App>,
@@ -345,21 +337,4 @@ pub async fn proton_prefixes(
     Path(id): Path<String>,
 ) -> ApiResult<Json<Vec<String>>> {
     Ok(Json(proton::prefixes(&app, &id).await?))
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Restore {
-    path: String,
-    version_time: String,
-}
-
-pub async fn restore_version(
-    State(app): State<App>,
-    _: Admin,
-    Path(id): Path<String>,
-    Json(restore): Json<Restore>,
-) -> ApiResult<StatusCode> {
-    files::restore(&app, &id, &restore.path, &restore.version_time).await?;
-    Ok(StatusCode::NO_CONTENT)
 }

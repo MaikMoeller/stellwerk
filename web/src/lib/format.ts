@@ -89,6 +89,14 @@ export function describeEvent(
       return m.event_resolved({ folder });
     case "restored":
       return m.event_restored({ folder, path: event.text });
+    case "restored_many": {
+      const count = Number(event.text);
+      return byCount(
+        count,
+        () => m.event_restored_many_one({ folder, count }),
+        () => m.event_restored_many_other({ folder, count }),
+      );
+    }
     default:
       return event.text;
   }
@@ -120,4 +128,11 @@ export function dayName(at: number): string {
     day: "numeric",
     month: "short",
   }).format(at * 1000);
+}
+
+/** "13.12.2026, 21:40" in the UI's language, for an ISO time such as a version's. */
+export function dateTime(iso: string): string {
+  return new Intl.DateTimeFormat(intlLocale(), { dateStyle: "medium", timeStyle: "short" }).format(
+    new Date(iso),
+  );
 }
