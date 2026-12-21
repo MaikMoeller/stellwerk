@@ -20,13 +20,13 @@ test.describe("in an English browser", () => {
 test("the language can be switched and is remembered", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "Übersicht" })).toBeVisible();
-  await page.getByRole("combobox", { name: "Sprache" }).click();
-  await page.getByRole("option", { name: "English" }).click();
+  const german = page.getByRole("group", { name: "Sprache" });
+  await expect(german.getByRole("button", { name: "de" })).toHaveAttribute("aria-pressed", "true");
+  await german.getByRole("button", { name: "en" }).click();
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
   await page.reload();
   await expect(page.getByRole("heading", { name: "Overview" })).toBeVisible();
-  await page.getByRole("combobox", { name: "Language" }).click();
-  await page.getByRole("option", { name: "Deutsch" }).click();
+  await page.getByRole("group", { name: "Language" }).getByRole("button", { name: "de" }).click();
   await expect(page.getByRole("heading", { name: "Übersicht" })).toBeVisible();
   await expect(page.locator("html")).toHaveAttribute("lang", "de");
 });

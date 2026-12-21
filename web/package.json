@@ -16,8 +16,7 @@
     "check": "biome check . && bun run typecheck && vitest run && vite build"
   },
   "dependencies": {
-    "@fontsource-variable/geist": "^5.3.0",
-    "@fontsource-variable/geist-mono": "^5.3.0",
+    "@firsttris/design": "github:firsttris/design#0d7665d213f10188e5bf398013d71e4230d331ae",
     "@tanstack/react-query": "^5.104.2",
     "@tanstack/react-router": "^1.170.42",
     "@tanstack/redact": "0.3.1",

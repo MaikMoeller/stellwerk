@@ -61,6 +61,25 @@ test("the menu replaces the sidebar and closes on a page", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Geräte", level: 1 })).toBeVisible();
 });
 
+test("language, colour scheme, version and logout in the menu are a finger high", async ({
+  page,
+}) => {
+  await page.goto("/");
+  await page.getByRole("button", { name: "Menü öffnen" }).click();
+  const menu = page.getByRole("dialog", { name: "Menü" });
+  const targets = [
+    ...(await menu.getByRole("group", { name: "Sprache" }).getByRole("button").all()),
+    ...(await menu.getByRole("group", { name: "Farbschema" }).getByRole("button").all()),
+    menu.getByRole("link", { name: /^Version/ }),
+    menu.getByRole("button", { name: "Abmelden" }),
+  ];
+  expect(targets.length).toBe(7);
+  for (const target of targets) {
+    const box = await target.boundingBox();
+    expect(box?.height, await target.textContent()).toBeGreaterThanOrEqual(44);
+  }
+});
+
 test("a share's mode is picked from a list and applied from the bar at the bottom", async ({
   page,
 }) => {

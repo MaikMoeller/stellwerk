@@ -6,7 +6,8 @@ import { type LinkState, useLiveUpdates } from "../backend/live";
 import { statusQuery } from "../backend/queries";
 import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
-import { Brand, ConflictCount, linkDot, linkText, MainNav, SidebarFooter } from "./sidebar";
+import { Brand } from "./brand";
+import { ConflictCount, linkDot, linkText, MainNav, SidebarFooter } from "./sidebar";
 
 export function Layout({ children }: { children: ReactNode }) {
   const { data: live } = useQuery(statusQuery);
@@ -17,21 +18,23 @@ export function Layout({ children }: { children: ReactNode }) {
   const link = useLiveUpdates();
 
   return (
-    <div className="flex min-h-screen flex-col roomy:flex-row">
+    <div className="flex min-h-dvh flex-col roomy:flex-row">
       <a
         href="#main"
-        className="sr-only z-50 rounded-md bg-background px-3 py-2 focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
+        className="sr-only z-50 rounded-lg bg-primary px-4 py-2 font-semibold text-primary-foreground focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
       >
         {m.skip_to_content()}
       </a>
-      {/* Beside the content the sidebar stays put at screen height, so it does not jump with the
-          page length when switching pages. */}
-      <aside className="sticky top-0 hidden h-screen w-[248px] shrink-0 flex-col gap-5 overflow-y-auto border-r border-border bg-subtle px-3 py-4 roomy:flex">
-        <div className="px-2 py-1">
-          <Brand />
+      {/* The column keeps the sidebar's colour down the whole page; its content stays put at screen
+          height, so it does not jump with the page length when switching pages. */}
+      <aside className="hidden w-[232px] shrink-0 border-r border-line-2 bg-sidebar roomy:block">
+        <div className="sticky top-0 flex h-dvh flex-col gap-7 overflow-y-auto px-4 py-6">
+          <div className="px-2">
+            <Brand />
+          </div>
+          <MainNav conflicts={conflicts} />
+          <SidebarFooter link={link} />
         </div>
-        <MainNav conflicts={conflicts} />
-        <SidebarFooter link={link} />
       </aside>
       <MobileBar conflicts={conflicts} link={link} />
       <main
@@ -52,25 +55,25 @@ export function Layout({ children }: { children: ReactNode }) {
 function MobileBar({ conflicts, link }: { conflicts: number; link: LinkState }) {
   const [open, setOpen] = useState(false);
   return (
-    <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-border bg-subtle px-2 roomy:hidden">
+    <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-line-2 bg-sidebar px-2 roomy:hidden">
       <Dialog.Root open={open} onOpenChange={setOpen}>
         <Dialog.Trigger
-          className="relative grid size-11 shrink-0 cursor-pointer place-items-center rounded-md hover:bg-muted"
+          className="relative grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg hover:bg-hover"
           aria-label={conflicts > 0 ? m.nav_open_conflicts({ count: conflicts }) : m.nav_open()}
         >
           <Menu className="size-5" aria-hidden="true" />
           <ConflictCount count={conflicts} className="absolute top-0.5 right-0" />
         </Dialog.Trigger>
         <Dialog.Portal>
-          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-backdrop" />
           <Dialog.Content
             aria-describedby={undefined}
-            className="fixed inset-y-0 left-0 z-50 flex w-[min(300px,85vw)] flex-col gap-5 overflow-y-auto border-r border-border bg-subtle px-3 py-2 shadow-xl"
+            className="fixed inset-y-0 left-0 z-50 flex w-[min(300px,85vw)] flex-col gap-5 overflow-y-auto border-r border-line-2 bg-sidebar px-4 py-2 pb-6 shadow-xl"
           >
             <div className="flex items-center justify-between gap-2 pl-2">
               <Brand />
               <Dialog.Close
-                className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md hover:bg-muted"
+                className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-lg hover:bg-hover"
                 aria-label={m.nav_close()}
               >
                 <X className="size-5" aria-hidden="true" />

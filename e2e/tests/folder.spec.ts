@@ -150,3 +150,13 @@ test("the picker walks a Windows device's drives and is off for offline devices"
   await page.getByRole("link", { name: /Photos/ }).click();
   await expect(page.getByLabel("Pfad auf laptop")).toHaveValue("C:\\Users\\demo\\Pictures\\Phone");
 });
+
+// The tab row draws its base line as a shadow in a token of @firsttris/design; a name the
+// package does not define would drop the line without an error.
+test("the folder's tab row keeps its base line", async ({ page }) => {
+  await page.goto("/folders/projects");
+  const tabs = page.getByRole("tablist");
+  await expect(tabs).toBeVisible();
+  const shadow = await tabs.evaluate((el) => getComputedStyle(el).boxShadow);
+  expect(shadow).not.toBe("none");
+});

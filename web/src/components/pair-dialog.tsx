@@ -75,7 +75,7 @@ function Tabs({ tab, onTab }: { tab: Tab; onTab: (tab: Tab) => void }) {
           onClick={() => onTab(t)}
           className={cn(
             "h-9 flex-1 cursor-pointer rounded-md px-2 text-sm",
-            t === tab ? "bg-background font-medium shadow-sm" : "text-zinc-700 dark:text-zinc-300",
+            t === tab ? "bg-background font-medium shadow-sm" : "text-subtle-foreground",
           )}
         >
           {tabLabel(t)}

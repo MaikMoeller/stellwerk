@@ -60,7 +60,7 @@ export function MatrixTable({
 
 /** The folder column, fixed while the devices scroll under it. */
 const STICKY =
-  "sticky left-0 z-10 shadow-[inset_-1px_0_0_var(--border),6px_0_8px_-6px_rgb(0_0_0/0.18)]";
+  "sticky left-0 z-10 shadow-[inset_-1px_0_0_var(--line),6px_0_8px_-6px_rgb(0_0_0/0.18)]";
 
 function MatrixHead({ devices }: { devices: readonly Device[] }) {
   const now = nowSeconds();

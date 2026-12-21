@@ -56,7 +56,7 @@ export function Select<T extends string>({
         id={triggerId}
         aria-labelledby={ariaLabel ? `${labelId} ${triggerId}` : undefined}
         className={cn(
-          "flex h-9 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md border border-border bg-background pr-2.5 pl-3 text-left text-sm pointer-coarse:h-11 disabled:cursor-default disabled:bg-subtle disabled:text-muted-foreground data-[state=open]:border-border-strong",
+          "flex h-9 w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-md border border-border-strong bg-background pr-2.5 pl-3 text-left text-sm pointer-coarse:h-11 disabled:cursor-default disabled:bg-subtle disabled:text-muted-foreground data-[state=open]:border-border-strong",
           className,
         )}
       >

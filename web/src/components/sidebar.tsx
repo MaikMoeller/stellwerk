@@ -1,64 +1,36 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
-import {
-  FlaskConical,
-  Folder,
-  KeyRound,
-  Languages,
-  LayoutGrid,
-  LogOut,
-  Monitor,
-  RefreshCw,
-  TriangleAlert,
-} from "lucide-react";
+import { FlaskConical, Folder, KeyRound, LayoutGrid, Monitor, TriangleAlert } from "lucide-react";
+import type { ReactNode } from "react";
 import { api } from "../backend";
 import type { LinkState } from "../backend/live";
 import { overviewQuery, sessionQuery } from "../backend/queries";
 import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
-import { getLocale, type Locale, setLocale } from "../paraglide/runtime.js";
-import { ThemeSwitch } from "./theme-switch";
-import { Button } from "./ui/button";
-import { Select } from "./ui/select";
+import { Switches } from "./app-switches";
 
-// What the sidebar holds: beside the content on a wide screen, in the menu on a phone.
+// What the sidebar holds: beside the content on a wide screen, in the menu on a phone. Built like
+// the sidebars of Spielstand, Haul and Namarr.
 
 const navLink =
-  "flex min-h-9 items-center gap-2.5 rounded-md px-2.5 py-2 text-muted-strong hover:bg-muted pointer-coarse:min-h-11 [&_svg]:size-4";
-const navActive = "bg-muted font-medium text-foreground";
+  "flex h-10 items-center gap-3 rounded-lg px-3 text-sm font-medium text-muted-foreground hover:bg-hover hover:text-strong pointer-coarse:h-11 [&_svg]:size-4 [&_svg]:shrink-0";
+const navActive = "bg-active text-strong";
 
 const INSTALLATION_URL = "https://speicherstadt.org/stellwerk/installation.html";
+const RELEASES_URL = "https://github.com/Speicherstadt/stellwerk/releases";
 export const IS_DEMO_SITE = import.meta.env.VITE_DEMO_SITE === "1";
 
 function hostOf(address: string): string {
   return address.replace(/^\w+:\/\//, "").replace(/:\d+$/, "");
 }
 
-/** The logo, the name and the server's host. */
-export function Brand() {
-  const { data: overview } = useQuery(overviewQuery);
-  return (
-    <div className="flex min-w-0 items-center gap-2.5">
-      <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground">
-        <RefreshCw className="size-[18px]" aria-hidden="true" />
-      </div>
-      <div className="flex min-w-0 flex-col">
-        <span className="font-semibold">Stellwerk</span>
-        <span className="truncate font-mono text-xs text-muted-foreground">
-          {overview ? hostOf(overview.hub.address) : "…"}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-/** The amber number of open conflicts, nothing without any. */
+/** The number of open conflicts in the warning colours, nothing without any. */
 export function ConflictCount({ count, className }: { count: number; className?: string }) {
   if (count === 0) return null;
   return (
     <span
       className={cn(
-        "rounded-full bg-amber-700 px-[7px] text-xs leading-[18px] font-medium text-white",
+        "rounded-full border border-warn-border bg-warn px-1.5 text-xs leading-[18px] font-semibold text-warn-foreground",
         className,
       )}
     >
@@ -67,57 +39,37 @@ export function ConflictCount({ count, className }: { count: number; className?:
   );
 }
 
+/** A count that only informs: folders, devices. */
+function Count({ children }: { children: ReactNode }) {
+  return <span className="ml-auto font-mono text-xs text-dim">{children}</span>;
+}
+
 /** The pages; `onNavigate` closes the menu on a phone. */
 export function MainNav({ conflicts, onNavigate }: { conflicts: number; onNavigate?: () => void }) {
   const { data: overview } = useQuery(overviewQuery);
+  const link = { className: navLink, activeProps: { className: navActive }, onClick: onNavigate };
   return (
     <nav aria-label={m.nav_label()} className="flex flex-col gap-0.5">
-      <Link
-        to="/"
-        className={navLink}
-        activeProps={{ className: navActive }}
-        activeOptions={{ exact: true }}
-        onClick={onNavigate}
-      >
+      <Link to="/" {...link} activeOptions={{ exact: true }}>
         <LayoutGrid aria-hidden="true" />
         {m.nav_overview()}
       </Link>
-      <Link
-        to="/folders"
-        className={navLink}
-        activeProps={{ className: navActive }}
-        onClick={onNavigate}
-      >
+      <Link to="/folders" {...link}>
         <Folder aria-hidden="true" />
         {m.nav_folders()}
-        <span className="ml-auto text-xs text-muted-foreground">{overview?.folders.length}</span>
+        <Count>{overview?.folders.length}</Count>
       </Link>
-      <Link
-        to="/devices"
-        className={navLink}
-        activeProps={{ className: navActive }}
-        onClick={onNavigate}
-      >
+      <Link to="/devices" {...link}>
         <Monitor aria-hidden="true" />
         {m.nav_devices()}
-        <span className="ml-auto text-xs text-muted-foreground">{overview?.devices.length}</span>
+        <Count>{overview?.devices.length}</Count>
       </Link>
-      <Link
-        to="/conflicts"
-        className={navLink}
-        activeProps={{ className: navActive }}
-        onClick={onNavigate}
-      >
+      <Link to="/conflicts" {...link}>
         <TriangleAlert aria-hidden="true" />
         {m.nav_conflicts()}
         <ConflictCount count={conflicts} className="ml-auto" />
       </Link>
-      <Link
-        to="/tokens"
-        className={navLink}
-        activeProps={{ className: navActive }}
-        onClick={onNavigate}
-      >
+      <Link to="/tokens" {...link}>
         <KeyRound aria-hidden="true" />
         {m.nav_tokens()}
       </Link>
@@ -129,7 +81,7 @@ function DemoNotice() {
   return (
     <section
       aria-label={m.demo_notice_title()}
-      className="flex flex-col gap-1 rounded-lg border border-border bg-background p-3 text-xs text-muted-foreground"
+      className="flex flex-col gap-1 rounded-[10px] border border-line-2 bg-card p-3 text-xs text-muted-foreground"
     >
       <span className="flex items-center gap-1.5 font-medium text-foreground">
         <FlaskConical className="size-3.5" aria-hidden="true" />
@@ -140,7 +92,7 @@ function DemoNotice() {
         href={INSTALLATION_URL}
         target="_blank"
         rel="noreferrer"
-        className="text-foreground underline"
+        className="text-link underline hover:text-link-hover"
       >
         {m.demo_notice_install()}
       </a>
@@ -158,8 +110,8 @@ export const linkText = (link: LinkState) =>
       ? m.server_offline()
       : m.server_connecting();
 
-/** Server status, language, theme, logout and version, under the pages. */
-export function SidebarFooter({ link }: { link: LinkState }) {
+/** Whether the server is reachable, where it is, which revision and version, and logging out. */
+function StatusBox({ link }: { link: LinkState }) {
   const { data: overview } = useQuery(overviewQuery);
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -174,40 +126,48 @@ export function SidebarFooter({ link }: { link: LinkState }) {
     }
   };
   return (
+    <div className="flex flex-col gap-1.5 rounded-[10px] border border-line-2 bg-card p-4">
+      <span className="flex items-center gap-2 text-[13px] font-medium text-strong" role="status">
+        <span className={cn("size-2 shrink-0 rounded-full", linkDot(link))} />
+        {linkText(link)}
+      </span>
+      <span className="text-xs text-muted-foreground">
+        {m.server_revision({ revision: overview?.revision ?? "…" })}
+      </span>
+      {overview && (
+        <span className="truncate font-mono text-xs text-dim">{hostOf(overview.hub.address)}</span>
+      )}
+      {overview && (
+        <a
+          href={`${RELEASES_URL}/tag/v${overview.version}`}
+          target="_blank"
+          rel="noreferrer"
+          title={m.nav_release_notes()}
+          className="inline-flex min-h-6 items-center self-start font-mono text-xs text-dim hover:text-strong pointer-coarse:min-h-11"
+        >
+          {m.app_version({ version: overview.version })}
+        </a>
+      )}
+      {!IS_DEMO_SITE && (
+        <button
+          type="button"
+          onClick={logout}
+          className="inline-flex min-h-6 cursor-pointer items-center self-start text-xs text-link hover:text-link-hover pointer-coarse:min-h-11"
+        >
+          {m.logout()}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Under the pages: the demo's note, language and colour scheme, then the status box. */
+export function SidebarFooter({ link }: { link: LinkState }) {
+  return (
     <div className="mt-auto flex flex-col gap-3">
       {IS_DEMO_SITE && <DemoNotice />}
-      <div className="flex flex-col gap-1 rounded-lg border border-border bg-background p-3">
-        <div className="flex items-center gap-2 font-medium" role="status">
-          <span className={cn("size-2 rounded-full", linkDot(link))} />
-          {linkText(link)}
-        </div>
-        <span className="text-xs text-muted-foreground">
-          {m.server_revision({ revision: overview?.revision ?? "…" })}
-        </span>
-      </div>
-      <div className="flex items-center gap-2.5 px-2.5 text-sm text-muted-strong">
-        <Languages className="size-4" aria-hidden="true" />
-        <Select
-          aria-label={m.language()}
-          value={getLocale()}
-          onValueChange={(locale: Locale) => setLocale(locale)}
-          options={[
-            { value: "de", label: "Deutsch" },
-            { value: "en", label: "English" },
-          ]}
-          className="flex-1"
-        />
-      </div>
-      <ThemeSwitch />
-      {!IS_DEMO_SITE && (
-        <Button variant="ghost" className="justify-start" onClick={logout}>
-          <LogOut aria-hidden="true" />
-          {m.logout()}
-        </Button>
-      )}
-      <span className="px-2.5 text-xs text-muted-foreground">
-        {m.app_version({ version: overview?.version ?? "…" })}
-      </span>
+      <Switches />
+      <StatusBox link={link} />
     </div>
   );
 }

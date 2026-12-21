@@ -14,7 +14,7 @@ too.
 | `crates/engine` | everything around Syncthing: the pinned version, download, start, REST client, reconciler, monitor, conflict and version files |
 | `crates/agent` | `stellwerk-agent`: pairing, the connection to the server, the background service, `status`, the tray icon on Linux; `src/bin/background.rs` is the Windows program without a console |
 | `crates/zentrale` | `stellwerk`: the Stellwerk server — axum server, SQLite store with migrations, derivation of the desired state, hub, live status, pairing, mDNS, the embedded UI |
-| `web/` | the web UI: React (built with the TanStack Redact runtime), TanStack Router and Query, Tailwind, Paraglide; `src/demo/` contains the demo data |
+| `web/` | the web UI: React (built with the TanStack Redact runtime), TanStack Router and Query, Tailwind, Paraglide; colours and fonts from [`@firsttris/design`](https://github.com/firsttris/design) (see [The look](#the-look)); `src/demo/` contains the demo data |
 | `e2e/` | Playwright tests and the screenshots, against the UI in demo mode |
 | `docker/Dockerfile` | the server's image |
 | `installer/windows/` | the NSIS script of the Windows installer |
@@ -74,6 +74,20 @@ colors (`FORCE_COLOR`, `CARGO_TERM_COLOR`).
 
 Two agents on one machine need two data directories. Never start a test Syncthing on 8384 or
 22000, and never touch a Syncthing you didn't start yourself.
+
+## The look { #the-look }
+
+Colours, radii and fonts of the web UI come from [`@firsttris/design`](https://github.com/firsttris/design),
+its cyan palette (`cyan.css`), shared with [Spielstand](https://github.com/firsttris/spielstand) and, with an
+amber accent, with Haul and Namarr; the package checks the contrast (WCAG AA) of every token in both themes.
+`web/src/styles.css` maps the package's tokens to the names the components use (`background`, `muted`, `warn` …)
+in `@theme inline`, and only there: the package already defines `--muted`, `--info`, `--warn` and others on
+`:root`. The theme is `data-theme` on `<html>` (`auto`, `light` or `dark`, `lib/theme.ts`);
+`public/theme-init.js`, a classic script in `<head>` (the CSP allows no inline script), sets a stored light or
+dark theme before the first paint. `components/sidebar.tsx` holds the sidebar's parts, built like Spielstand's,
+Haul's and Namarr's: the pages, language and theme (`components/app-switches.tsx`) and the status box;
+`components/layout.tsx` puts them beside the content or, on a phone (the `compact` variant), into the menu
+behind the bar at the top. The login card has the same head (`components/brand.tsx`).
 
 ## Tests { #tests }
 

@@ -13,7 +13,7 @@ export function StatusDot({ online }: { online: boolean }) {
     <span
       className={
         online
-          ? "inline-block size-2 shrink-0 rounded-full bg-ok shadow-[0_0_0_3px_var(--ok-ring)]"
+          ? "inline-block size-2 shrink-0 rounded-full bg-ok ring-3 ring-ok-ring"
           : "inline-block size-2 shrink-0 rounded-full bg-offline"
       }
     />

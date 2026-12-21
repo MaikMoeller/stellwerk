@@ -1,101 +1,88 @@
 @import "tailwindcss";
-@import "@fontsource-variable/geist";
-@import "@fontsource-variable/geist-mono";
+/* Fonts, colours and radii from @firsttris/design, shared with Spielstand (and, with an amber
+   accent, with Haul and Namarr). cyan.css carries the cyan accent; the package checks the contrast
+   (WCAG AA) of every token in both themes. Its base.css is left out: the components here style
+   their own fields and checkboxes. */
+@import "@firsttris/design/fonts.css";
+@import "@firsttris/design/cyan.css";
 
-/* Design tokens as light-dark() pairs; the components only use the semantic names. The scheme
-   follows the system unless the sidebar's theme switch fixed one (`data-theme`, lib/theme.ts). */
-:root {
-  color-scheme: light dark;
-  --background: light-dark(#ffffff, #09090b);
-  --foreground: light-dark(#09090b, #fafafa);
-  --muted: light-dark(#f4f4f5, #27272a);
-  --muted-foreground: light-dark(#71717a, #a1a1aa);
-  /* Quieter than the text, but readable on --muted too (zinc-700/300). */
-  --muted-strong: light-dark(#3f3f46, #d4d4d8);
-  --subtle: light-dark(#fafafa, #111113);
-  --border: light-dark(#e4e4e7, #27272a);
-  --border-strong: light-dark(#d4d4d8, #3f3f46);
-  --primary: light-dark(#18181b, #fafafa);
-  --primary-foreground: light-dark(#fafafa, #18181b);
-  --secondary: light-dark(#e4e4e7, #3f3f46);
-  --secondary-foreground: light-dark(#18181b, #fafafa);
-  --info: light-dark(#eff6ff, #172554);
-  --info-border: light-dark(#bfdbfe, #1e3a8a);
-  --info-foreground: light-dark(#1e3a8a, #dbeafe);
-  --info-accent: light-dark(#2563eb, #60a5fa);
-  --ok: light-dark(#16a34a, #22c55e);
-  --ok-ring: light-dark(#dcfce7, #14532d);
-  --ok-surface: light-dark(#f0fdf4, #052e16);
-  --ok-border: light-dark(#bbf7d0, #14532d);
-  --ok-foreground: light-dark(#14532d, #bbf7d0);
-  --warn: light-dark(#fef3c7, #451a03);
-  --warn-border: light-dark(#fde68a, #78350f);
-  --warn-foreground: light-dark(#92400e, #fde68a);
-  --danger: light-dark(#b91c1c, #f87171);
-  --danger-surface: light-dark(#fef2f2, #450a0a);
-  --offline: light-dark(#a1a1aa, #52525b);
-}
-
-:root[data-theme="light"] {
-  color-scheme: light;
-}
-
-:root[data-theme="dark"] {
-  color-scheme: dark;
-}
-
-/* Tailwind's dark: follows the same choice as the tokens. */
+/* The theme comes from data-theme on <html> (lib/theme.ts): "auto" follows the system, "light"
+   and "dark" are fixed. The package's tokens pick their value by it; Tailwind's dark: follows the
+   same choice. */
 @custom-variant dark {
   &:where([data-theme="dark"], [data-theme="dark"] *) {
     @slot;
   }
   @media (prefers-color-scheme: dark) {
-    &:where(:root:not([data-theme="light"]), :root:not([data-theme="light"]) *) {
+    &:where([data-theme="auto"], [data-theme="auto"] *) {
       @slot;
     }
   }
 }
 
 /* Narrow or short screens (phones upright and sideways): a bar with a menu instead of the
-   sidebar, so the content starts at the top. 840 px = sidebar 248 + content 560 + scrollbar. */
+   sidebar, so the content starts at the top. 840 px = sidebar 232 + content 560 + scrollbar. */
 @custom-variant compact (@media (width < 840px), (height < 500px));
 @custom-variant roomy (@media (width >= 840px) and (height >= 500px));
 
+/* Stellwerk's names, mapped to the package's tokens here and nowhere else: the package already
+   defines --muted, --info, --ok, --warn … on :root with other meanings, so the components only use
+   these utilities. `background` is the surface of cards, fields and menus; the page under them is
+   `page`. Status tints without a token of their own are mixed from the status colour. */
 @theme inline {
-  --font-sans: "Geist Variable", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "Geist Mono Variable", ui-monospace, monospace;
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-muted-strong: var(--muted-strong);
-  --color-subtle: var(--subtle);
-  --color-border: var(--border);
-  --color-border-strong: var(--border-strong);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-info: var(--info);
-  --color-info-border: var(--info-border);
-  --color-info-foreground: var(--info-foreground);
-  --color-info-accent: var(--info-accent);
+  --font-sans: var(--font);
+  --font-mono: var(--mono);
+  --radius-md: var(--radius-item);
+  --radius-lg: var(--radius-control);
+  --radius-xl: var(--radius);
+  --color-page: var(--bg);
+  --color-background: var(--surface);
+  --color-card: var(--surface);
+  --color-foreground: var(--text);
+  --color-muted: var(--chip);
+  --color-muted-foreground: var(--muted);
+  --color-subtle: var(--table-head);
+  --color-subtle-foreground: var(--text-3);
+  /* Quieter than the text, but readable on chips and hovered rows */
+  --color-muted-strong: var(--text-3);
+  --color-border: var(--line);
+  --color-border-strong: var(--control-line);
+  --color-primary: var(--accent-fill);
+  --color-primary-foreground: var(--on-accent);
+  --color-secondary: var(--active);
+  --color-secondary-foreground: var(--text-strong);
+  --color-info: var(--selected);
+  --color-info-border: color-mix(in srgb, var(--info) 35%, var(--surface));
+  --color-info-foreground: var(--info);
+  --color-info-accent: var(--info);
   --color-ok: var(--ok);
-  --color-ok-ring: var(--ok-ring);
-  --color-ok-surface: var(--ok-surface);
-  --color-ok-border: var(--ok-border);
-  --color-ok-foreground: var(--ok-foreground);
-  --color-warn: var(--warn);
-  --color-warn-border: var(--warn-border);
-  --color-warn-foreground: var(--warn-foreground);
-  --color-danger: var(--danger);
-  --color-danger-surface: var(--danger-surface);
-  --color-offline: var(--offline);
+  --color-ok-ring: color-mix(in srgb, var(--ok) 22%, var(--surface));
+  --color-ok-surface: color-mix(in srgb, var(--ok) 10%, var(--surface));
+  --color-ok-border: color-mix(in srgb, var(--ok) 35%, var(--surface));
+  --color-ok-foreground: var(--ok);
+  --color-warn: var(--warn-bg);
+  --color-warn-border: var(--warn-line);
+  --color-warn-foreground: var(--warn);
+  --color-danger: var(--err);
+  --color-danger-surface: var(--err-bg);
+  --color-offline: var(--dim);
+  --color-backdrop: var(--backdrop);
+  /* The design's names, for the sidebar and the login (as in Spielstand, Haul and Namarr) */
+  --color-sidebar: var(--sidebar);
+  --color-hover: var(--hover);
+  --color-active: var(--active);
+  --color-strong: var(--text-strong);
+  --color-dim: var(--dim);
+  --color-line-2: var(--line-2);
+  --color-brand: var(--brand);
+  --color-on-brand: var(--on-brand);
+  --color-link: var(--accent);
+  --color-link-hover: var(--accent-hover);
 }
 
 @layer base {
   * {
-    border-color: var(--border);
+    border-color: var(--line);
   }
   /* Room for the scrollbar on every page: otherwise the layout shifts sideways between a long
      page (overview) and a short one (folders). */
@@ -103,14 +90,14 @@
     scrollbar-gutter: stable;
   }
   body {
-    background: var(--background);
-    color: var(--foreground);
+    background: var(--bg);
+    color: var(--text);
     font-family: var(--font-sans);
     font-size: 14px;
     line-height: 1.45;
   }
   :focus-visible {
-    outline: 2px solid var(--primary);
-    outline-offset: 2px;
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-offset);
   }
 }

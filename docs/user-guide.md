@@ -1,11 +1,12 @@
 # User guide
 
 What each part of the web UI does and what happens on the devices when you use it. The UI is
-available in German and English; it follows the browser's language, and the selector at the bottom
-of the sidebar switches it (the browser remembers the choice). Below it, **System**, **Light** and
-**Dark** choose the theme the same way: **System** follows the operating system. The last line of
-the sidebar shows the version of the installed server. On a phone, upright or sideways, the sidebar
-sits behind the menu button at the top left.
+available in German and English; it follows the browser's language, and **DE | EN** at the bottom
+of the sidebar switches it (the browser remembers the choice). Next to it, three buttons choose the
+colour scheme the same way: like the system, light or dark. Below them, a box shows the server's
+state, its address, the current revision and the version of the installed server, linked to its
+release notes. On a phone, upright or sideways, the sidebar sits behind the menu button at the top
+left; the login page has the language and colour scheme buttons too.
 
 ## Terms { #begriffe }
 
@@ -45,9 +46,9 @@ replayed step by step.
 
 There is one admin account. Its password is set on the server with `stellwerk set-password` (see
 [Installation](installation.md)); the login page reminds you if none is set yet. A login lasts 30
-days. **Log out** is at the bottom of the sidebar. A new password logs out every session; a page
-whose session has expired takes you back to the login. The box above the language selector shows
-whether the live connection to the server is up (**Server online**) or being re-established.
+days. **Log out** is in the box at the bottom of the sidebar. A new password logs out every session;
+a page whose session has expired takes you back to the login. The same box shows whether the live
+connection to the server is up (**Server online**) or being re-established.
 
 ## Overview { #overview }
 

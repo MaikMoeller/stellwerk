@@ -17,7 +17,7 @@ export function DialogContent({
 }: ComponentProps<typeof Primitive.Content> & { title: string; description?: ReactNode }) {
   return (
     <Primitive.Portal>
-      <Primitive.Overlay className="fixed inset-0 z-40 bg-black/40" />
+      <Primitive.Overlay className="fixed inset-0 z-40 bg-backdrop" />
       <Primitive.Content
         className={cn(
           "fixed top-1/2 left-1/2 z-50 flex overscroll-contain max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] max-w-xl -translate-x-1/2 -translate-y-1/2 flex-col gap-5 overflow-y-auto rounded-xl border border-border bg-background p-6 shadow-xl",
