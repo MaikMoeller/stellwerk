@@ -17,6 +17,7 @@ use stellwerk_engine::process::{Instance, SpawnOptions, free_port, start};
 use crate::config::{self, AgentConfig};
 use crate::session::{self, End, Report};
 use crate::status::{Feed, Link};
+use crate::status_file;
 
 /// Where the agent's Syncthing accepts sync connections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,6 +73,16 @@ pub async fn run(options: Options, shutdown: impl Future<Output = ()>) -> anyhow
         snapshots,
         None,
     ));
+    tasks.spawn(status_file::keep_written(
+        data_dir.clone(),
+        status_file::About {
+            version: env!("CARGO_PKG_VERSION").into(),
+            server: config.server.clone(),
+            device: report.name.clone(),
+        },
+        feed.subscribe(),
+        status.clone(),
+    ));
     #[cfg(target_os = "linux")]
     if options.tray {
         spawn_tray(&mut tasks, &config, &report, &feed, &status);
@@ -95,7 +106,10 @@ pub async fn run(options: Options, shutdown: impl Future<Output = ()>) -> anyhow
         () = shutdown => None,
         status = syncthing.exited() => Some(status),
     };
-    tasks.abort_all();
+    // Warten, bis die Aufgaben beendet sind: Sonst schriebe eine die Statusdatei nach dem
+    // Löschen neu.
+    tasks.shutdown().await;
+    status_file::remove(data_dir);
     if let Some(status) = exited {
         let how = status.map_or_else(|err| err.to_string(), |status| status.to_string());
         anyhow::bail!("Syncthing exited ({how})");
@@ -139,7 +153,7 @@ fn spawn_tray(
         server: config.server.clone(),
         device: report.name.clone(),
         version: env!("CARGO_PKG_VERSION").into(),
-        language: crate::tray::text::language(),
+        language: crate::text::language(),
     };
     crate::tray::spawn(tasks, feed.subscribe(), snapshots.clone(), context);
 }

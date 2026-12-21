@@ -12,7 +12,7 @@ too.
 |---|---|
 | `crates/protocol` | the messages between agent and server and the desired state; knows devices, folders, modes and paths, not Syncthing |
 | `crates/engine` | everything around Syncthing: the pinned version, download, start, REST client, reconciler, monitor, conflict and version files |
-| `crates/agent` | `stellwerk-agent`: pairing, the connection to the server, the background service, the tray icon on Linux; `src/bin/background.rs` is the Windows program without a console |
+| `crates/agent` | `stellwerk-agent`: pairing, the connection to the server, the background service, `status`, the tray icon on Linux; `src/bin/background.rs` is the Windows program without a console |
 | `crates/zentrale` | `stellwerk`: the Stellwerk server — axum server, SQLite store with migrations, derivation of the desired state, hub, live status, pairing, mDNS, the embedded UI |
 | `web/` | the web UI: React (built with the TanStack Redact runtime), TanStack Router and Query, Tailwind, Paraglide; `src/demo/` contains the demo data |
 | `e2e/` | Playwright tests and the screenshots, against the UI in demo mode |

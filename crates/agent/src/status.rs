@@ -6,12 +6,14 @@
 
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
 use stellwerk_protocol::DesiredState;
 use stellwerk_protocol::messages::ApplyError;
 use tokio::sync::watch;
 
-/// Die Verbindung zur Zentrale.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+/// Die Verbindung zur Zentrale; in der Statusdatei als `{"state": "connected", …}`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "camelCase")]
 pub enum Link {
     /// Der erste Versuch läuft noch.
     #[default]

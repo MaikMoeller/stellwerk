@@ -204,8 +204,20 @@ and one for the hub, as pure functions. The topology is a star:
 Protocol](https://modelcontextprotocol.io/specification) at `POST /mcp`, so assistants like Claude
 Code can control it. Streamable HTTP in its simplest form: each POST carries one JSON-RPC message
 and gets a JSON response (`202` for a notification); there are no sessions and no Server-Sent
-Events, so `GET` and `DELETE` are `405`. It speaks protocol versions 2025-11-25 back to 2024-11-05
-and answers `initialize`, `ping`, `tools/list` and `tools/call`.
+Events, so `GET` and `DELETE` are `405`. It serves both eras of the protocol:
+
+- **2026-07-28** without a handshake: every request carries its version and the client's
+  capabilities in `params._meta`, and the headers `MCP-Protocol-Version`, `Mcp-Method` and, for
+  `tools/call`, `Mcp-Name` must say what the body says (`400` with `-32020` otherwise, so a proxy
+  that routes by header can't be fooled). An unknown version gets `400` with `-32022` and the
+  versions the server speaks. It answers `server/discover`, `tools/list` and `tools/call`; every
+  result has `resultType` and the server's identity in `_meta`, and `server/discover` and
+  `tools/list` say how long a client may cache them. An unknown method is `404`.
+- **2025-11-25 back to 2024-11-05** with `initialize`: `initialize`, `ping`, `tools/list` and
+  `tools/call`, every answer `200`.
+
+A request counts as 2026-07-28 when its `_meta` names a version or its `MCP-Protocol-Version`
+header names one that older clients don't send.
 
 Only API tokens get in (otherwise `401` with `WWW-Authenticate: Bearer`); `tools/list` shows a
 token the tools of its scope. A request with an `Origin` from another host is rejected.
@@ -213,15 +225,19 @@ token the tools of its scope. A request with an `Origin` from another host is re
 | Module | Does |
 |---|---|
 | `rpc` | JSON-RPC messages, errors, version negotiation, the answer to `initialize` |
-| `tools` | the seven tools with their annotations (`readOnlyHint`, `destructiveHint`) and what each calls on the server |
+| `modern` | protocol 2026-07-28: telling it apart, checking `_meta` and headers, `server/discover`, `resultType` and caching hints |
+| `tools` | the tools with their annotations (`readOnlyHint`, `destructiveHint`) and what each calls on the server |
 | `schemas` | the JSON schemas of the tools' arguments |
+| `activity` | the activity feed for `list_activity`, with device and folder names |
 | `views` | pure functions: devices and folders by ID or name, and a draft, checked against the configuration, with the paths it gets (the store's default for a new share), and a description with the folder's size |
 
 `preview_shares` and `apply_shares` take the same draft: cells of folder, device, mode
 (`sendReceive`, `sendOnly`, `receiveOnly`, `off`) and an optional path. The preview runs the same
 checks and changes nothing; apply writes the cells that change in one revision through the same
-store function as `POST /api/shares`. The instructions sent with `initialize` tell the assistant
-the order: find, create, preview, ask, apply.
+store function as `POST /api/shares`. `update_folder` goes through the same store function as
+`PATCH /api/folders/{id}`. The instructions sent with `initialize` and `server/discover` tell the
+assistant the order: find, create, preview, ask, apply; and where to look when something does not
+sync.
 
 ## Web UI { #weboberflache }
 
@@ -366,16 +382,22 @@ every second, and wait until the agent has exited before they remove or replace 
 file older than the agent's start is ignored, so a leftover from an interrupted uninstall cannot
 stop a new agent.
 
-**Tray icon** (`crates/agent/src/status.rs`, `tray/`, Linux only): `status.rs` holds what the
-agent knows beyond Syncthing's snapshot (the connection to the server, the folder names from the
-desired state, the errors of the last apply), written by `run.rs` and `session.rs` into a `watch`
-channel. `tray/` reads it together with the monitor's snapshot, only on change, and shows it as a
+**Status, tray icon and `status`** (`crates/agent/src/status.rs`, `health.rs`, `text.rs`,
+`status_file.rs`, `tray/`): `status.rs` holds what the agent knows beyond Syncthing's snapshot (the
+connection to the server, the folder names from the desired state, the errors of the last apply),
+written by `run.rs` and `session.rs` into a `watch` channel. `health.rs` turns status and snapshot
+into the state of each folder and of the agent as a whole, and `text.rs` into German or English
+text; both are pure and shared by the tray and `stellwerk-agent status`. `status_file.rs` writes
+`status.json` into the data directory on every change and once a minute, and removes it when the
+agent stops; `status` reads it and takes a file older than three minutes as a crashed agent. On
+Linux, `tray/` reads status and snapshot, only on change, and shows them as a
 StatusNotifierItem with a dbusmenu, directly on zbus: `view.rs` is the pure part, `icon.rs` draws
 the pixmaps, `watcher.rs` registers with the panel whenever `org.kde.StatusNotifierWatcher`
 appears on the session bus (`NameOwnerChanged`, no polling). The item has no `Activate` method,
 since GNOME's AppIndicator extension and Plasma before 6.4 handle a menu-only item badly otherwise.
 Without a session bus or a panel the task ends or waits, and the agent runs without it. The agent's
-tasks (monitor, tray) live in a `JoinSet` and end with it.
+tasks (monitor, status file, tray) live in a `JoinSet`; when it ends, the agent waits for them to
+stop before it removes `status.json`.
 
 ## Engine { #engine }
 

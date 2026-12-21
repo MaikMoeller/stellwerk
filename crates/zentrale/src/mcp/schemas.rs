@@ -52,6 +52,41 @@ pub fn create_folder_input() -> Value {
     })
 }
 
+pub fn activity_input() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "limit": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 100,
+                "description": "How many events, newest first; 20 when left out.",
+            },
+        },
+        "additionalProperties": false,
+    })
+}
+
+pub fn update_folder_input() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "folder": { "type": "string", "description": "The folder's ID or name." },
+            "label": { "type": "string", "description": "A new name; left out keeps the name." },
+            "ignorePatterns": {
+                "type": "array",
+                "items": { "type": "string" },
+                "description": "Replaces all ignore patterns, one Syncthing .stignore line \
+                                each, e.g. \"node_modules\" or \"*.tmp\"; [] removes them. \
+                                Left out keeps them. Ignored files are not synced; existing \
+                                copies on other devices stay.",
+            },
+        },
+        "required": ["folder"],
+        "additionalProperties": false,
+    })
+}
+
 pub fn draft_input() -> Value {
     json!({
         "type": "object",

@@ -3,6 +3,8 @@ use std::path::PathBuf;
 use clap::{Parser, Subcommand};
 use stellwerk_agent::discover::discover;
 use stellwerk_agent::service::{self, Service};
+use stellwerk_agent::status_file::{self, Reading};
+use stellwerk_agent::text;
 use stellwerk_agent::{Network, Options, default_data_dir, run_until_stopped, tray_wanted};
 
 /// How long `join` listens for a Zentrale in the LAN.
@@ -44,6 +46,14 @@ enum Command {
         /// in the UI instead.
         #[arg(long)]
         name: Option<String>,
+    },
+    /// Show whether the running agent is connected, how each folder is doing and what failed.
+    /// Exit code: 0 everything in sync, 1 a problem, 2 not done yet (connecting, offline,
+    /// waiting for approval, syncing), 3 the agent is not running.
+    Status {
+        /// Print the status as JSON, for scripts and assistants.
+        #[arg(long)]
+        json: bool,
     },
     /// Run in the background from login on: a systemd user service, a launchd agent or a
     /// task at logon. Needs no admin rights.
@@ -104,6 +114,15 @@ async fn main() -> anyhow::Result<()> {
             };
             run_until_stopped(options).await
         }
+        Command::Status { json } => {
+            let reading = status_file::read(&data_dir, status_file::now())?;
+            if json {
+                println!("{}", status_json(&reading)?);
+            } else {
+                println!("{}", status_file::describe(&reading, text::language()));
+            }
+            std::process::exit(status_file::exit_code(&reading).into());
+        }
         Command::Service(ServiceCommand::Install) => {
             let service = Service {
                 exe: std::env::current_exe()?,
@@ -118,6 +137,20 @@ async fn main() -> anyhow::Result<()> {
             Ok(())
         }
     }
+}
+
+/// The status file as it is, with `running: false` for a stale one; `{"running": false}`
+/// without one.
+fn status_json(reading: &Reading) -> anyhow::Result<String> {
+    let value = match reading {
+        Reading::Running(file) | Reading::Stale(file) => {
+            let mut value = serde_json::to_value(file)?;
+            value["running"] = matches!(reading, Reading::Running(_)).into();
+            value
+        }
+        Reading::Missing => serde_json::json!({ "running": false }),
+    };
+    Ok(serde_json::to_string_pretty(&value)?)
 }
 
 /// The one Zentrale announced in the LAN.

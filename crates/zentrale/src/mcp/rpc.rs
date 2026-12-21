@@ -4,7 +4,8 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-/// The protocol versions this server speaks, newest first.
+/// The legacy protocol versions this server speaks, with `initialize`, newest first; the
+/// modern ones are in [`super::modern`].
 pub const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 
 pub const PARSE_ERROR: i64 = -32700;
@@ -73,7 +74,25 @@ pub fn success(id: Value, result: Value) -> Value {
 }
 
 pub fn failure(id: Value, code: i64, message: &str) -> Value {
-    json!({ "jsonrpc": "2.0", "id": id, "error": { "code": code, "message": message } })
+    failure_with(id, code, message, None)
+}
+
+/// An error answer with `data`, e.g. the versions this server speaks.
+pub fn failure_with(id: Value, code: i64, message: &str, data: Option<Value>) -> Value {
+    let mut error = json!({ "code": code, "message": message });
+    if let Some(data) = data {
+        error["data"] = data;
+    }
+    json!({ "jsonrpc": "2.0", "id": id, "error": error })
+}
+
+/// Who this server is, in `initialize` and in every modern result.
+pub fn server_info() -> Value {
+    json!({
+        "name": "stellwerk",
+        "title": "Stellwerk",
+        "version": env!("CARGO_PKG_VERSION"),
+    })
 }
 
 /// The client's version if this server speaks it, else the newest this server speaks; the
@@ -91,11 +110,7 @@ pub fn initialize(params: &Value, instructions: &str) -> Value {
     json!({
         "protocolVersion": negotiate(requested),
         "capabilities": { "tools": { "listChanged": false } },
-        "serverInfo": {
-            "name": "stellwerk",
-            "title": "Stellwerk",
-            "version": env!("CARGO_PKG_VERSION"),
-        },
+        "serverInfo": server_info(),
         "instructions": instructions,
     })
 }

@@ -42,6 +42,7 @@ stellwerk-agent join [--server URL] [--ca-sha256 FINGERPRINT] [CODE]
                                              pair this device
 stellwerk-agent run [--name NAME] [--syncthing PATH]
                                              run in the foreground
+stellwerk-agent status [--json]              how the running agent is doing
 stellwerk-agent service install              run in the background from login on
 stellwerk-agent service uninstall            stop and remove the background service
 ```
@@ -55,6 +56,7 @@ stellwerk-agent service uninstall            stop and remove the background serv
 | `--name NAME` | `run` | the device name suggested to the server when pairing; the hostname by default. Only for `run` in the foreground: the service always suggests the hostname. You rename the device later in the UI |
 | `--syncthing PATH` (`STELLWERK_SYNCTHING`) | `run` | use this Syncthing binary instead of downloading the pinned one |
 | `STELLWERK_TRAY` | `run` | `0` leaves out the [tray icon](user-guide.md#tray-icon) on Linux |
+| `--json` | `status` | print the status as JSON, for scripts and assistants |
 
 `join` creates the device's Ed25519 key, stores it with the server and code in `agent.json` and
 shows the key's fingerprint; with `--ca-sha256` it also stores the server's CA there. Running `join`
@@ -62,6 +64,25 @@ again replaces the server and code but keeps the key (and the CA, for the same s
 code, a device that was paired before comes back as the same device. If `agent.json` exists but
 cannot be read, `join` stops instead of creating a new key; delete the file to pair the device as a
 new one.
+
+`status` shows what the [tray icon](user-guide.md#tray-icon) shows, on every system: whether the
+agent is connected, how each folder is doing and what failed. Its exit code says the same in one
+number:
+
+| Exit code | Meaning |
+|---|---|
+| `0` | connected, every folder in sync |
+| `1` | a problem: a folder has an error or files that failed to sync, applying the configuration failed, or the server turned the agent away |
+| `2` | not done yet: connecting, offline, waiting for approval, or syncing |
+| `3` | the agent is not running |
+
+With `--json` it prints the agent's `status.json` with `"running": true`, or `"running": false`
+when the agent is not running. `state` is `inSync`, `syncing`, `offline`, `waiting` or `problem`;
+`connection.state` is `connecting`, `connected`, `waiting` (with `fingerprint`), `offline` or
+`rejected` (with `reason`); every folder has `health` (`inSync`, `syncing`, `behind`, `failed`,
+`error`, `unknown`), `needFiles`, `needBytes`, `failedFiles` and, when it stopped, `error`;
+`applyErrors` lists what failed when applying the configuration. Use the same `--data-dir` as the
+agent.
 
 `service install` sets up the service for the binary it is run from and for the data directory it
 is given, and starts it. Run it again after moving the binary, or to restart the agent.
@@ -85,6 +106,7 @@ By default:
 | `syncthing/` | home of the agent's Syncthing: identity, configuration, index database |
 | `syncthing-bin/` | the downloaded and verified Syncthing release |
 | `agent.log` | the log on macOS and Windows (on Linux it goes to the journal) |
+| `status.json` | the running agent's status for `stellwerk-agent status`; rewritten on every change and once a minute, removed when the agent stops |
 | `stop` | written by `service uninstall` to ask a running agent to stop; removed by the agent |
 | `ignore.d/*.list` | exclusions that other programs on this device write (below) |
 

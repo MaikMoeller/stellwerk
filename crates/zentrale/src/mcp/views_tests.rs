@@ -215,3 +215,45 @@ fn sizes_read_like_a_file_manager() {
     assert_eq!(human_bytes(412_000_000_000), "412.0 GB");
     assert_eq!(human_bytes(3_200_000_000_000_000), "3200.0 TB");
 }
+
+#[test]
+fn folders_show_what_failed_on_a_device_and_the_conflicts_on_the_server() {
+    let config = config();
+    let mut live = live_with_size("serien", 2_000);
+    let mut stopped = live.hub.folders["serien"].clone();
+    stopped.state = SyncState::Error;
+    stopped.errors = 3;
+    stopped.error = Some("folder path missing".into());
+    live.devices.insert(
+        "nas".into(),
+        crate::live::DeviceLiveView {
+            at: 1,
+            can_update: false,
+            folders: BTreeMap::from([("serien".to_string(), stopped)]),
+        },
+    );
+    let conflict = |path: &str| crate::files::ConflictView {
+        path: path.into(),
+        original: "a.txt".into(),
+        at: 1,
+        device_id: None,
+        size: 1,
+        modified: 1,
+        original_size: None,
+        original_modified: None,
+    };
+    live.conflicts.insert(
+        "serien".into(),
+        vec![
+            conflict("a.sync-conflict-1.txt"),
+            conflict("a.sync-conflict-2.txt"),
+        ],
+    );
+
+    let summary = folders(&config, &live);
+    assert_eq!(summary[0].conflicts, 2);
+    assert_eq!(summary[1].conflicts, 0);
+    let nas = &summary[0].shares[0];
+    assert_eq!(nas.failed_files, Some(3));
+    assert_eq!(nas.error.as_deref(), Some("folder path missing"));
+}

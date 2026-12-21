@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use futures_util::StreamExt;
 use stellwerk_agent::status::{Link, Status};
-use stellwerk_agent::tray::text::Language;
+use stellwerk_agent::text::Language;
 use stellwerk_agent::tray::view::{Action, Context};
 use stellwerk_agent::tray::{self};
 use stellwerk_engine::monitor::Snapshot;

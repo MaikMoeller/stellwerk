@@ -1,7 +1,8 @@
-//! Die Texte des Tray-Icons auf Deutsch und Englisch, mit den Begriffen der Oberfläche
-//! (`web/messages/*.json`: „Server“, „synchron“, „läuft“, „nicht synchronisiert“). Die Sprache
-//! folgt der Locale der Sitzung.
+//! Die Texte des Tray-Icons und von `stellwerk-agent status` auf Deutsch und Englisch, mit den
+//! Begriffen der Oberfläche (`web/messages/*.json`: „Server“, „synchron“, „läuft“, „nicht
+//! synchronisiert“). Die Sprache folgt der Locale der Sitzung.
 
+pub use crate::health::FolderText;
 use crate::status::Link;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -55,19 +56,6 @@ pub fn link(language: Language, link: &Link, server: &str) -> String {
         (Link::Rejected { reason }, German) => format!("Vom Server abgewiesen: {reason}"),
         (Link::Rejected { reason }, English) => format!("Turned away by the server: {reason}"),
     }
-}
-
-/// Wie es einem Ordner geht, kurz für das Menü.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum FolderText {
-    InSync,
-    Syncing,
-    /// Dateien, die hier noch fehlen.
-    Behind(u64),
-    /// Dateien, die nicht synchronisiert werden konnten.
-    Failed(u64),
-    Error,
-    Unknown,
 }
 
 pub fn folder(language: Language, text: &FolderText) -> String {
@@ -154,6 +142,21 @@ pub fn device(language: Language, name: &str) -> String {
     match language {
         Language::German => format!("Gerät: {name}"),
         Language::English => format!("Device: {name}"),
+    }
+}
+
+/// `stellwerk-agent status`, wenn der Agent nicht läuft: ohne Statusdatei oder mit einer, die
+/// er seit Minuten nicht erneuert hat (`stale`).
+pub fn not_running(language: Language, stale: bool) -> String {
+    match (language, stale) {
+        (Language::German, false) => "Der Agent läuft nicht.".into(),
+        (Language::English, false) => "The agent is not running.".into(),
+        (Language::German, true) => {
+            "Der Agent läuft nicht: Sein letzter Status ist älter als drei Minuten.".into()
+        }
+        (Language::English, true) => {
+            "The agent is not running: its last status is more than three minutes old.".into()
+        }
     }
 }
 

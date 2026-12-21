@@ -50,6 +50,11 @@ pub struct ShareSummary {
     pub state: Option<SyncState>,
     /// What the device still lacks, as the server sees it.
     pub need_bytes: Option<u64>,
+    /// Files that failed to sync on the device, as it last reported.
+    pub failed_files: Option<u64>,
+    /// Why the folder stopped on the device, e.g. a missing path.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -61,6 +66,8 @@ pub struct FolderSummary {
     pub size_bytes: Option<u64>,
     pub files: Option<u64>,
     pub ignore_patterns: Vec<String>,
+    /// Conflict copies on the server; resolving them needs the login in the browser.
+    pub conflicts: usize,
     pub shares: Vec<ShareSummary>,
 }
 
@@ -76,6 +83,7 @@ pub fn folders(config: &Config, live: &LiveView) -> Vec<FolderSummary> {
                 size_bytes: hub.map(|h| h.global_bytes),
                 files: hub.map(|h| h.global_files),
                 ignore_patterns: folder.ignore_patterns.clone(),
+                conflicts: live.conflicts.get(&folder.id).map_or(0, Vec::len),
                 shares: shares_of(config, live, folder),
             }
         })
@@ -105,6 +113,8 @@ fn shares_of(config: &Config, live: &LiveView, folder: &Folder) -> Vec<ShareSumm
                 path: share.path.clone(),
                 state: reported.map(|r| r.state),
                 need_bytes: completion.map(|c| c.need_bytes),
+                failed_files: reported.map(|r| r.errors),
+                error: reported.and_then(|r| r.error.clone()),
             })
         })
         .collect()

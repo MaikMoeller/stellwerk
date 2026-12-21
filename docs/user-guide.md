@@ -281,16 +281,19 @@ claude mcp add --transport http --scope user stellwerk https://sync.example.org/
 ```
 
 `claude mcp list` should then show `stellwerk … Connected`. Other MCP clients take the same URL and
-the same header (transport “Streamable HTTP”).
+the same header (transport “Streamable HTTP”). The server speaks MCP 2026-07-28, which needs no
+handshake, and for older clients 2025-11-25 down to 2024-11-05.
 
 | Tool | Does | Scope |
 |---|---|---|
 | `list_devices` | the paired devices, online or not | Read |
-| `list_folders` | the folders with their size on the server and, per device, mode, path and sync state | Read |
+| `list_folders` | the folders with their size on the server, ignore patterns and conflict copies, and per device the mode, path, sync state, what is still missing, files that failed and why the folder stopped | Read |
+| `list_activity` | what happened recently, newest first: devices online and offline, files arriving, conflicts, errors | Read |
 | `browse_device` | the subdirectories of a directory on a device that is online, like the folder picker | Read |
 | `search_device` | directories on a device that is online, by name (“game of thrones” finds `Game.of.Thrones.S01`), from the home directory or a given path | Read |
 | `preview_shares` | checks a draft of modes and paths and describes it, with the folder's size; changes nothing | Read |
 | `create_folder` | a new folder on the server | Manage |
+| `update_folder` | renames a folder or replaces its ignore patterns (“leave out `node_modules`”) | Manage |
 | `apply_shares` | applies the draft as one revision, like **Apply** in the matrix | Manage |
 
 The assistant is instructed to show you the preview, including how much space the folder needs on
@@ -298,6 +301,8 @@ the server and on each receiving device, before it applies anything; Claude Code
 every tool that changes something. Applying only changes the configuration: if you set a folder on
 a device to **Off**, its files stay where they are. A device has to be online to be searched or
 browsed; an agent older than v0.1.10 does not answer a search.
+
+An assistant can see conflict copies in `list_folders`, but not resolve them.
 
 ## What happens on a device { #was-auf-einem-gerat-passiert }
 
@@ -339,4 +344,11 @@ when the panel starts, and again after the panel restarts. Without such a panel,
 agent as a system service of your own (it has no session bus), there is no icon and the agent works
 without it. To leave it out, add `Environment=STELLWERK_TRAY=0` with
 `systemctl --user edit stellwerk-agent` and restart the service. macOS and Windows have no icon
-yet.
+yet; [`stellwerk-agent status`](reference.md#agent) shows the same on every system.
+
+### Scripts and assistants on a device { #scripts-and-assistants-on-a-device }
+
+On the device itself, `stellwerk-agent status` tells a script or an assistant such as Claude Code
+whether the agent is connected and each folder in sync, without a token and without the server.
+`--json` prints it for programs, and the exit code says it in one number, `0` for in sync. See
+[Reference](reference.md#agent) for the fields and codes.

@@ -8,6 +8,8 @@ use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use common::{pair_agent, start_zentrale, wait_for, wait_for_file};
 use serde_json::{Value, json};
+use stellwerk_agent::status::Link;
+use stellwerk_agent::status_file::{self, Reading};
 use stellwerk_zentrale::auth::token_hash;
 use stellwerk_zentrale::server::router;
 use stellwerk_zentrale::store::{Scope, now};
@@ -22,7 +24,15 @@ struct Client {
 
 impl Client {
     async fn post(&self, message: Value) -> (StatusCode, Value) {
-        let request = Request::post("/mcp")
+        self.post_with(message, &[]).await
+    }
+
+    async fn post_with(&self, message: Value, headers: &[(&str, &str)]) -> (StatusCode, Value) {
+        let request = headers
+            .iter()
+            .fold(Request::post("/mcp"), |request, (name, value)| {
+                request.header(*name, *value)
+            })
             .header(header::AUTHORIZATION, format!("Bearer {}", self.token))
             .header(header::CONTENT_TYPE, "application/json")
             .header(header::ACCEPT, "application/json, text/event-stream")
@@ -112,7 +122,7 @@ async fn an_assistant_finds_a_folder_and_syncs_it_to_another_device() {
         .await;
     assert_eq!(status, StatusCode::ACCEPTED);
     let tools = client.request("tools/list", json!({})).await;
-    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 7);
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 9);
 
     let devices = client.call("list_devices", json!({})).await.unwrap();
     assert_eq!(devices.as_array().unwrap().len(), 2);
@@ -170,8 +180,26 @@ async fn an_assistant_finds_a_folder_and_syncs_it_to_another_device() {
     let folders = client.call("list_folders", json!({})).await.unwrap();
     assert_eq!(folders[0]["shares"].as_array().unwrap().len(), 2);
 
+    // On the laptop, `stellwerk-agent status` reads what its running agent wrote.
+    let on_laptop = wait_for("the folder in the laptop's status file", || async {
+        match status_file::read(&laptop.data_dir, status_file::now()).ok()? {
+            Reading::Running(file) if file.folders.iter().any(|f| f.label == "Game of Thrones") => {
+                Some(file)
+            }
+            _ => None,
+        }
+    })
+    .await;
+    assert_eq!(on_laptop.connection, Link::Connected);
+    let laptop_dir = laptop.data_dir.clone();
+
     nas.stop().await;
     laptop.stop().await;
+    assert_eq!(
+        status_file::read(&laptop_dir, status_file::now()).unwrap(),
+        Reading::Missing,
+        "a stopped agent has no status"
+    );
     zentrale.stop().await.unwrap();
 }
 
@@ -221,5 +249,211 @@ async fn the_endpoint_wants_a_token_and_speaks_json_rpc() {
         .unwrap();
     let response = router.oneshot(stream).await.unwrap();
     assert_eq!(response.status(), StatusCode::METHOD_NOT_ALLOWED);
+    zentrale.stop().await.unwrap();
+}
+
+/// A request as a client of protocol 2026-07-28 sends it: version and capabilities in `_meta`,
+/// version, method and tool name also in the headers.
+async fn modern(client: &Client, id: u64, method: &str, params: Value) -> (StatusCode, Value) {
+    let mut params = params;
+    params["_meta"] = json!({
+        "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+        "io.modelcontextprotocol/clientCapabilities": {},
+    });
+    let name = params["name"].as_str().map(str::to_string);
+    let message = json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params });
+    let mut headers = vec![
+        ("MCP-Protocol-Version", "2026-07-28"),
+        ("Mcp-Method", method),
+    ];
+    if let Some(name) = &name {
+        headers.push(("Mcp-Name", name));
+    }
+    client.post_with(message, &headers).await
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_of_2026_07_28_needs_no_handshake() {
+    let tmp = tempfile::tempdir().unwrap();
+    let zentrale = start_zentrale(tmp.path()).await;
+    let store = zentrale.app.store();
+    store
+        .create_api_token("claude", Scope::Manage, &token_hash("stw_m"), now())
+        .await
+        .unwrap();
+    let client = Client {
+        router: router(zentrale.app.clone()),
+        token: "stw_m",
+        next_id: 0,
+    };
+
+    let (status, discovered) = modern(&client, 1, "server/discover", json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{discovered}");
+    let result = &discovered["result"];
+    assert_eq!(result["supportedVersions"], json!(["2026-07-28"]));
+    assert_eq!(result["resultType"], "complete");
+    assert_eq!(
+        result["_meta"]["io.modelcontextprotocol/serverInfo"]["name"],
+        "stellwerk"
+    );
+
+    let (_, tools) = modern(&client, 2, "tools/list", json!({})).await;
+    assert_eq!(tools["result"]["tools"].as_array().unwrap().len(), 9);
+    assert_eq!(tools["result"]["cacheScope"], "private");
+
+    let (_, created) = modern(
+        &client,
+        3,
+        "tools/call",
+        json!({ "name": "create_folder", "arguments": { "label": "Projekte" } }),
+    )
+    .await;
+    assert_eq!(created["result"]["resultType"], "complete");
+    assert_eq!(created["result"]["isError"], false);
+    let (_, updated) = modern(
+        &client,
+        4,
+        "tools/call",
+        json!({ "name": "update_folder",
+                "arguments": { "folder": "projekte", "ignorePatterns": ["node_modules", "*.tmp"] } }),
+    )
+    .await;
+    let text = updated["result"]["content"][0]["text"].as_str().unwrap();
+    let folder: Value = serde_json::from_str(text).unwrap();
+    assert_eq!(folder["ignorePatterns"], json!(["node_modules", "*.tmp"]));
+    assert_eq!(folder["conflicts"], 0);
+    let config = store.config().await.unwrap();
+    assert_eq!(config.folders[0].ignore_patterns, ["node_modules", "*.tmp"]);
+
+    let (_, activity) = modern(
+        &client,
+        5,
+        "tools/call",
+        json!({ "name": "list_activity", "arguments": { "limit": 5 } }),
+    )
+    .await;
+    assert_eq!(activity["result"]["isError"], false, "{activity}");
+
+    zentrale.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_of_2026_07_28_is_refused_when_headers_or_version_do_not_fit() {
+    let tmp = tempfile::tempdir().unwrap();
+    let zentrale = start_zentrale(tmp.path()).await;
+    let store = zentrale.app.store();
+    store
+        .create_api_token("claude", Scope::Manage, &token_hash("stw_m"), now())
+        .await
+        .unwrap();
+    store.create_folder("Projekte", now()).await.unwrap();
+    let client = Client {
+        router: router(zentrale.app.clone()),
+        token: "stw_m",
+        next_id: 0,
+    };
+
+    // No handshake and no ping any more: an unknown method is a 404.
+    let (status, ping) = modern(&client, 6, "ping", json!({})).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(ping["error"]["code"], -32601);
+
+    // The header names a reading tool, the body one that changes something.
+    let message = json!({ "jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {
+        "name": "update_folder", "arguments": { "folder": "Projekte", "label": "X" },
+        "_meta": { "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+                   "io.modelcontextprotocol/clientCapabilities": {} } } });
+    let headers = [
+        ("MCP-Protocol-Version", "2026-07-28"),
+        ("Mcp-Method", "tools/call"),
+        ("Mcp-Name", "list_folders"),
+    ];
+    let (status, mismatch) = client.post_with(message, &headers).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(mismatch["error"]["code"], -32020);
+    assert_eq!(store.config().await.unwrap().folders[0].label, "Projekte");
+
+    let future = json!({ "jsonrpc": "2.0", "id": 8, "method": "tools/list", "params": {
+        "_meta": { "io.modelcontextprotocol/protocolVersion": "2099-01-01",
+                   "io.modelcontextprotocol/clientCapabilities": {} } } });
+    let headers = [
+        ("MCP-Protocol-Version", "2099-01-01"),
+        ("Mcp-Method", "tools/list"),
+    ];
+    let (status, unsupported) = client.post_with(future, &headers).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(unsupported["error"]["code"], -32022);
+    assert_eq!(
+        unsupported["error"]["data"]["supported"],
+        json!(["2026-07-28"])
+    );
+    zentrale.stop().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn update_folder_without_a_change_is_refused_and_changes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let zentrale = start_zentrale(tmp.path()).await;
+    let store = zentrale.app.store();
+    store
+        .create_api_token("claude", Scope::Manage, &token_hash("stw_m"), now())
+        .await
+        .unwrap();
+    let mut client = Client {
+        router: router(zentrale.app.clone()),
+        token: "stw_m",
+        next_id: 0,
+    };
+    client
+        .call("create_folder", json!({ "label": "Projekte" }))
+        .await
+        .unwrap();
+    let before = store.config().await.unwrap().revision;
+
+    let refused = client
+        .call("update_folder", json!({ "folder": "Projekte" }))
+        .await
+        .unwrap_err();
+    assert!(refused.contains("ignorePatterns"), "{refused}");
+    assert_eq!(store.config().await.unwrap().revision, before);
+
+    zentrale.stop().await.unwrap();
+}
+
+/// Der neue Weg ohne Handshake umgeht weder das Token noch dessen Scope.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_client_of_2026_07_28_gets_no_more_than_its_token_allows() {
+    let tmp = tempfile::tempdir().unwrap();
+    let zentrale = start_zentrale(tmp.path()).await;
+    let store = zentrale.app.store();
+    store
+        .create_api_token("leser", Scope::Read, &token_hash("stw_r"), now())
+        .await
+        .unwrap();
+    let folder = store.create_folder("Serien", now()).await.unwrap();
+    let reader = Client {
+        router: router(zentrale.app.clone()),
+        token: "stw_r",
+        next_id: 0,
+    };
+    let anonymous = Client {
+        router: router(zentrale.app.clone()),
+        token: "falsch",
+        next_id: 0,
+    };
+
+    let (status, _) = modern(&anonymous, 1, "server/discover", json!({})).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let update = json!({ "name": "update_folder",
+        "arguments": { "folder": "Serien", "label": "Gekapert", "ignorePatterns": ["*"] } });
+    let (status, _) = modern(&anonymous, 2, "tools/call", update.clone()).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (_, answer) = modern(&reader, 3, "tools/call", update).await;
+    assert_eq!(answer["result"]["isError"], true, "{answer}");
+    let config = store.config().await.unwrap();
+    let after = config.folders.iter().find(|f| f.id == folder.id).unwrap();
+    assert_eq!(after.label, "Serien");
+    assert!(after.ignore_patterns.is_empty());
     zentrale.stop().await.unwrap();
 }

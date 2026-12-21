@@ -8,7 +8,6 @@
 mod icon;
 mod item;
 mod menu;
-pub mod text;
 pub mod view;
 mod watcher;
 

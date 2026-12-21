@@ -4,7 +4,11 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
-use super::schemas::{browse_input, create_folder_input, draft_input, no_input, search_input};
+use super::activity;
+use super::schemas::{
+    activity_input, browse_input, create_folder_input, draft_input, no_input, search_input,
+    update_folder_input,
+};
 use super::views::{self, DraftChange};
 use crate::api::ApiError;
 use crate::app::App;
@@ -12,7 +16,7 @@ use crate::browse::BrowseError;
 use crate::live::view;
 use crate::store::{Scope, ShareChange, StoreError, now};
 
-/// What the server tells the assistant once, on `initialize`.
+/// What the server tells the assistant, on `initialize` and `server/discover`.
 pub const INSTRUCTIONS: &str = "Stellwerk steers Syncthing on the user's devices from one \
 server. Every folder is held in full on the server, which passes it on to the devices. To sync \
 something the user names (\"sync Game of Thrones to my laptop\"): find the devices with \
@@ -22,7 +26,10 @@ has it; then build a draft where the device with the files sends (sendOnly, or s
 changes should flow back) at the path you found, and the target receives (receiveOnly) or \
 takes part (sendReceive), at a path the user chose or the default ~/Stellwerk/<folder>. Always \
 call preview_shares and show its summary to the user, including the size, before apply_shares. \
-Applying changes only configuration, never deletes files.";
+Applying changes only configuration, never deletes files. When something does not sync, \
+list_folders shows per device the state, failed files and the error, and list_activity what \
+happened recently. To leave files out (build output, caches), set ignore patterns with \
+update_folder.";
 
 struct Tool {
     name: &'static str,
@@ -34,7 +41,8 @@ struct Tool {
     destructive: bool,
 }
 
-const TOOLS: [Tool; 7] = [
+/// In the order `tools/list` returns them, which stays the same so clients can cache it.
+const TOOLS: [Tool; 9] = [
     Tool {
         name: "list_devices",
         title: "List devices",
@@ -48,9 +56,17 @@ const TOOLS: [Tool; 7] = [
         name: "list_folders",
         title: "List folders",
         description: "The synced folders: size on the server (null until known), ignore \
-                      patterns, and per device the mode, path, sync state and what it still \
-                      lacks.",
+                      patterns, conflict copies, and per device the mode, path, sync state, \
+                      what it still lacks, files that failed and why the folder stopped.",
         input: no_input,
+        manages: false,
+        destructive: false,
+    },
+    Tool {
+        name: "list_activity",
+        title: "List activity",
+        description: activity::DESCRIPTION,
+        input: activity_input,
         manages: false,
         destructive: false,
     },
@@ -92,6 +108,15 @@ const TOOLS: [Tool; 7] = [
         description: "Creates a folder on the server, shared with no device yet; add devices \
                       with apply_shares.",
         input: create_folder_input,
+        manages: true,
+        destructive: false,
+    },
+    Tool {
+        name: "update_folder",
+        title: "Update a folder",
+        description: "Renames a folder or replaces its ignore patterns on every device. Show \
+                      the user the new patterns before you set them.",
+        input: update_folder_input,
         manages: true,
         destructive: false,
     },
@@ -169,10 +194,12 @@ pub async fn call(app: &App, scope: Scope, name: &str, args: Value) -> CallResul
     match name {
         "list_devices" => list_devices(app).await,
         "list_folders" => list_folders(app).await,
+        "list_activity" => list_activity(app, arguments(args)?).await,
         "browse_device" => browse_device(app, arguments(args)?).await,
         "search_device" => search_device(app, arguments(args)?).await,
         "preview_shares" => preview_shares(app, arguments(args)?).await,
         "create_folder" => create_folder(app, arguments(args)?).await,
+        "update_folder" => update_folder(app, arguments(args)?).await,
         "apply_shares" => apply_shares(app, arguments(args)?).await,
         other => Err(CallError::Unknown(other.to_string())),
     }
@@ -196,6 +223,18 @@ async fn list_folders(app: &App) -> CallResult {
     let config = app.store().config().await?;
     let live = view(&config, &app.live(), &app.conflicts());
     to_value(views::folders(&config, &live))
+}
+
+#[derive(Deserialize)]
+struct ActivityQuery {
+    limit: Option<u32>,
+}
+
+async fn list_activity(app: &App, args: ActivityQuery) -> CallResult {
+    let limit = args.limit.unwrap_or(20).clamp(1, 100);
+    let config = app.store().config().await?;
+    let events = app.store().events(limit).await?;
+    to_value(activity::entries(&config, events))
 }
 
 #[derive(Deserialize)]
@@ -230,6 +269,37 @@ struct NewFolder {
 async fn create_folder(app: &App, args: NewFolder) -> CallResult {
     let folder = app.store().create_folder(&args.label, now()).await?;
     app.changed().await?;
+    to_value(folder)
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FolderUpdate {
+    folder: String,
+    label: Option<String>,
+    ignore_patterns: Option<Vec<String>>,
+}
+
+async fn update_folder(app: &App, args: FolderUpdate) -> CallResult {
+    if args.label.is_none() && args.ignore_patterns.is_none() {
+        return Err(CallError::Failed(
+            "give a new label, ignorePatterns, or both".into(),
+        ));
+    }
+    let config = app.store().config().await?;
+    let id = views::find_folder(&config, &args.folder)
+        .map_err(CallError::Failed)?
+        .id
+        .clone();
+    app.store()
+        .update_folder(&id, args.label.as_deref(), args.ignore_patterns.as_deref())
+        .await?;
+    app.changed().await?;
+    let config = app.store().config().await?;
+    let live = view(&config, &app.live(), &app.conflicts());
+    let folder = views::folders(&config, &live)
+        .into_iter()
+        .find(|folder| folder.id == id);
     to_value(folder)
 }
 
@@ -276,52 +346,5 @@ async fn apply_shares(app: &App, draft: Draft) -> CallResult {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn names(scope: Scope) -> Vec<String> {
-        list(scope)["tools"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|tool| tool["name"].as_str().unwrap().to_string())
-            .collect()
-    }
-
-    #[test]
-    fn a_read_token_sees_only_tools_that_read() {
-        let read = names(Scope::Read);
-        assert!(read.contains(&"search_device".to_string()));
-        assert!(read.contains(&"preview_shares".to_string()));
-        assert!(!read.contains(&"apply_shares".to_string()));
-        assert!(!read.contains(&"create_folder".to_string()));
-        assert_eq!(names(Scope::Manage).len(), TOOLS.len());
-    }
-
-    #[test]
-    fn every_tool_says_what_it_takes_and_whether_it_changes_anything() {
-        for tool in list(Scope::Manage)["tools"].as_array().unwrap() {
-            assert_eq!(tool["inputSchema"]["type"], "object", "{}", tool["name"]);
-            let annotations = &tool["annotations"];
-            let changes = tool["name"] == "create_folder" || tool["name"] == "apply_shares";
-            assert_eq!(annotations["readOnlyHint"], !changes, "{}", tool["name"]);
-        }
-        let apply = &list(Scope::Manage)["tools"][6];
-        assert_eq!(apply["name"], "apply_shares");
-        assert_eq!(apply["annotations"]["destructiveHint"], true);
-    }
-
-    #[test]
-    fn arguments_are_checked() {
-        let draft: Result<Draft, _> = arguments(json!({ "changes": [
-            { "folder": "Serien", "device": "laptop", "mode": "receiveOnly" }
-        ]}));
-        assert_eq!(draft.unwrap().changes[0].device, "laptop");
-        let wrong: Result<Draft, _> = arguments(json!({ "changes": [
-            { "folder": "Serien", "device": "laptop", "mode": "upload" }
-        ]}));
-        assert!(matches!(wrong, Err(CallError::Failed(m)) if m.starts_with("arguments:")));
-        let none: Result<OnDevice, _> = arguments(Value::Null);
-        assert!(none.is_err());
-    }
-}
+#[path = "tools_tests.rs"]
+mod tests;

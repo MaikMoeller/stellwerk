@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
 
 use stellwerk_protocol::messages::ApplyError;
+use stellwerk_protocol::status::{FolderStatus, SyncState};
 
 use super::*;
+use crate::status::Link;
 
 fn context(language: Language) -> Context {
     Context {

@@ -1,9 +1,12 @@
 //! An MCP server (https://modelcontextprotocol.io) at `/mcp`, so an assistant such as Claude
 //! Code can steer Stellwerk: "sync Game of Thrones from the NAS to my laptop". Streamable HTTP
 //! without streams: each POST carries one JSON-RPC message and gets one JSON answer; there are
-//! no sessions and no server-sent events. Only API tokens get in, with the tools their scope
-//! allows.
+//! no sessions and no server-sent events. It speaks protocol 2026-07-28 ([`modern`], without a
+//! handshake) and, for older clients, 2025-11-25 down to 2024-11-05 ([`rpc`], with
+//! `initialize`). Only API tokens get in, with the tools their scope allows.
 
+mod activity;
+mod modern;
 mod rpc;
 mod schemas;
 mod tools;
@@ -46,8 +49,14 @@ async fn message(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Res
     match rpc::parse(&body) {
         Err(answer) => (StatusCode::BAD_REQUEST, Json(answer)).into_response(),
         Ok(Incoming::Notification | Incoming::Response) => StatusCode::ACCEPTED.into_response(),
+        Ok(Incoming::Request { id, method, params }) if modern::is_modern(&headers, &params) => {
+            if let Err(refusal) = modern::check(&headers, &id, &method, &params) {
+                return (refusal.status, Json(refusal.answer)).into_response();
+            }
+            modern_answer(&app, scope, id, &method, params).await
+        }
         Ok(Incoming::Request { id, method, params }) => {
-            Json(answer(&app, scope, id, &method, params).await).into_response()
+            legacy_answer(&app, scope, id, &method, params).await
         }
     }
 }
@@ -62,28 +71,73 @@ fn refuse(status: StatusCode, message: &str) -> Response {
     }
 }
 
-async fn answer(app: &App, scope: Scope, id: Value, method: &str, params: Value) -> Value {
-    match method {
-        "initialize" => rpc::success(id, rpc::initialize(&params, tools::INSTRUCTIONS)),
-        "ping" => rpc::success(id, json!({})),
-        "tools/list" => rpc::success(id, tools::list(scope)),
-        "tools/call" => call(app, scope, id, params).await,
-        _ => rpc::failure(id, METHOD_NOT_FOUND, "method not found"),
+/// A result, or the JSON-RPC error code and message.
+type Answer = Result<Value, (i64, String)>;
+
+fn not_found() -> Answer {
+    Err((METHOD_NOT_FOUND, "method not found".into()))
+}
+
+/// Up to protocol 2025-11-25: `initialize` first, every answer with status 200.
+async fn legacy_answer(
+    app: &App,
+    scope: Scope,
+    id: Value,
+    method: &str,
+    params: Value,
+) -> Response {
+    let answer = match method {
+        "initialize" => Ok(rpc::initialize(&params, tools::INSTRUCTIONS)),
+        "ping" => Ok(json!({})),
+        "tools/list" => Ok(tools::list(scope)),
+        "tools/call" => call(app, scope, &params).await,
+        _ => not_found(),
+    };
+    let body = match answer {
+        Ok(result) => rpc::success(id, result),
+        Err((code, message)) => rpc::failure(id, code, &message),
+    };
+    Json(body).into_response()
+}
+
+/// From protocol 2026-07-28: no handshake and no `ping`; an unknown method is a `404`
+/// (streamable-http.mdx, "Protocol Version Header").
+async fn modern_answer(
+    app: &App,
+    scope: Scope,
+    id: Value,
+    method: &str,
+    params: Value,
+) -> Response {
+    let answer = match method {
+        "server/discover" => Ok(modern::discover(tools::INSTRUCTIONS)),
+        "tools/list" => Ok(modern::cacheable(tools::list(scope))),
+        "tools/call" => call(app, scope, &params).await,
+        _ => not_found(),
+    };
+    match answer {
+        Ok(result) => Json(rpc::success(id, modern::complete(result))).into_response(),
+        Err((code, message)) => {
+            let status = if code == METHOD_NOT_FOUND {
+                StatusCode::NOT_FOUND
+            } else {
+                StatusCode::OK
+            };
+            (status, Json(rpc::failure(id, code, &message))).into_response()
+        }
     }
 }
 
-async fn call(app: &App, scope: Scope, id: Value, params: Value) -> Value {
+async fn call(app: &App, scope: Scope, params: &Value) -> Answer {
     let Some(name) = params.get("name").and_then(Value::as_str) else {
-        return rpc::failure(id, INVALID_PARAMS, "tools/call needs a name");
+        return Err((INVALID_PARAMS, "tools/call needs a name".into()));
     };
     let args = params.get("arguments").cloned().unwrap_or(Value::Null);
     tracing::info!(tool = name, "MCP tool call");
     match tools::call(app, scope, name, args).await {
-        Ok(result) => rpc::success(id, tool_result(&pretty(&result), false)),
-        Err(CallError::Failed(message)) => rpc::success(id, tool_result(&message, true)),
-        Err(CallError::Unknown(name)) => {
-            rpc::failure(id, INVALID_PARAMS, &format!("unknown tool: {name}"))
-        }
+        Ok(result) => Ok(tool_result(&pretty(&result), false)),
+        Err(CallError::Failed(message)) => Ok(tool_result(&message, true)),
+        Err(CallError::Unknown(name)) => Err((INVALID_PARAMS, format!("unknown tool: {name}"))),
     }
 }
 

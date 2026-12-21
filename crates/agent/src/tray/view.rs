@@ -2,23 +2,11 @@
 //! Rein, damit sich jeder Zustand ohne Panel prüfen lässt.
 
 use stellwerk_engine::monitor::Snapshot;
-use stellwerk_protocol::status::{FolderStatus, SyncState};
 
-use super::text::{self, FolderText, Language};
-use crate::status::{Link, Status};
-
-/// Wie das Icon aussieht, in der Reihenfolge dessen, was am meisten zählt.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Look {
-    /// Ein Fehler in einem Ordner oder beim Anwenden, oder der Server weist den Agenten ab.
-    Problem,
-    /// Das Gerät wartet auf die Freigabe im Server.
-    Waiting,
-    /// Keine Verbindung zum Server.
-    Offline,
-    Syncing,
-    InSync,
-}
+use crate::health::runs;
+pub use crate::health::{Look, folder_text, look};
+use crate::status::Status;
+use crate::text::{self, FolderText, Language};
 
 /// Was ein Klick auf einen Eintrag tut.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,24 +52,6 @@ pub struct Context {
     pub language: Language,
 }
 
-/// Wie es einem Ordner geht, nach dem, was Syncthing über ihn meldet.
-pub fn folder_text(folder: &FolderStatus) -> FolderText {
-    let missing = folder.need_items.unwrap_or(folder.need_files);
-    match folder.state {
-        SyncState::Error => FolderText::Error,
-        _ if folder.error.is_some() => FolderText::Error,
-        _ if folder.errors > 0 => FolderText::Failed(folder.errors),
-        SyncState::Syncing | SyncState::Scanning | SyncState::Waiting => FolderText::Syncing,
-        _ if missing > 0 => FolderText::Behind(missing),
-        SyncState::Idle => FolderText::InSync,
-        SyncState::Unknown => FolderText::Unknown,
-    }
-}
-
-fn runs(text: &FolderText) -> bool {
-    matches!(text, FolderText::Syncing | FolderText::Behind(_))
-}
-
 /// Ein Problem: wo (Ordner oder „Einstellungen“) und was.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Problem {
@@ -110,18 +80,6 @@ fn problems(status: &Status, snapshot: &Snapshot, language: Language) -> Vec<Pro
         message: error.message.clone(),
     });
     folders.chain(applied).collect()
-}
-
-pub fn look(status: &Status, snapshot: &Snapshot, problems: usize) -> Look {
-    let running = snapshot.folders.iter().any(|f| runs(&folder_text(f)));
-    match &status.link {
-        Link::Rejected { .. } => Look::Problem,
-        _ if problems > 0 => Look::Problem,
-        Link::Waiting { .. } => Look::Waiting,
-        Link::Offline | Link::Connecting => Look::Offline,
-        Link::Connected if running => Look::Syncing,
-        Link::Connected => Look::InSync,
-    }
 }
 
 /// Die Ordner nach Namen, mit dem, was über sie bekannt ist.

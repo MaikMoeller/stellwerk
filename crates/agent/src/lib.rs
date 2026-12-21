@@ -5,6 +5,7 @@ pub mod browse;
 pub mod ca;
 pub mod config;
 pub mod discover;
+pub mod health;
 pub mod identity;
 pub mod local_ignores;
 pub mod run;
@@ -12,6 +13,8 @@ pub mod search;
 pub mod service;
 pub mod session;
 pub mod status;
+pub mod status_file;
+pub mod text;
 #[cfg(target_os = "linux")]
 pub mod tray;
 pub mod update;
