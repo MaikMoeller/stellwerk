@@ -9,10 +9,14 @@ use serde::Serialize;
 use stellwerk_engine::client::FileVersion;
 use stellwerk_engine::files::{self, Conflict, Keep, safe_relative};
 
+use stellwerk_protocol::Versioning;
+
 use crate::app::App;
 use crate::desired::hub_path;
+use crate::local_time;
 use crate::model::{Config, Folder};
 use crate::store::{self, now};
+use crate::webhook::{self, Event};
 
 /// How often the hub's folders are searched for conflict copies.
 pub const SCAN_INTERVAL: Duration = Duration::from_secs(30);
@@ -114,7 +118,7 @@ pub async fn scan(app: &App) -> Result<()> {
     let found = tokio::task::spawn_blocking(move || {
         roots
             .into_iter()
-            .map(|(id, root)| (id, files::scan_conflicts(&root)))
+            .map(|(id, root)| (id, files::scan_conflicts(&root, &local_time::offset)))
             .filter(|(_, conflicts)| !conflicts.is_empty())
             .collect::<BTreeMap<_, _>>()
     })
@@ -126,6 +130,8 @@ pub async fn scan(app: &App) -> Result<()> {
         .iter()
         .flat_map(|(folder, list)| list.iter().map(move |c| (folder.clone(), c.path.clone())))
         .collect();
+    // Conflicts already there at the start were reported before the restart.
+    let report = app.conflicts_scanned();
     for (folder, list) in &found {
         for conflict in list
             .iter()
@@ -136,6 +142,16 @@ pub async fn scan(app: &App) -> Result<()> {
                 .store()
                 .add_event(now(), device, Some(folder), "conflict", &conflict.original)
                 .await;
+            if report {
+                webhook::notify(
+                    app,
+                    Event::Conflict,
+                    device,
+                    Some(folder),
+                    &conflict.original,
+                )
+                .await;
+            }
         }
     }
     app.set_conflicts(found);
@@ -189,7 +205,7 @@ fn read(root: &Path, path: &str) -> Result<Option<FileContent>> {
 pub async fn content(app: &App, folder_id: &str, copy: &str) -> Result<ConflictContent> {
     let config = app.store().config().await?;
     let folder = folder(&config, folder_id)?;
-    let (original, _, _) = files::conflict_original(copy)
+    let (original, _, _) = files::conflict_original(copy, &local_time::offset)
         .ok_or_else(|| FilesError::Invalid(format!("not a conflict copy: {copy}")))?;
     let root = root(app, folder);
     Ok(ConflictContent {
@@ -202,14 +218,16 @@ pub async fn content(app: &App, folder_id: &str, copy: &str) -> Result<ConflictC
 pub async fn resolve(app: &App, folder_id: &str, copy: &str, keep: Keep) -> Result<()> {
     let config = app.store().config().await?;
     let folder = folder(&config, folder_id)?;
-    let label = files::conflict_original(copy)
+    let label = files::conflict_original(copy, &local_time::offset)
         .and_then(|(_, _, by)| device_by_short_id(&config, &by).map(|d| d.name.clone()))
         .unwrap_or_else(|| "conflict".into());
     let root = root(app, folder);
     let copy_owned = copy.to_string();
-    tokio::task::spawn_blocking(move || files::resolve(&root, &copy_owned, keep, &label, now()))
-        .await
-        .map_err(|err| FilesError::Failed(err.to_string()))??;
+    tokio::task::spawn_blocking(move || {
+        files::resolve(&root, &copy_owned, keep, &label, now(), &local_time::offset)
+    })
+    .await
+    .map_err(|err| FilesError::Failed(err.to_string()))??;
     app.hub_client()
         .scan(&folder.syncthing_folder_id)
         .await
@@ -234,10 +252,14 @@ pub struct FileVersions {
     pub versions: Vec<FileVersion>,
 }
 
-/// Every archived version on the hub, by file, newest first.
+/// Every archived version on the hub, by file, newest first. None while the folder keeps no
+/// versions: Syncthing then has no versioner to ask (lib/model/model.go, `errNoVersioner`).
 pub async fn versions(app: &App, folder_id: &str) -> Result<Vec<FileVersions>> {
     let config = app.store().config().await?;
     let folder = folder(&config, folder_id)?;
+    if folder.versioning == Versioning::None {
+        return Ok(Vec::new());
+    }
     let listing = app
         .hub_client()
         .versions(&folder.syncthing_folder_id)

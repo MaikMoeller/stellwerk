@@ -4,4 +4,3 @@
 crates/protocol/src/messages.rs
 crates/zentrale/src/api/routes.rs
 crates/zentrale/src/store/devices.rs
-crates/zentrale/src/store/folders.rs

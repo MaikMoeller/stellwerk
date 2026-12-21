@@ -8,7 +8,7 @@ const state = demoState(now);
 const overview = {
   ...state,
   version: "0.1.0",
-  hub: { syncthingId: "HUB", address: "tcp://nas.local:22001" },
+  hub: { syncthingId: "HUB", address: "tcp://nas.local:22001", freeBytes: null },
 };
 const live: Live = { ...demoLive(now), conflicts: state.conflicts, waiting: state.waiting };
 

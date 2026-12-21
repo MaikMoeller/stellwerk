@@ -175,13 +175,15 @@ jobs:
         with:
           dockerfile: docker/Dockerfile
           tags: stellwerk:ci
-      # Starts with its hub Syncthing and answers the UI's first request
+      # Starts with its hub Syncthing, reports healthy (database and hub) and answers the UI
       - name: Start the image
         run: |
           docker run -d --name stellwerk -p 127.0.0.1:8080:8080 stellwerk:ci
           for _ in $(seq 60); do
-            curl -fsS http://127.0.0.1:8080/api/session && break
+            curl -fsS http://127.0.0.1:8080/api/health && break
             sleep 2
           done
           docker logs stellwerk
+          curl -fsS http://127.0.0.1:8080/api/health
+          docker exec stellwerk /usr/local/bin/stellwerk healthcheck
           curl -fsS http://127.0.0.1:8080/api/session | grep -q '"loggedIn":false'

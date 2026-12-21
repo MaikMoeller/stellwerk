@@ -35,6 +35,7 @@ pub async fn start_zentrale(dir: &Path) -> Running {
         activity_window: Duration::from_secs(1),
         lan_pairing: true,
         ca_cert: None,
+        webhook: None,
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     start(&options, listener).await.unwrap()

@@ -125,7 +125,7 @@ code. Reverse proxy with HTTPS, backups and updates are in the
 
 > **Before v1.0**: every [release](https://github.com/Speicherstadt/stellwerk/releases) publishes
 > the image `tristanteu/stellwerk` and includes the agents. Everything works and is tested on Linux,
-> Windows and macOS; the agent's self-update on Windows is the last piece before v1.0
+> Windows and macOS, including the agents updating themselves from the UI
 > ([Roadmap](https://speicherstadt.org/stellwerk/architecture.html#roadmap)).
 
 ## FAQ

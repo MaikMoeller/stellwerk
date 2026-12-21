@@ -1,5 +1,7 @@
 //! Updating the agent when the UI asks: the release of the Zentrale's version replaces this
-//! binary, and the service manager starts the new one.
+//! binary, and the service manager starts the new one. On Windows the release is a zip with both
+//! programs ([`WINDOWS_EXES`]); Windows locks a running program, but lets it be renamed, so the
+//! running files move aside as `*.old.exe` and the next start removes them ([`clean_up`]).
 //!
 //! The Zentrale only names a version. The file comes from the project's GitHub release over
 //! HTTPS, the same place and checksums as `installer/install.sh`, so a compromised Zentrale can
@@ -17,9 +19,12 @@ const RELEASES: &str = "https://github.com/Speicherstadt/stellwerk/releases/down
 /// an end the session would refuse every further update until the agent restarts.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(170);
 
-/// Whether this agent can update itself. Windows locks the running files and installs two of
-/// them; there the installer stays the way.
-pub const SUPPORTED: bool = cfg!(unix);
+/// Whether this agent can update itself.
+pub const SUPPORTED: bool = cfg!(any(unix, windows));
+
+/// The two programs in the Windows release zip, as the installer puts them side by side: the
+/// console one and the windowless one the task starts.
+pub const WINDOWS_EXES: [&str; 2] = ["stellwerk-agent.exe", "stellwerk-agent-background.exe"];
 
 /// `x.y.z` as numbers; anything else is not a version this agent installs, which also keeps
 /// what the Zentrale sends out of the download address.
@@ -41,14 +46,15 @@ fn check_newer(wanted: &str, current: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The release file for this platform, named as in `installer/install.sh`.
+/// The release file for this platform, named as in `installer/install.sh` and, for Windows, in
+/// `.github/workflows/agents.yml`.
 fn asset(os: &str, arch: &str) -> anyhow::Result<String> {
-    anyhow::ensure!(matches!(os, "linux" | "macos"), "no self-update on {os}");
-    anyhow::ensure!(
-        matches!(arch, "x86_64" | "aarch64"),
-        "no release for {arch}"
-    );
-    Ok(format!("stellwerk-agent-{os}-{arch}"))
+    match (os, arch) {
+        ("linux" | "macos", "x86_64" | "aarch64") => Ok(format!("stellwerk-agent-{os}-{arch}")),
+        ("windows", "x86_64") => Ok("stellwerk-agent-windows-x86_64.zip".to_string()),
+        ("linux" | "macos" | "windows", _) => anyhow::bail!("no release for {arch}"),
+        _ => anyhow::bail!("no self-update on {os}"),
+    }
 }
 
 /// The checksum of `name` in a `SHA256SUMS` file.
@@ -136,8 +142,9 @@ async fn fetch(client: &reqwest::Client, url: &str) -> anyhow::Result<Vec<u8>> {
     Ok(bytes.to_vec())
 }
 
-/// Downloads `version` from `releases`, checks it and replaces `exe`.
-async fn install(releases: &str, exe: &Path, version: &str, asset: &str) -> anyhow::Result<()> {
+/// Downloads `version` from `releases`, checks it and replaces `exe`; for a zip, the programs in
+/// [`WINDOWS_EXES`] next to `exe`. `releases` is a parameter for the tests' local release.
+pub async fn install(releases: &str, exe: &Path, version: &str, asset: &str) -> anyhow::Result<()> {
     let base = format!("{}/v{version}", releases.trim_end_matches('/'));
     let client = reqwest::Client::builder()
         .timeout(DOWNLOAD_TIMEOUT)
@@ -147,7 +154,12 @@ async fn install(releases: &str, exe: &Path, version: &str, asset: &str) -> anyh
     let expected = checksum(&sums, asset)?;
     let binary = fetch(&client, &format!("{base}/{asset}")).await?;
     verify(&binary, expected)?;
-    replace(exe, &binary, version).await
+    if asset.ends_with(".zip") {
+        let dir = exe.parent().context("the agent has no directory")?;
+        windows::replace_all(dir, windows::unzip(&binary)?, version).await
+    } else {
+        replace(exe, &binary, version).await
+    }
 }
 
 /// Replaces this agent with `version`; the caller then exits so that the service restarts it.
@@ -157,6 +169,17 @@ pub async fn to(version: &str) -> anyhow::Result<()> {
     let asset = asset(std::env::consts::OS, std::env::consts::ARCH)?;
     install(RELEASES, &current_exe()?, version, &asset).await
 }
+
+/// Removes what an earlier update moved aside next to the running agent; at start, once the old
+/// programs have exited. Whatever is still in use stays for the next start.
+pub fn clean_up() {
+    if let Some(dir) = current_exe().ok().as_deref().and_then(Path::parent) {
+        windows::clean_up(dir);
+    }
+}
+
+#[path = "update_windows.rs"]
+pub mod windows;
 
 #[cfg(test)]
 #[path = "update_tests.rs"]

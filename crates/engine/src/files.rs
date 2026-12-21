@@ -10,7 +10,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::error::{Error, Result, io_at};
 
 mod tag;
-pub use tag::{format_tag, parse_tag, tag_filename};
+pub use tag::{Offset, format_tag, parse_tag, tag_filename, utc};
 
 const CONFLICT_MARK: &str = ".sync-conflict-";
 pub const VERSIONS_DIR: &str = ".stversions";
@@ -25,8 +25,7 @@ const TEMP_PREFIXES: [&str; 2] = [".syncthing.", "~syncthing~"];
 pub struct Conflict {
     pub path: String,
     pub original: String,
-    /// When Syncthing made the copy: the time in its name read as UTC. Syncthing writes local
-    /// time there, so outside a UTC zone (the Docker image is UTC) this is off by the offset.
+    /// When Syncthing made the copy: the local time in its name, in seconds since the epoch.
     pub at: i64,
     /// Short ID of the device whose version the copy holds.
     pub modified_by: String,
@@ -50,7 +49,7 @@ pub enum Keep {
 
 /// The parts of a conflict copy's name: (original name, time, short ID). `None` also for a
 /// copy that Syncthing is still pulling into a temporary file.
-pub fn parse_conflict_name(name: &str) -> Option<(String, i64, String)> {
+pub fn parse_conflict_name(name: &str, offset: &Offset) -> Option<(String, i64, String)> {
     if TEMP_PREFIXES.iter().any(|prefix| name.starts_with(prefix)) {
         return None;
     }
@@ -69,16 +68,16 @@ pub fn parse_conflict_name(name: &str) -> Option<(String, i64, String)> {
     }
     Some((
         format!("{stem}{ext}"),
-        parse_tag(&format!("{date}-{time}"))?,
+        parse_tag(&format!("{date}-{time}"), offset)?,
         by.to_string(),
     ))
 }
 
 /// The original of a conflict copy at `copy` (a path with `/`), in the same directory:
 /// (original path, time, short ID).
-pub fn conflict_original(copy: &str) -> Option<(String, i64, String)> {
+pub fn conflict_original(copy: &str, offset: &Offset) -> Option<(String, i64, String)> {
     let (dir, name) = split_path(copy);
-    let (original, at, by) = parse_conflict_name(name)?;
+    let (original, at, by) = parse_conflict_name(name, offset)?;
     Some((format!("{dir}{original}"), at, by))
 }
 
@@ -129,7 +128,7 @@ pub fn secs(time: SystemTime) -> i64 {
 }
 
 /// Every conflict copy in the folder, sorted by path.
-pub fn scan_conflicts(root: &Path) -> Vec<Conflict> {
+pub fn scan_conflicts(root: &Path, offset: &Offset) -> Vec<Conflict> {
     let mut found = Vec::new();
     let mut pending = vec![PathBuf::new()];
     while let Some(dir) = pending.pop() {
@@ -151,7 +150,7 @@ pub fn scan_conflicts(root: &Path) -> Vec<Conflict> {
                 }
                 continue;
             }
-            let Some((original, at, modified_by)) = parse_conflict_name(&name) else {
+            let Some((original, at, modified_by)) = parse_conflict_name(&name, offset) else {
                 continue;
             };
             let original = dir.join(original);
@@ -189,11 +188,11 @@ fn slashes(path: &Path) -> String {
 /// Moves a file into `.stversions` under Syncthing's name for a version made now. When a
 /// version with that second exists (two resolves in one second), the next free second is
 /// taken: `rename` would replace it.
-pub fn archive(root: &Path, path: &str, now: i64) -> Result<String> {
+pub fn archive(root: &Path, path: &str, now: i64, offset: &Offset) -> Result<String> {
     let source = root.join(safe_relative(path)?);
     let versions = root.join(VERSIONS_DIR);
     let tagged = (now..)
-        .map(|at| tag_filename(path, &format_tag(at)))
+        .map(|at| tag_filename(path, &format_tag(at, offset)))
         .find(|tagged| !versions.join(tagged).exists())
         .expect("some second is free");
     let target = versions.join(&tagged);
@@ -206,8 +205,15 @@ pub fn archive(root: &Path, path: &str, now: i64) -> Result<String> {
 
 /// Resolves a conflict copy in place; Syncthing then sends the result to every device.
 /// `label` names the copy for [`Keep::Both`] (usually the device it came from).
-pub fn resolve(root: &Path, copy: &str, keep: Keep, label: &str, now: i64) -> Result<()> {
-    let (original, _, _) = conflict_original(copy)
+pub fn resolve(
+    root: &Path,
+    copy: &str,
+    keep: Keep,
+    label: &str,
+    now: i64,
+    offset: &Offset,
+) -> Result<()> {
+    let (original, _, _) = conflict_original(copy, offset)
         .ok_or_else(|| Error::Archive(format!("not a conflict copy: {copy}")))?;
     let copy_path = root.join(safe_relative(copy)?);
     if regular_file(&copy_path).is_none() {
@@ -216,10 +222,10 @@ pub fn resolve(root: &Path, copy: &str, keep: Keep, label: &str, now: i64) -> Re
         )));
     }
     match keep {
-        Keep::Original => archive(root, copy, now).map(drop),
+        Keep::Original => archive(root, copy, now, offset).map(drop),
         Keep::Copy => {
             if root.join(&original).exists() {
-                archive(root, &original, now)?;
+                archive(root, &original, now, offset)?;
             }
             let target = root.join(safe_relative(&original)?);
             std::fs::rename(&copy_path, &target).map_err(io_at(&copy_path))

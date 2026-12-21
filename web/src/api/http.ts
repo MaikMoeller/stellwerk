@@ -12,6 +12,7 @@ import {
   eventSchema,
   fileVersionsSchema,
   folderSchema,
+  leftoversSchema,
   liveSchema,
   overviewSchema,
   protonPrefixesSchema,
@@ -118,8 +119,13 @@ export function httpApi(): Api {
     updateFolder: async (id, patch) => {
       await request("PATCH", `/api/folders/${encodeURIComponent(id)}`, patch);
     },
-    deleteFolder: async (id) => {
-      await request("DELETE", `/api/folders/${encodeURIComponent(id)}`);
+    deleteFolder: async (id, deleteHubCopy) => {
+      const query = deleteHubCopy ? "?hubCopy=delete" : "";
+      await request("DELETE", `/api/folders/${encodeURIComponent(id)}${query}`);
+    },
+    leftovers: () => request("GET", "/api/leftovers").then(parsed(leftoversSchema)),
+    deleteLeftover: async (name) => {
+      await request("DELETE", `/api/leftovers/${encodeURIComponent(name)}`);
     },
     applyShares: (changes) =>
       request("POST", "/api/shares", { changes }).then(parsed(revisionSchema)),

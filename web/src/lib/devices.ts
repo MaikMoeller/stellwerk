@@ -33,12 +33,19 @@ export function agentOutdated(device: Device, zentrale: string): boolean {
   return index >= 0 && (agent[index] ?? 0) < (wanted[index] ?? 0);
 }
 
+/** The first agent release that updates itself on Windows. */
+const WINDOWS_SELF_UPDATE = "0.1.17";
+
 /**
  * Whether the device's agent takes an update from the Zentrale. Without a report, as for an
- * offline device after the Zentrale restarted, only Windows is sure not to.
+ * offline device after the Zentrale restarted, only a Windows agent before
+ * {@link WINDOWS_SELF_UPDATE} is sure not to.
  */
 export function canSelfUpdate(device: Device, live: Live | undefined): boolean {
-  return live?.devices[device.id]?.canUpdate ?? (!device.online && device.os !== "windows");
+  const oldOnWindows =
+    device.os === "windows" &&
+    (versionParts(device.agentVersion) === undefined || agentOutdated(device, WINDOWS_SELF_UPDATE));
+  return live?.devices[device.id]?.canUpdate ?? (!device.online && !oldOnWindows);
 }
 
 /** The devices a click on „Alle aktualisieren“ updates now: approved, online, older, able to. */

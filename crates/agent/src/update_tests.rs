@@ -35,8 +35,13 @@ fn assets_are_named_as_in_the_release() {
         asset("macos", "aarch64").unwrap(),
         "stellwerk-agent-macos-aarch64"
     );
-    assert!(asset("windows", "x86_64").is_err());
+    assert_eq!(
+        asset("windows", "x86_64").unwrap(),
+        "stellwerk-agent-windows-x86_64.zip"
+    );
+    assert!(asset("windows", "aarch64").is_err());
     assert!(asset("linux", "riscv64").is_err());
+    assert!(asset("freebsd", "x86_64").is_err());
 }
 
 #[test]

@@ -23,6 +23,7 @@ use serde_json::{Value, json};
 use self::rpc::{INVALID_PARAMS, Incoming, METHOD_NOT_FOUND};
 use self::tools::CallError;
 use crate::api::access::token_scope;
+use crate::api::origin::same_origin;
 use crate::app::App;
 use crate::store::Scope;
 
@@ -149,71 +150,9 @@ fn pretty(value: &Value) -> String {
     serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string())
 }
 
-/// A page on another site must not call the server through the browser (MCP "Security
-/// Warning" under Streamable HTTP). This does not stop DNS rebinding, where Origin and Host
-/// agree; the bearer token does, since a page cannot add it. Requests without `Origin` come
-/// from programs, not pages.
-fn same_origin(headers: &HeaderMap) -> bool {
-    let Some(origin) = headers.get(header::ORIGIN) else {
-        return true;
-    };
-    let host = |text: &str| {
-        let authority = text.split_once("://").map_or(text, |(_, rest)| rest);
-        let authority = authority.split('/').next().unwrap_or_default();
-        authority
-            .rsplit_once(':')
-            .filter(|(_, port)| port.chars().all(|c| c.is_ascii_digit()))
-            .map_or(authority, |(name, _)| name)
-            .to_ascii_lowercase()
-    };
-    let forwarded = headers
-        .get("x-forwarded-host")
-        .or(headers.get(header::HOST));
-    match (origin.to_str(), forwarded.and_then(|h| h.to_str().ok())) {
-        (Ok(origin), Some(own)) => host(origin) == host(own),
-        _ => false,
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use axum::http::HeaderValue;
-
     use super::*;
-
-    fn headers(pairs: &[(&'static str, &'static str)]) -> HeaderMap {
-        pairs
-            .iter()
-            .map(|(name, value)| {
-                (
-                    header::HeaderName::from_static(name),
-                    HeaderValue::from_static(value),
-                )
-            })
-            .collect()
-    }
-
-    #[test]
-    fn only_pages_of_the_same_host_may_call() {
-        assert!(same_origin(&headers(&[("host", "sync.example.org")])));
-        assert!(same_origin(&headers(&[
-            ("host", "sync.example.org:8080"),
-            ("origin", "https://sync.example.org"),
-        ])));
-        assert!(same_origin(&headers(&[
-            ("host", "127.0.0.1:8080"),
-            ("x-forwarded-host", "sync.example.org"),
-            ("origin", "https://sync.example.org"),
-        ])));
-        assert!(!same_origin(&headers(&[
-            ("host", "sync.example.org"),
-            ("origin", "https://evil.example"),
-        ])));
-        assert!(!same_origin(&headers(&[(
-            "origin",
-            "https://evil.example"
-        )])));
-    }
 
     #[test]
     fn tool_results_carry_text_and_say_whether_they_failed() {

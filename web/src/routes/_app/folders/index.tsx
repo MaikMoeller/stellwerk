@@ -3,6 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ChevronRight, Folder } from "lucide-react";
 import { overviewQuery } from "../../../backend/queries";
 import { PageHeader } from "../../../components/layout";
+import { LeftoversCard } from "../../../components/leftovers-card";
 import { NewFolderDialog } from "../../../components/new-folder-dialog";
 import { Card } from "../../../components/ui/card";
 import { byCount } from "../../../lib/i18n";
@@ -50,6 +51,7 @@ function Folders() {
           );
         })}
       </Card>
+      <LeftoversCard />
     </>
   );
 }

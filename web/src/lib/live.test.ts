@@ -20,7 +20,7 @@ const overview = (): Overview => {
   return {
     version: "0.1.8",
     revision: state.revision,
-    hub: { syncthingId: "HUB", address: "tcp://hub:22001" },
+    hub: { syncthingId: "HUB", address: "tcp://hub:22001", freeBytes: null },
     devices: state.devices,
     folders: state.folders,
     shares: state.shares,

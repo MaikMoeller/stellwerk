@@ -14,6 +14,7 @@ use stellwerk_protocol::messages::{Directory, Matches, fingerprint};
 use crate::agents;
 use crate::app::App;
 use crate::files::{self, ConflictContent, FileVersions};
+use crate::leftovers;
 use crate::model::{Device, DeviceKind, Folder, Share};
 use crate::pairing::{CODE_LIFETIME_SECS, code_hash, new_code};
 use crate::proton;
@@ -35,6 +36,8 @@ pub struct DeviceView {
 pub struct HubView {
     syncthing_id: String,
     address: String,
+    /// Free space where the hub keeps the folders; `None` where it cannot be read.
+    free_bytes: Option<u64>,
 }
 
 #[derive(Debug, Serialize)]
@@ -68,6 +71,7 @@ pub async fn overview(State(app): State<App>, _: Reader) -> ApiResult<Json<Overv
         hub: HubView {
             syncthing_id: hub.syncthing_id.clone(),
             address: hub.address.clone(),
+            free_bytes: leftovers::free_bytes(std::path::Path::new(&hub.folders_dir)),
         },
         devices: config
             .devices
@@ -77,55 +81,6 @@ pub async fn overview(State(app): State<App>, _: Reader) -> ApiResult<Json<Overv
         folders: config.folders,
         shares: config.shares,
     }))
-}
-
-#[derive(Debug, Deserialize)]
-pub struct NewFolder {
-    label: String,
-}
-
-pub async fn create_folder(
-    State(app): State<App>,
-    _: Manager,
-    Json(body): Json<NewFolder>,
-) -> ApiResult<(StatusCode, Json<Folder>)> {
-    let folder = app.store().create_folder(&body.label, now()).await?;
-    app.changed().await?;
-    Ok((StatusCode::CREATED, Json(folder)))
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FolderPatch {
-    label: Option<String>,
-    ignore_patterns: Option<Vec<String>>,
-}
-
-pub async fn update_folder(
-    State(app): State<App>,
-    _: Manager,
-    Path(id): Path<String>,
-    Json(patch): Json<FolderPatch>,
-) -> ApiResult<StatusCode> {
-    app.store()
-        .update_folder(
-            &id,
-            patch.label.as_deref(),
-            patch.ignore_patterns.as_deref(),
-        )
-        .await?;
-    app.changed().await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-pub async fn delete_folder(
-    State(app): State<App>,
-    _: Admin,
-    Path(id): Path<String>,
-) -> ApiResult<StatusCode> {
-    app.store().delete_folder(&id).await?;
-    app.changed().await?;
-    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Debug, Deserialize)]

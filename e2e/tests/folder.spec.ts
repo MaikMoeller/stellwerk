@@ -19,7 +19,9 @@ test("mode and path are set per device", async ({ page }) => {
   await expect(page.getByRole("button", { name: /^Photos auf laptop: Empfangen/ })).toBeVisible();
 });
 
-test("a folder can be renamed and removed", async ({ page }) => {
+test("a folder can be renamed and removed, and its copy on the server deleted later", async ({
+  page,
+}) => {
   page.on("dialog", (dialog) => dialog.accept());
   await page.goto("/folders");
   await page.getByRole("link", { name: /Music/ }).click();
@@ -29,8 +31,18 @@ test("a folder can be renamed and removed", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Hörbücher" })).toBeVisible();
 
   await page.getByRole("button", { name: "Entfernen …" }).click();
+  const remove = page.getByRole("dialog", { name: "„Hörbücher“ entfernen?" });
+  await expect(remove.getByRole("checkbox")).not.toBeChecked();
+  await remove.getByRole("button", { name: "Ordner entfernen" }).click();
   await expect(page).toHaveURL(/\/folders$/);
   await expect(page.getByRole("link", { name: /Hörbücher/ })).toHaveCount(0);
+
+  // Kept by default, the copy on the server is listed as a leftover until deleted.
+  const leftovers = page.getByRole("region", { name: "Reste auf dem Server" });
+  const kept = leftovers.getByRole("listitem").filter({ hasNotText: "games-7k2m9" });
+  await expect(kept).toHaveCount(1);
+  await kept.getByRole("button", { name: /löschen$/ }).click();
+  await expect(kept).toHaveCount(0);
 });
 
 test("ignore patterns are kept per folder", async ({ page }) => {

@@ -14,7 +14,7 @@ use crate::api::ApiError;
 use crate::app::App;
 use crate::browse::BrowseError;
 use crate::live::view;
-use crate::store::{Scope, ShareChange, StoreError, now};
+use crate::store::{self, Scope, ShareChange, StoreError, now};
 
 /// What the server tells the assistant, on `initialize` and `server/discover`.
 pub const INSTRUCTIONS: &str = "Stellwerk steers Syncthing on the user's devices from one \
@@ -291,9 +291,12 @@ async fn update_folder(app: &App, args: FolderUpdate) -> CallResult {
         .map_err(CallError::Failed)?
         .id
         .clone();
-    app.store()
-        .update_folder(&id, args.label.as_deref(), args.ignore_patterns.as_deref())
-        .await?;
+    let update = store::FolderUpdate {
+        label: args.label,
+        ignore_patterns: args.ignore_patterns,
+        versioning: None,
+    };
+    app.store().update_folder(&id, &update).await?;
     app.changed().await?;
     let config = app.store().config().await?;
     let live = view(&config, &app.live(), &app.conflicts());

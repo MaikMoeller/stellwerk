@@ -5,11 +5,13 @@ use std::time::Duration;
 use axum::Json;
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{State, WebSocketUpgrade};
-use axum::response::Response;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use serde::Serialize;
 
 use super::access::Reader;
 use super::error::ApiResult;
+use super::origin::same_origin;
 use super::session::Admin;
 use crate::app::App;
 use crate::live::{LiveView, view};
@@ -42,7 +44,16 @@ enum UiMessage {
     },
 }
 
-pub async fn ws(State(app): State<App>, admin: Admin, upgrade: WebSocketUpgrade) -> Response {
+/// Nur für Seiten dieses Hosts: Ein Upgrade mit fremdem `Origin` bekommt `403` ([`same_origin`]).
+pub async fn ws(
+    State(app): State<App>,
+    admin: Admin,
+    headers: HeaderMap,
+    upgrade: WebSocketUpgrade,
+) -> Response {
+    if !same_origin(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     upgrade.on_upgrade(move |socket| session(app, admin, socket))
 }
 

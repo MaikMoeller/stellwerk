@@ -162,10 +162,13 @@ and a request with a token gets `403` there. A new password revokes every token.
 
 | Endpoint | Does | Token |
 |---|---|---|
+| `GET /api/health` | `200` if database and hub Syncthing answer, otherwise `503`; no login | |
 | `GET /api/session`, `POST /api/login`, `POST /api/logout` | login status, sign in, sign out | |
 | `GET /api/overview` | revision, hub, devices (with online state), folders, shares | R |
-| `POST /api/folders`, `PATCH /api/folders/{id}` | create; rename or set ignore patterns | M |
-| `DELETE /api/folders/{id}` | remove a folder | |
+| `POST /api/folders`, `PATCH /api/folders/{id}` | create; rename, set ignore patterns or how long the hub keeps versions (`versioning`, only with the browser login: shorter or off deletes old versions) | M |
+| `DELETE /api/folders/{id}` | remove a folder; with `?hubCopy=delete` also its copy on the hub, once the hub has dropped it (at most 30 s, otherwise it stays a leftover) | |
+| `GET /api/leftovers` | directories in the hub's folder directory that no folder uses, with their size | R |
+| `DELETE /api/leftovers/{name}` | delete one, with everything in it | |
 | `POST /api/shares` | apply a draft of modes and paths as one revision | M |
 | `PATCH`/`DELETE /api/devices/{id}` | rename, block, unblock, remove a device | |
 | `GET /api/devices/{id}/browse?path=` | the folder picker: a directory on a device that is online, asked of its agent (409 offline, 504 no answer) | R |
@@ -256,7 +259,9 @@ server's release build embeds `web/dist`; paths outside `/api` fall back to `ind
   **Pair device** creates a code, shows the command per operating system and waits until the
   device shows up, then asks for its folders.
 - **Folders**: mode and local path per device; versions per file with restore; conflicts side by
-  side; rename, ignore patterns (one per line, on every device and the hub), remove.
+  side; rename, how long the hub keeps versions (off up to three years), ignore patterns (one per
+  line, on every device and the hub), remove (keeping or deleting the copy on the hub); leftovers
+  on the hub that no folder uses, with size and delete.
 - **Conflicts**: every conflict of every folder in one list.
 - **API tokens**: create a token for a script or an assistant (shown once, with the command that
   adds the MCP server to Claude Code), see when each was last used, revoke it.
@@ -296,6 +301,15 @@ second.
 - Changes arriving at the hub (`RemoteChangeDetected`, with the short ID of the device that made
   them) are counted per device and folder over 30 seconds and written to the activity log
   (“Laptop changed 18 files in Projects”), as are pairings, connections and disconnections.
+- The activity log stays bounded, so neither time nor a paired device fills the disk: a text is
+  cut to 1,000 characters, an agent's report adds at most 20 errors plus one line with the rest,
+  and every 100th entry removes everything older than a year or beyond the newest 50,000
+  (`crates/zentrale/src/store/events.rs`).
+- With `--webhook-url`, a new conflict, an agent's error and a device away for longer than the
+  set time also go out as a small JSON by `POST` (`crates/zentrale/src/webhook.rs`). Each notice
+  is its own task with a 10 s timeout, so a dead receiver only shows up in the log. Which devices
+  were reported as away is kept in memory; the first conflict scan after a start reports nothing,
+  because the hub Syncthing only runs with the server. Format: [Reference](reference.md#webhook).
 - The UI gets everything via `/api/ws`: an `update` with revision, devices online and the live
   state per change (throttled to 300 ms). The status goes straight into the Query cache; a new
   revision or a new online state reloads the overview.
@@ -322,11 +336,16 @@ every device (`crates/engine/src/files.rs`, `crates/zentrale/src/files.rs`).
   (`name~YYYYMMDD-HHMMSS.ext`, lib/versioner/util.go), so it appears among the versions.
 
   Both names carry a time without a zone. Syncthing writes and reads it as local time
-  (`conflictName`; `ParseInLocation(…, time.Local)` in lib/versioner/util.go), Stellwerk as UTC.
-  In the Docker image both are UTC; on a machine in another time zone, the displayed time of the
-  conflict and the time of a version archived while resolving it are off by the zone's offset,
-  and staggered cleanup ages such a version by exactly that much.
-- **Versions.** The hub keeps staggered versions (one year by default). The UI lists them via
+  (`conflictName`; `ParseInLocation(…, time.Local)` in lib/versioner/util.go), and so does
+  Stellwerk: the hub Syncthing runs with the server's environment, and the server takes the same
+  zone with the offset valid at each time, daylight saving included
+  (`crates/zentrale/src/local_time.rs`). It reads `TZ` as Go does: a zone name such as
+  `Europe/Berlin` or a TZif file path; empty, or a POSIX rule Go cannot load, means UTC; without
+  `TZ`, `/etc/localtime`. In the Docker image both are UTC.
+- **Versions.** The hub keeps staggered versions, one year for a new folder; each folder can set
+  another maximum age or none (`versioning`, `{ "type": "staggered", "max_age_days": 30 }` or
+  `{ "type": "none" }`), and without versioning the list stays empty, since Syncthing then has no
+  versioner to ask (lib/model/model.go, `errNoVersioner`). The UI lists them via
   `GET /rest/folder/versions` and restores one with `POST /rest/folder/versions`, which archives
   the current file first.
 
@@ -441,4 +460,4 @@ removing a folder leaves its files alone.
 | 0 · Spike ✅ | Engine starts Syncthing, reconciler applies a fixed desired state | Integration test “file from A arrives on B” is green |
 | 1 · MVP ✅ | Server with SQLite, agent over WebSocket, pairing with one-time code, hub Syncthing, matrix and device list in the UI | Test with 3 nodes and a device that is offline green (`crates/zentrale/tests/phase1_gate.rs`), own devices in daily use for a week (open) |
 | 2 · Comfort ✅ | Live status, activity, conflicts on the hub, versions, ignore patterns, German and English | E2E green, conflict and restore in the integration test (`crates/zentrale/tests/phase2_gate.rs`) |
-| 3 · Distribution | Docker image and Quadlet ✅, LAN discovery ✅, agent as a service and Windows installer ✅, CI on Linux, Windows and macOS ✅; agent self-update on Linux and macOS ✅, on Windows (open) | v1.0 released via `release.yml` |
+| 3 · Distribution | Docker image and Quadlet ✅, LAN discovery ✅, agent as a service and Windows installer ✅, CI on Linux, Windows and macOS ✅; agent self-update on Linux, macOS and Windows ✅ | v1.0 released via `release.yml` |

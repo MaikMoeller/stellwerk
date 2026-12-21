@@ -66,8 +66,11 @@ volumes:
 
 ```bash
 docker compose up -d
-docker compose exec -T stellwerk stellwerk set-password <<< 'a long password'
+docker compose exec stellwerk stellwerk set-password
 ```
+
+At a terminal it asks twice and doesn't show what you type. From a script, pipe the password in
+instead: `docker compose exec -T stellwerk stellwerk set-password <<< 'a long password'`.
 
 `STELLWERK_HUB_ADDRESS` tells the devices where to reach the hub. In a container the hostname is
 the container's, so always set the address. If you map the hub to a different port on the
@@ -89,6 +92,7 @@ Environment=STELLWERK_HUB_ADDRESS=tcp://sync.example.org:22001
 Environment=STELLWERK_PUBLIC_URL=https://sync.example.org
 Volume=stellwerk.volume:/data
 AutoUpdate=registry
+HealthCmd=["/usr/local/bin/stellwerk", "healthcheck"]
 
 [Service]
 Restart=always
@@ -101,7 +105,7 @@ WantedBy=multi-user.target
 
 ```bash
 systemctl daemon-reload && systemctl start stellwerk
-podman exec -i systemd-stellwerk stellwerk set-password <<< 'a long password'
+podman exec -it systemd-stellwerk stellwerk set-password
 ```
 
 `AutoUpdate=registry` lets `podman auto-update` (or its timer) pull new images.
@@ -119,7 +123,7 @@ The server is one file, `stellwerk`, with the UI built in. On first start it dow
 Syncthing into its data directory, or uses one you give it with `--syncthing`.
 
 ```bash
-stellwerk --data-dir /srv/stellwerk set-password      # once; reads the password from stdin
+stellwerk --data-dir /srv/stellwerk set-password      # once; asks for the password
 stellwerk --data-dir /srv/stellwerk \
   --listen 127.0.0.1:8080 \
   --hub-listen tcp://0.0.0.0:22001 \
@@ -154,6 +158,13 @@ systemctl enable --now stellwerk
 ```
 
 Every option is in the [Reference](reference.md#zentrale).
+
+### Health check { #health-check }
+
+`GET /api/health` answers `200` when the database and the hub Syncthing respond, otherwise
+`503`; it needs no login and says nothing else. The image runs `stellwerk healthcheck`, which asks
+the server at `--listen`, as its `HEALTHCHECK`, so `docker ps` shows it as `healthy`. Point
+external monitoring at the same address.
 
 ## Reverse proxy and TLS { #reverse-proxy-and-tls }
 
@@ -369,22 +380,29 @@ the binary, run `service install` again from the new location.
 compose up -d`, or `podman auto-update`). The database is migrated on start. The agents
 reconnect on their own within 30 seconds.
 
-**Agents.** On Linux and macOS, **Devices** shows “Update available” next to an agent that is
-older than the server, with a button that updates it: the agent downloads the server's version
-from the GitHub release, checks it against `SHA256SUMS` and that it runs, replaces itself, and
-the service restarts it. So the device needs access to github.com. **Update all** at the top of
-**Devices** does this for every online agent that can. The agent must run as a service.
+**Agents.** **Devices** shows “Update available” next to an agent that is older than the server,
+with a button that updates it: the agent downloads the server's version from the GitHub release,
+checks it against `SHA256SUMS` and that it runs, replaces itself, and the service restarts it. So
+the device needs access to github.com. **Update all** at the top of **Devices** does this for
+every online agent that can. The agent must run as a service. If the checksum or the new program
+fails, nothing is replaced and the old agent keeps running.
 
-Agents before v0.1.12 cannot update themselves, nor can agents on Windows. For them **Devices**
-shows the command to copy instead: the install script of the server's version, given only the
-server's address, which replaces the agent and keeps its pairing.
+On Windows the agent takes the release's zip with both programs. Windows does not let a running
+program be overwritten, but renamed: the running files move aside as `stellwerk-agent.old.exe` and
+`stellwerk-agent-background.old.exe`, the new ones take their place, and the agent exits. The
+task starts it again within a minute (its restart interval), and the new agent removes the `.old`
+files. The entry under **Settings → Apps** keeps showing the version of the installer.
+
+Agents before v0.1.12, and on Windows before v0.1.17, cannot update themselves. For them
+**Devices** shows the command to copy instead: the install script of the server's version, given
+only the server's address, which replaces the agent and keeps its pairing.
 
 ```sh
 curl -fsSL https://github.com/Speicherstadt/stellwerk/releases/download/vX.Y.Z/install.sh | sh -s -- https://sync.example.org
 ```
 
 On Windows the same in PowerShell with `install.ps1`. After this one update by hand, the button
-does it on Linux and macOS. On Linux and macOS without access to github.com: put the new binary in
+does it. On Linux and macOS without access to github.com: put the new binary in
 place with `install -m 755 <file> ~/.local/bin/stellwerk-agent` (on macOS also `xattr -d
 com.apple.quarantine ~/.local/bin/stellwerk-agent`), as `install.sh` does, then run
 `stellwerk-agent service install`, which restarts it.

@@ -25,10 +25,11 @@ path**:
 | **Off** | the folder is not on the device | – |
 
 **Hub.** The hub Syncthing on the server is in every folder, always in mode Both, and keeps old
-versions of changed and deleted files (one year by default). The devices sync only with the hub,
-never directly with each other: the hub passes a change from one device on to all the others. That
-is why a device that was off for a week still gets everything as soon as it is back on, even if the
-device that made the change is off by then.
+versions of changed and deleted files (one year unless the folder's
+[settings](#settings-rename-ignore-patterns-remove) say otherwise). The devices sync only with the
+hub, never directly with each other: the hub passes a change from one device on to all the others.
+That is why a device that was off for a week still gets everything as soon as it is back on, even if
+the device that made the change is off by then.
 
 **Revision.** Every change you make (a share, a path, a new folder, a blocked device) raises the
 configuration's revision number by one. Every device reports which revision it has applied, so the
@@ -54,8 +55,8 @@ whether the live connection to the server is up (**Server online**) or being re-
 ### The status line { #die-karten-oben }
 
 Under the heading, one line sums up the state: how many devices are online, which one has been
-offline the longest, how many folders there are and how much the hub holds, the current revision
-and how many devices have not applied it yet.
+offline the longest, how many folders there are, how much the hub holds and how much space is still
+free where it keeps them, the current revision and how many devices have not applied it yet.
 
 ### The matrix { #the-matrix }
 
@@ -163,6 +164,14 @@ button (or type the path), and the folder is on that device too, in mode Both; t
 chosen folder. With **Only on the server for now** it is on no device until you share it in the
 matrix (or when pairing a device).
 
+### Leftovers on the server { #leftovers }
+
+A directory on the server that no folder uses any more, usually the copy of a removed folder, is
+listed under **Leftovers on the server** by its folder ID (its directory name under
+`folders/` in the data directory) with its size, versions included. The card is only there
+when there is something. **Delete** (the bin) removes the directory with everything in it, after
+asking; this cannot be undone. Stellwerk never deletes one on its own.
+
 ### Picking a folder on a device { #picking-a-folder-on-a-device }
 
 The folder button next to a path opens the device's folders: the server asks the agent, which lists
@@ -197,7 +206,7 @@ get the restored file with the next sync.
 
 **Conflicts** tab: this folder's open conflicts ([Conflicts](#conflicts)).
 
-### Settings: rename, ignore patterns, remove { #settings-rename-ignore-patterns-remove }
+### Settings: rename, versions, ignore patterns, remove { #settings-rename-ignore-patterns-remove }
 
 - **Rename** changes the folder's label everywhere. Paths and the Syncthing ID stay.
 - **Ignore**: files that should not be synced, one pattern per line, the same on every device and
@@ -223,9 +232,18 @@ get the restored file with the next sync.
   files itself (for example [Spielstand](https://github.com/firsttris/spielstand) with save games)
   asks the agent on that device to leave exactly those files alone
   ([Reference](reference.md#exclusions-from-other-programs)).
-- **Versions on the server** shows how long the hub keeps old versions.
+- **Versions on the server** sets how long the hub keeps earlier states of changed and deleted
+  files: off, 30 or 90 days, one or three years (one year for a new folder), staggered so that
+  older times keep fewer versions. Keeping them shorter asks first, because Syncthing deletes the
+  older ones at its next cleanup. **Off** also asks: new changes are no longer kept, and the
+  versions already there stay on the server but are no longer listed.
 - **Remove folder** stops syncing everywhere and removes it from the server's configuration. The
-  files on the devices and on the server stay.
+  files on the devices stay. A dialog asks what happens to the copy on the server: by default it
+  stays, with its versions, and shows up under [Leftovers on the server](#leftovers), so a folder
+  removed by mistake can still be fetched from there. Ticking **Also delete the copy on the server
+  with all versions** deletes it once the server's Syncthing has let go of the folder; if that takes
+  longer than 30 seconds, the folder is removed all the same and the copy stays under Leftovers on
+  the server.
 
 ## Conflicts { #conflicts }
 
@@ -256,11 +274,12 @@ it and create a new one.
 
 | Scope | May |
 |---|---|
-| **Read** | the overview, the live status, the activity and the folders on a device (the folder picker) |
+| **Read** | the overview, the live status, the activity, the leftovers on the server and the folders on a device (the folder picker) |
 | **Manage** | also create and rename folders, set ignore patterns and apply shares |
 
-Removing or blocking devices, pairing, deleting folders, conflicts, versions and the tokens
-themselves need the login in the browser, whatever the scope. The list shows when each token was
+Removing or blocking devices, pairing, deleting folders or leftovers, conflicts, versions
+(restoring them and how long the server keeps them) and the tokens themselves need the login in
+the browser, whatever the scope. The list shows when each token was
 created and last used. **Revoke** turns it away at once. A new admin password revokes every token.
 
 A token is sent as `Authorization: Bearer stw_…`:

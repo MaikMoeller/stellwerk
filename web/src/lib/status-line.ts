@@ -6,7 +6,8 @@ import { formatBytes } from "./live";
 import { isWaiting } from "./matrix";
 
 /**
- * „3 von 4 Geräten online · office-pc seit 3 Tagen offline · 4 Ordner, 18,4 GB · Revision 12“:
+ * „3 von 4 Geräten online · office-pc seit 3 Tagen offline · 4 Ordner · 18,4 GB auf dem Server ·
+ * 1,2 TB frei · Revision 12“:
  * the overview's state in one line, as parts the page puts dots between.
  */
 export function statusParts(overview: Overview, live: Live | undefined, now: number): string[] {
@@ -27,6 +28,7 @@ export function statusParts(overview: Overview, live: Live | undefined, now: num
       }),
     byCount(folders, m.status_folders_one, () => m.status_folders_other({ count: folders })),
     live && m.status_size({ size: formatBytes(bytes) }),
+    overview.hub.freeBytes !== null && m.status_free({ size: formatBytes(overview.hub.freeBytes) }),
     m.stat_revision({ revision: overview.revision }),
     waiting > 0 &&
       byCount(waiting, m.stat_waiting_one, () => m.stat_waiting_other({ count: waiting })),

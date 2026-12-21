@@ -356,6 +356,28 @@ async fn unknown_api_paths_are_404_and_everything_else_goes_to_the_ui() {
     assert!(status == StatusCode::OK || status == StatusCode::NOT_FOUND);
 }
 
+/// Jede Antwort trägt die Sicherheits-Header: die Oberfläche, die API und Fehler.
+#[tokio::test]
+async fn every_answer_carries_the_security_headers() {
+    let (router, _app, _dir) = app().await;
+    for path in ["/", "/folders/abc", "/api/session", "/api/nope"] {
+        let response = router
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let headers = response.headers();
+        let value = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+        let csp = value("content-security-policy").unwrap_or_default();
+        assert!(csp.contains("frame-ancestors 'none'"), "{path}: {csp}");
+        assert!(csp.contains("default-src 'self'"), "{path}: {csp}");
+        assert!(csp.contains("script-src 'self';"), "{path}: {csp}");
+        assert_eq!(value("x-content-type-options"), Some("nosniff"), "{path}");
+        assert_eq!(value("referrer-policy"), Some("no-referrer"), "{path}");
+        assert_eq!(value("x-frame-options"), Some("DENY"), "{path}");
+    }
+}
+
 /// A Zentrale behind a private CA serves it without login and puts its fingerprint, with the
 /// release to fetch the agent from, into every pairing code; without one, neither.
 #[tokio::test]
@@ -435,6 +457,42 @@ async fn the_live_socket_closes_once_the_session_is_gone() {
     );
 }
 
+/// Eine Seite eines anderen Hosts (auch derselben Site) darf den Live-Status nicht mitlesen,
+/// auch wenn der Browser das Cookie mitschickt; eine Seite dieses Hosts und Programme ohne
+/// `Origin` dürfen es (RFC 6455, 10.2).
+#[tokio::test]
+async fn the_live_socket_refuses_pages_of_other_hosts() {
+    use tokio_tungstenite::tungstenite::{self, client::IntoClientRequest};
+
+    let (router, app, _dir) = app().await;
+    let browser = logged_in(&router, &app).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(axum::serve(listener, router.clone()).into_future());
+    let cookie = browser.cookie.clone().unwrap();
+    let open = |origin: Option<String>| {
+        let mut request = format!("ws://{addr}/api/ws").into_client_request().unwrap();
+        request
+            .headers_mut()
+            .insert(header::COOKIE, cookie.parse().unwrap());
+        if let Some(origin) = origin {
+            request
+                .headers_mut()
+                .insert(header::ORIGIN, origin.parse().unwrap());
+        }
+        tokio_tungstenite::connect_async(request)
+    };
+
+    match open(Some("http://notes.example.org".into())).await {
+        Err(tungstenite::Error::Http(response)) => {
+            assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        }
+        other => panic!("expected 403, got {:?}", other.map(|(_, r)| r.status())),
+    }
+    assert!(open(Some(format!("http://{addr}"))).await.is_ok());
+    assert!(open(None).await.is_ok());
+}
+
 #[tokio::test]
 async fn parallel_wrong_logins_are_checked_one_after_another() {
     let (router, app, _dir) = app().await;
@@ -488,6 +546,90 @@ async fn script(router: &Router, admin: &mut Browser, scope: &str) -> (Browser, 
         ..Browser::default()
     };
     (script, created["id"].as_str().unwrap().to_string())
+}
+
+/// Wie lange der Hub Versionen hält, stellt die Anmeldung im Browser ein; kein Token, denn kürzer
+/// oder aus löscht alte Versionen (Angriff dazu weiter unten).
+#[tokio::test]
+async fn how_long_the_hub_keeps_versions_is_set_in_the_browser() {
+    let (router, app, _dir) = app().await;
+    let mut admin = logged_in(&router, &app).await;
+    let (mut reader, _) = script(&router, &mut admin, "read").await;
+    let (_, folder) = admin
+        .send(
+            &router,
+            "POST",
+            "/api/folders",
+            Some(json!({ "label": "Fotos" })),
+        )
+        .await;
+
+    let folder_path = format!("/api/folders/{}", folder["id"].as_str().unwrap());
+    let keep_30_days = Some(json!({ "versioning": { "type": "staggered", "max_age_days": 30 } }));
+    let (status, _) = reader
+        .send(&router, "PATCH", &folder_path, keep_30_days.clone())
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    let (status, _) = admin
+        .send(&router, "PATCH", &folder_path, keep_30_days)
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (_, overview) = reader.send(&router, "GET", "/api/overview", None).await;
+    let versioning = overview["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == folder["id"])
+        .map(|f| f["versioning"].clone());
+    assert_eq!(
+        versioning,
+        Some(json!({ "type": "staggered", "max_age_days": 30 }))
+    );
+    // Without versions the list is empty, without asking the hub (it has no versioner then).
+    let (status, _) = admin
+        .send(
+            &router,
+            "PATCH",
+            &folder_path,
+            Some(json!({ "versioning": { "type": "none" } })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, versions) = admin
+        .send(&router, "GET", &format!("{folder_path}/versions"), None)
+        .await;
+    assert_eq!((status, versions), (StatusCode::OK, json!([])));
+}
+
+/// Reste auf dem Server löscht nur die Anmeldung im Browser; „Kopie behalten“ beim Entfernen
+/// fragt den Hub nicht; die Übersicht nennt den freien Platz.
+#[tokio::test]
+async fn leftovers_are_for_the_admin_and_removal_keeps_the_copy_by_default() {
+    let (router, app, _dir) = app().await;
+    let mut admin = logged_in(&router, &app).await;
+    let (mut manager, _) = script(&router, &mut admin, "manage").await;
+    let (status, _) = manager
+        .send(&router, "DELETE", "/api/leftovers/abc", None)
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+
+    let (_, folder) = admin
+        .send(
+            &router,
+            "POST",
+            "/api/folders",
+            Some(json!({ "label": "Alt" })),
+        )
+        .await;
+    let path = format!(
+        "/api/folders/{}?hubCopy=keep",
+        folder["id"].as_str().unwrap()
+    );
+    let (status, _) = admin.send(&router, "DELETE", &path, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let (_, overview) = admin.send(&router, "GET", "/api/overview", None).await;
+    assert!(overview["hub"].get("freeBytes").is_some(), "{overview}");
 }
 
 #[tokio::test]
@@ -596,4 +738,91 @@ async fn only_an_agent_that_can_update_itself_is_asked_to() {
     let path = format!("/api/devices/{}/update", device.id);
     let (status, _) = browser.send(&router, "POST", &path, None).await;
     assert_eq!(status, StatusCode::CONFLICT);
+}
+
+/// Angriff: Ein Token mit „Verwalten“ (geleakt oder in einem Assistenten) kürzt die Versionen
+/// auf dem Hub auf einen Tag; Syncthing löscht beim nächsten Aufräumen alles Ältere, ohne
+/// Rückfrage. Versionen sind laut docs/user-guide.md und docs/security.md der Anmeldung im
+/// Browser vorbehalten; die Einstellung muss bleiben, wie sie war.
+#[tokio::test]
+async fn angriff_ein_token_mit_manage_kuerzt_die_versionen_nicht() {
+    let (router, app, _dir) = app().await;
+    let mut admin = logged_in(&router, &app).await;
+    let (mut manager, _) = script(&router, &mut admin, "manage").await;
+    let (_, folder) = admin
+        .send(
+            &router,
+            "POST",
+            "/api/folders",
+            Some(json!({ "label": "Fotos" })),
+        )
+        .await;
+    let folder_path = format!("/api/folders/{}", folder["id"].as_str().unwrap());
+
+    for versioning in [
+        json!({ "type": "staggered", "max_age_days": 1 }),
+        json!({ "type": "none" }),
+    ] {
+        let (status, _) = manager
+            .send(
+                &router,
+                "PATCH",
+                &folder_path,
+                Some(json!({ "versioning": versioning })),
+            )
+            .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{versioning}");
+    }
+    let (_, overview) = admin.send(&router, "GET", "/api/overview", None).await;
+    let kept = overview["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["id"] == folder["id"])
+        .map(|f| f["versioning"].clone());
+    assert_eq!(
+        kept,
+        Some(json!({ "type": "staggered", "max_age_days": 365 }))
+    );
+}
+
+/// „Ordner entfernen“ mit „Kopie löschen“, wenn der Hub nicht antwortet (er startet gerade neu,
+/// oder lässt den Ordner nicht in 30 s los): Der Ordner ist trotzdem entfernt, die Kopie bleibt
+/// als Rest (#91). Die Antwort darf dann nicht „internal error“ sein: Die Oberfläche ließe den
+/// Dialog mit einem Fehler offen, und ein zweiter Klick bekäme 404 für einen Ordner, den es
+/// nicht mehr gibt.
+#[tokio::test]
+async fn removing_a_folder_with_its_copy_is_not_reported_as_failed_once_the_folder_is_gone() {
+    let (router, app, _dir) = app().await;
+    let mut admin = logged_in(&router, &app).await;
+    let (_, folder) = admin
+        .send(
+            &router,
+            "POST",
+            "/api/folders",
+            Some(json!({ "label": "Weg" })),
+        )
+        .await;
+    let id = folder["id"].as_str().unwrap();
+
+    let (status, body) = admin
+        .send(
+            &router,
+            "DELETE",
+            &format!("/api/folders/{id}?hubCopy=delete"),
+            None,
+        )
+        .await;
+
+    let (_, overview) = admin.send(&router, "GET", "/api/overview", None).await;
+    let gone = overview["folders"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|f| f["id"] != id);
+    assert!(gone, "the folder was removed");
+    assert!(
+        status.is_success(),
+        "the folder is gone, but the removal answered {status}: {body}"
+    );
 }

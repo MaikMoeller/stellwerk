@@ -19,6 +19,7 @@ use crate::live::{DeviceLive, Live};
 use crate::model::Hub;
 use crate::store::{NewDevice, Result, Store};
 use crate::waiting::{Decision, Place, Refused, Waiting, WaitingView};
+use crate::webhook::Webhook;
 
 #[derive(Debug, Clone)]
 pub struct App {
@@ -54,6 +55,9 @@ struct Inner {
     login_failures: tokio::sync::Mutex<u32>,
     /// The private CA devices are told to trust, set once at start.
     ca: OnceLock<Ca>,
+    webhook: OnceLock<Webhook>,
+    /// Whether the hub was searched for conflicts since the start ([`Self::set_conflicts`]).
+    conflicts_scanned: AtomicBool,
 }
 
 impl App {
@@ -74,6 +78,8 @@ impl App {
                 waiting: Mutex::default(),
                 login_failures: tokio::sync::Mutex::default(),
                 ca: OnceLock::new(),
+                webhook: OnceLock::new(),
+                conflicts_scanned: AtomicBool::new(false),
             }),
         })
     }
@@ -95,7 +101,14 @@ impl App {
         lock(&self.inner.conflicts).clone()
     }
 
+    /// Whether [`Self::set_conflicts`] ran since the start: before, every conflict on the hub
+    /// is new to this process, though not to the admin.
+    pub fn conflicts_scanned(&self) -> bool {
+        self.inner.conflicts_scanned.load(Ordering::Relaxed)
+    }
+
     pub fn set_conflicts(&self, conflicts: BTreeMap<String, Vec<Conflict>>) {
+        self.inner.conflicts_scanned.store(true, Ordering::Relaxed);
         let changed = {
             let mut current = lock(&self.inner.conflicts);
             let changed = *current != conflicts;
@@ -243,6 +256,14 @@ impl App {
     }
 
     /// Only the first call counts; the CA is set once at start.
+    pub fn webhook(&self) -> Option<&Webhook> {
+        self.inner.webhook.get()
+    }
+
+    pub fn set_webhook(&self, webhook: Webhook) {
+        let _ = self.inner.webhook.set(webhook);
+    }
+
     pub fn set_ca(&self, ca: Ca) {
         let _ = self.inner.ca.set(ca);
     }

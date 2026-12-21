@@ -47,7 +47,7 @@ describe("AgentUpdate", () => {
   it("gives a Windows agent the PowerShell command", () => {
     show(overview("0.1.15"), live(false), device({ os: "windows" }));
     expect(screen.getByText(/install\.ps1/)).toBeTruthy();
-    expect(screen.getByText(/In PowerShell/)).toBeTruthy();
+    expect(screen.getByText(/in PowerShell/)).toBeTruthy();
   });
 
   it("promises no update from here to an offline agent that cannot do it", () => {
@@ -56,10 +56,16 @@ describe("AgentUpdate", () => {
     expect(screen.getByText(/nicht selbst aktualisieren/)).toBeTruthy();
   });
 
-  it("knows a Windows agent cannot update itself after the Zentrale restarted", () => {
+  it("knows an old Windows agent cannot update itself after the Zentrale restarted", () => {
     show(overview(), { devices: {} } as unknown as Live, device({ os: "windows", online: false }));
     expect(screen.queryByRole("button", { name: "Aktualisieren" })).toBeNull();
-    expect(screen.getByText(/aktualisiert sich der Agent nicht selbst/)).toBeTruthy();
+    expect(screen.getByText(/Windows vor v0.1.17/)).toBeTruthy();
+  });
+
+  it("knows a Windows agent from v0.1.17 on updates itself, also after a restart", () => {
+    const windows = device({ os: "windows", online: false, agentVersion: "0.1.17" });
+    show(overview("0.1.18"), { devices: {} } as unknown as Live, windows);
+    expect(screen.getByRole("button", { name: "Aktualisieren" })).toHaveProperty("disabled", true);
   });
 
   it("still offers an offline agent that can update itself the update for later", () => {

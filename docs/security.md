@@ -12,7 +12,7 @@ server the way you would protect the devices themselves.
 | **Server** (root on the host, or the container's volume) | read and change every synced file in the hub's copy, the database and the hub's identity |
 | **A paired device** | send its changes into the folders it holds in mode Both or Send only; they reach the server and every other device of those folders |
 | **Someone on the LAN** | ask to be paired without a code; only becomes a device once the admin approves it |
-| **Someone on the internet** | reach the login page and the agents' sign-in, if the web port is public |
+| **Someone on the internet** | reach the login page, the agents' sign-in and `/api/health` (only `200` or `503`), if the web port is public |
 
 **The agent follows the server.** It sets up its Syncthing the way the desired state says,
 including a folder's local path, with the rights of the user it runs as. It doesn't restrict
@@ -67,10 +67,19 @@ Browser ──HTTPS (proxy)──▶ Server ◀──WSS (proxy)── Agent
   guessing in series. There is no lockout; use a long password, and if the login is public,
   consider restricting it in the proxy (e.g. only from your VPN).
 - The UI's live WebSocket (`/api/ws`) checks the session before every update and closes as soon
-  as the session is gone (sign-out, expiry, new password).
+  as the session is gone (sign-out, expiry, new password). It refuses (`403`) a page whose
+  `Origin` names a different host, even another subdomain of the same domain, where the browser
+  still sends the `SameSite=Strict` cookie; behind a proxy, `X-Forwarded-Host` counts as the own
+  host, and where the proxy sends `X-Forwarded-Proto`, a page over another scheme (`http` next to
+  `https`) is refused too.
 - Behind a TLS proxy, the cookie only gets `Secure` if the proxy sets
   `X-Forwarded-Proto: https` (the examples in
   [Installation](installation.md#reverse-proxy-and-tls) do).
+- Every answer carries security headers, with or without a proxy: a `Content-Security-Policy`
+  that allows scripts only from the server itself and no framing by other pages
+  (`frame-ancestors 'none'`, plus `X-Frame-Options: DENY` for older browsers), and
+  `X-Content-Type-Options: nosniff` and `Referrer-Policy: no-referrer`. HSTS is up to the proxy
+  that terminates TLS.
 
 ## API tokens { #api-tokens }
 
@@ -79,11 +88,12 @@ Browser ──HTTPS (proxy)──▶ Server ◀──WSS (proxy)── Agent
   stores only its SHA-256, and the UI shows it once.
 - A token is sent as `Authorization: Bearer …`. The browser never sends it on its own, so it
   needs no CSRF token.
-- Its scope limits it: **Read** sees the overview, the status, the activity and the folders on
-  the devices; **Manage** also creates and renames folders, sets ignore patterns and applies
-  shares. Removing or blocking devices, pairing, deleting folders, conflicts, versions and the
-  tokens themselves are denied to every token (`403`), so a leaked token can't let a device in or
-  throw one out.
+- Its scope limits it: **Read** sees the overview, the status, the activity, the leftovers on the
+  server and the folders on the devices; **Manage** also creates and renames folders, sets ignore
+  patterns and applies shares. Removing or blocking devices, pairing, deleting folders or
+  leftovers, conflicts, versions (restoring them and how long the hub keeps them, since shorter or
+  off deletes old ones) and the tokens themselves are denied to every token (`403`), so a leaked
+  token can't let a device in, throw one out or thin out the history.
 - A token with **Manage** can still share a folder with any paired device, under any path there:
   treat it like the admin password. Use **Read** where that is enough, give every script and every
   assistant its own token, and revoke the ones you no longer need (the list shows when each was
@@ -157,5 +167,5 @@ publish a malicious version, and the agents would trust it.
 
 ## Reporting a vulnerability { #eine-schwachstelle-melden }
 
-Please don't open a public issue. Use GitHub's private
-[security advisory](https://github.com/Speicherstadt/stellwerk/security/advisories/new) instead.
+How to report one privately and which versions get fixes is in
+[`SECURITY.md`](https://github.com/Speicherstadt/stellwerk/blob/main/SECURITY.md).

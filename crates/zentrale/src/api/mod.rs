@@ -1,9 +1,14 @@
-//! The HTTP API the web UI uses. Everything but the session endpoints needs the admin; reading,
-//! and changing folders and shares, also works with an API token ([`access`]).
+//! The HTTP API the web UI uses. Everything but the session endpoints and `/api/health` needs
+//! the admin; reading, and changing folders and shares, also works with an API token
+//! ([`access`]).
 
 pub mod access;
 mod error;
+mod folders;
+mod health;
+mod leftovers;
 mod live;
+pub mod origin;
 mod routes;
 mod session;
 mod tokens;
@@ -17,14 +22,15 @@ use crate::app::App;
 
 pub fn router() -> Router<App> {
     Router::new()
+        .route("/api/health", get(health::health))
         .route("/api/session", get(session::info))
         .route("/api/login", post(session::login))
         .route("/api/logout", post(session::logout))
         .route("/api/overview", get(routes::overview))
-        .route("/api/folders", post(routes::create_folder))
+        .route("/api/folders", post(folders::create_folder))
         .route(
             "/api/folders/{id}",
-            patch(routes::update_folder).delete(routes::delete_folder),
+            patch(folders::update_folder).delete(folders::delete_folder),
         )
         .route(
             "/api/folders/{id}/conflicts/content",
@@ -43,6 +49,8 @@ pub fn router() -> Router<App> {
             "/api/folders/{id}/versions/restore",
             post(routes::restore_version),
         )
+        .route("/api/leftovers", get(leftovers::list))
+        .route("/api/leftovers/{name}", delete(leftovers::delete))
         .route("/api/shares", post(routes::apply_shares))
         .route(
             "/api/devices/{id}",

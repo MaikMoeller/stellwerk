@@ -25,12 +25,17 @@ flate2 = "1"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 mdns-sd = "0.22"
 hostname = "0.4"
+# Die Zeitzone des Servers wie Syncthing (TZ, /etc/localtime, tzdb): TZif mit POSIX-Regeln selbst zu lesen wäre heikler eigener Code.
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 rand = "0.10"
 rust-embed = { version = "8", features = ["mime-guess"] }
 reqwest = { version = "0.13", features = ["json"] }
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 rustls = "0.23"
 rustls-native-certs = "0.8"
+# Ohne `unsafe`: das Echo am Terminal abschalten (`termios`), freier Platz (`fs`, statvfs); steckt
+# über tempfile schon im Lock.
+rustix = { version = "1", default-features = false, features = ["std", "termios", "fs"] }
 tokio-rustls = "0.26"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

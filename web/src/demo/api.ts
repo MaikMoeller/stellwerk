@@ -9,7 +9,13 @@ import {
   type Share,
 } from "../api/types";
 import { nowSeconds } from "../lib/format";
-import { type DemoState, demoConflictContent, demoLive, demoState } from "./fixtures";
+import {
+  type DemoState,
+  demoConflictContent,
+  demoLeftovers,
+  demoLive,
+  demoState,
+} from "./fixtures";
 import { demoDirectory } from "./folders";
 
 /** How many status polls until the demo's "new device" shows up in the pairing dialog. */
@@ -41,8 +47,51 @@ const demoFolderFiles = (
   },
 });
 
+/** The demo's state while it runs: with leftovers, the fixtures' unless the seed names its own. */
+type RunningState = DemoState & Required<Pick<DemoState, "leftovers">>;
+
+const DEMO_HUB = {
+  syncthingId: "HUB-SYNCTHING-ID",
+  address: "tcp://nas.local:22001",
+  freeBytes: 1_240_000_000_000,
+};
+
+/**
+ * Removing a folder and the leftovers on the hub: kept, the copy of a removed folder becomes a
+ * leftover, as on a real Zentrale.
+ */
+const demoRemovals = (
+  current: () => RunningState,
+  set: (state: RunningState) => void,
+  findFolder: (id: string) => Folder,
+  bump: () => void,
+): Pick<Api, "deleteFolder" | "leftovers" | "deleteLeftover"> => ({
+  deleteFolder: async (id, deleteHubCopy) => {
+    const kept = { name: findFolder(id).syncthingFolderId, bytes: 1_200_000_000 };
+    const state = current();
+    set({
+      ...state,
+      folders: state.folders.filter((f) => f.id !== id),
+      shares: state.shares.filter((s) => s.folderId !== id),
+      leftovers: deleteHubCopy ? state.leftovers : [...state.leftovers, kept],
+    });
+    bump();
+  },
+  leftovers: async () => structuredClone(current().leftovers),
+  deleteLeftover: async (name) => {
+    const state = current();
+    if (!state.leftovers.some((l) => l.name === name)) {
+      throw new ApiError(404, "no such leftover");
+    }
+    set({ ...state, leftovers: state.leftovers.filter((l) => l.name !== name) });
+  },
+});
+
 export function demoApi(seed: DemoState = demoState(nowSeconds())): Api {
-  let state = structuredClone(seed);
+  let state: RunningState = { leftovers: demoLeftovers, ...structuredClone(seed) };
+  const setState = (next: RunningState) => {
+    state = next;
+  };
   const enrollments = new Map<string, number>();
   // A counter, not the list's length: that repeats after a folder other than the last is removed.
   let folderCount = state.folders.length;
@@ -67,7 +116,7 @@ export function demoApi(seed: DemoState = demoState(nowSeconds())): Api {
   const overview = (): Overview => ({
     version: "0.1.8",
     revision: state.revision,
-    hub: { syncthingId: "HUB-SYNCTHING-ID", address: "tcp://nas.local:22001" },
+    hub: DEMO_HUB,
     devices: state.devices,
     folders: state.folders,
     shares: state.shares,
@@ -128,19 +177,12 @@ export function demoApi(seed: DemoState = demoState(nowSeconds())): Api {
         label: patch.label?.trim() || folder.label,
         ignorePatterns:
           patch.ignorePatterns?.map((l) => l.trimEnd()).filter(Boolean) ?? folder.ignorePatterns,
+        versioning: patch.versioning ?? folder.versioning,
       };
       state = { ...state, folders: state.folders.map((f) => (f.id === id ? updated : f)) };
       bump();
     },
-    deleteFolder: async (id) => {
-      findFolder(id);
-      state = {
-        ...state,
-        folders: state.folders.filter((f) => f.id !== id),
-        shares: state.shares.filter((s) => s.folderId !== id),
-      };
-      bump();
-    },
+    ...demoRemovals(() => state, setState, findFolder, bump),
     applyShares: async (changes) => {
       let shares: Share[] = state.shares;
       for (const change of changes) {

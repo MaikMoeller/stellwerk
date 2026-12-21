@@ -7,7 +7,7 @@ const state = demoState(now);
 const overview = {
   ...state,
   version: "0.1.0",
-  hub: { syncthingId: "HUB", address: "tcp://nas.local:22001" },
+  hub: { syncthingId: "HUB", address: "tcp://nas.local:22001", freeBytes: 1_240_000_000_000 },
 };
 
 describe("statusParts", () => {
@@ -17,9 +17,15 @@ describe("statusParts", () => {
       "office-pc seit 3 Tagen offline",
       "4 Ordner",
       expect.stringMatching(/ auf dem Server$/),
+      "1,2 TB frei",
       "Revision 12",
       "1 Gerät wartet auf die neue Konfiguration",
     ]);
+  });
+
+  it("leaves the free space out where the Zentrale cannot read it", () => {
+    const unknown = { ...overview, hub: { ...overview.hub, freeBytes: null } };
+    expect(statusParts(unknown, demoLive(now), now).some((p) => p.endsWith("frei"))).toBe(false);
   });
 
   it("leaves the size out until the live status is there", () => {

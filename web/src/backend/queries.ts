@@ -34,9 +34,18 @@ export const tokensQuery = queryOptions({
   queryFn: () => api.tokens(),
 });
 
+// A removed folder's copy becomes a leftover only once the hub has dropped the folder, a few
+// seconds after the removal; the interval picks it up.
+export const leftoversQuery = queryOptions({
+  queryKey: ["leftovers"],
+  queryFn: () => api.leftovers(),
+  refetchInterval: 30_000,
+});
+
 export function refresh(queryClient: QueryClient) {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: overviewQuery.queryKey }),
     queryClient.invalidateQueries({ queryKey: eventsQuery.queryKey }),
+    queryClient.invalidateQueries({ queryKey: leftoversQuery.queryKey }),
   ]);
 }

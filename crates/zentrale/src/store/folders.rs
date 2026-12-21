@@ -22,6 +22,17 @@ pub struct ShareChange {
     pub path: Option<String>,
 }
 
+/// What `PATCH /api/folders/{id}` may change; `None` leaves a field as it is.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderUpdate {
+    pub label: Option<String>,
+    pub ignore_patterns: Option<Vec<String>>,
+    /// How long the hub keeps versions; `Staggered` needs at least one day, since Syncthing
+    /// reads a maximum age of 0 as "forever" (lib/versioner/staggered.go, `lastIntv.end > 0`).
+    pub versioning: Option<Versioning>,
+}
+
 #[derive(FromRow)]
 struct FolderRow {
     id: String,
@@ -141,18 +152,18 @@ impl Store {
         Ok(folder)
     }
 
-    /// Renames and/or sets the ignore patterns; `None` leaves a field as it is.
-    pub async fn update_folder(
-        &self,
-        id: &str,
-        label: Option<&str>,
-        ignore_patterns: Option<&[String]>,
-    ) -> Result<()> {
-        let label = label.map(str::trim);
+    /// Renames, sets the ignore patterns and/or the hub's versioning.
+    pub async fn update_folder(&self, id: &str, update: &FolderUpdate) -> Result<()> {
+        let label = update.label.as_deref().map(str::trim);
         if label.is_some_and(str::is_empty) {
             return Err(StoreError::Invalid("a folder needs a name".into()));
         }
-        let patterns = ignore_patterns.map(|lines| {
+        if update.versioning == Some(Versioning::Staggered { max_age_days: 0 }) {
+            return Err(StoreError::Invalid(
+                "versions need to be kept at least one day".into(),
+            ));
+        }
+        let patterns = update.ignore_patterns.as_ref().map(|lines| {
             lines
                 .iter()
                 .map(|line| line.trim_end())
@@ -163,10 +174,12 @@ impl Store {
         let mut tx = self.write().await?;
         let found = sqlx::query(
             "UPDATE folders SET label = COALESCE(?, label), \
-             ignore_patterns = COALESCE(?, ignore_patterns) WHERE id = ?",
+             ignore_patterns = COALESCE(?, ignore_patterns), \
+             versioning = COALESCE(?, versioning) WHERE id = ?",
         )
         .bind(label)
         .bind(patterns)
+        .bind(update.versioning.map(versioning_json))
         .bind(id)
         .execute(&mut *tx)
         .await?;
@@ -276,135 +289,5 @@ async fn apply_share(tx: &mut Transaction<'_, Sqlite>, change: &ShareChange) -> 
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::store::{test_device, test_store};
-
-    fn change(folder: &str, device: &str, mode: Option<FolderMode>) -> ShareChange {
-        ShareChange {
-            folder_id: folder.into(),
-            device_id: device.into(),
-            mode,
-            path: None,
-        }
-    }
-
-    #[test]
-    fn default_paths_keep_the_name_but_no_separators() {
-        assert_eq!(default_path(" Fotos "), "~/Stellwerk/Fotos");
-        assert_eq!(default_path("a/b:c"), "~/Stellwerk/a-b-c");
-    }
-
-    #[test]
-    fn folder_ids_look_like_syncthings() {
-        let id = syncthing_folder_id();
-        assert_eq!(id.len(), 11);
-        assert_eq!(&id[5..6], "-");
-        assert_ne!(id, syncthing_folder_id());
-    }
-
-    #[tokio::test]
-    async fn a_draft_is_one_revision_and_an_empty_one_none() {
-        let (store, _dir) = test_store().await;
-        let device = test_device(&store, "KEY").await;
-        let folder = store.create_folder("Fotos", 1).await.unwrap();
-        let start = store.revision().await.unwrap();
-
-        let both = change(&folder.id, &device.id, Some(FolderMode::SendReceive));
-        assert_eq!(
-            store
-                .apply_shares(std::slice::from_ref(&both))
-                .await
-                .unwrap(),
-            start + 1
-        );
-        assert_eq!(store.apply_shares(&[both]).await.unwrap(), start + 1);
-
-        let config = store.config().await.unwrap();
-        assert_eq!(config.shares.len(), 1);
-        assert_eq!(config.shares[0].path, "~/Stellwerk/Fotos");
-
-        let moved = ShareChange {
-            mode: Some(FolderMode::ReceiveOnly),
-            path: Some("/data/fotos".into()),
-            ..change(&folder.id, &device.id, None)
-        };
-        assert_eq!(store.apply_shares(&[moved]).await.unwrap(), start + 2);
-        let off = change(&folder.id, &device.id, None);
-        assert_eq!(
-            store
-                .apply_shares(std::slice::from_ref(&off))
-                .await
-                .unwrap(),
-            start + 3
-        );
-        assert_eq!(store.apply_shares(&[off]).await.unwrap(), start + 3);
-        assert!(store.config().await.unwrap().shares.is_empty());
-    }
-
-    #[tokio::test]
-    async fn unknown_folders_and_duplicates_are_refused_without_a_revision() {
-        let (store, _dir) = test_store().await;
-        let device = test_device(&store, "KEY").await;
-        let folder = store.create_folder("Docs", 1).await.unwrap();
-        let start = store.revision().await.unwrap();
-
-        let unknown = change("nope", &device.id, Some(FolderMode::SendOnly));
-        assert!(matches!(
-            store.apply_shares(&[unknown]).await,
-            Err(StoreError::NotFound(_))
-        ));
-        let twice = change(&folder.id, &device.id, Some(FolderMode::SendOnly));
-        assert!(matches!(
-            store.apply_shares(&[twice.clone(), twice]).await,
-            Err(StoreError::Invalid(_))
-        ));
-        assert_eq!(store.revision().await.unwrap(), start);
-    }
-
-    #[tokio::test]
-    async fn folders_keep_their_ignore_patterns() {
-        let (store, _dir) = test_store().await;
-        let folder = store.create_folder("Code", 1).await.unwrap();
-        let lines = vec!["target/".to_string(), "".to_string(), "*.log ".to_string()];
-        store
-            .update_folder(&folder.id, None, Some(&lines))
-            .await
-            .unwrap();
-        store
-            .update_folder(&folder.id, Some("Quellcode"), None)
-            .await
-            .unwrap();
-        let config = store.config().await.unwrap();
-        assert_eq!(config.folders[0].label, "Quellcode");
-        assert_eq!(config.folders[0].ignore_patterns, ["target/", "*.log"]);
-        assert!(matches!(
-            store.update_folder(&folder.id, Some(" "), None).await,
-            Err(StoreError::Invalid(_))
-        ));
-    }
-
-    #[tokio::test]
-    async fn deleting_a_folder_removes_its_shares() {
-        let (store, _dir) = test_store().await;
-        let device = test_device(&store, "KEY").await;
-        let folder = store.create_folder("Docs", 1).await.unwrap();
-        store
-            .apply_shares(&[change(
-                &folder.id,
-                &device.id,
-                Some(FolderMode::SendReceive),
-            )])
-            .await
-            .unwrap();
-
-        store.delete_folder(&folder.id).await.unwrap();
-
-        let config = store.config().await.unwrap();
-        assert!(config.folders.is_empty() && config.shares.is_empty());
-        assert!(matches!(
-            store.delete_folder(&folder.id).await,
-            Err(StoreError::NotFound(_))
-        ));
-    }
-}
+#[path = "folders_tests.rs"]
+mod tests;

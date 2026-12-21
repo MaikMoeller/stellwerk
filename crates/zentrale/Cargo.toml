@@ -26,8 +26,10 @@ base64.workspace = true
 clap.workspace = true
 ed25519-dalek.workspace = true
 hostname.workspace = true
+jiff.workspace = true
 mdns-sd.workspace = true
 rand.workspace = true
+reqwest.workspace = true
 rust-embed.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -38,6 +40,12 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+rustix = { workspace = true, features = ["pty"] }
 
 [dev-dependencies]
 stellwerk-agent.workspace = true

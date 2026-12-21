@@ -66,5 +66,5 @@ Stellwerk is before v1.0. The server, the agent with its service and the Windows
 pairing with a code or on the LAN, the matrix, the live status, conflicts, versions and
 ignore patterns work and are tested against real Syncthing instances on Linux, Windows and
 macOS. Every release publishes the image `tristanteu/stellwerk` and the agents on
-[GitHub](https://github.com/Speicherstadt/stellwerk/releases). Still open before v1.0: the agent's
-self-update on Windows. See the [roadmap](architecture.md#roadmap).
+[GitHub](https://github.com/Speicherstadt/stellwerk/releases); the agents update themselves from
+the UI on all three systems. See the [roadmap](architecture.md#roadmap).

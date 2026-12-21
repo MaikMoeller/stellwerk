@@ -1,9 +1,35 @@
-//! Syncthing's time tags `YYYYMMDD-HHMMSS`, in conflict copies and version names.
+//! Syncthing's time tags `YYYYMMDD-HHMMSS`, in conflict copies and version names. Syncthing
+//! writes and reads them in the local time of its machine (lib/model/folder_sendrecv.go,
+//! `conflictName`: `time.Now().Format`; lib/versioner/util.go: `ParseInLocation(…,
+//! time.Local)`), so every function here takes that machine's [`Offset`].
 
 use super::{split_ext, split_path};
 
-/// `YYYYMMDD-HHMMSS` as seconds since the epoch, read as UTC.
-pub fn parse_tag(tag: &str) -> Option<i64> {
+/// The offset of local time from UTC in seconds (east positive) at an instant given in seconds
+/// since the epoch; passed in, so the functions stay pure and the zone comes from the caller.
+pub type Offset = dyn Fn(i64) -> i64;
+
+/// The [`Offset`] of a machine on UTC.
+pub fn utc(_: i64) -> i64 {
+    0
+}
+
+/// `YYYYMMDD-HHMMSS` in local time as seconds since the epoch.
+pub fn parse_tag(tag: &str, offset: &Offset) -> Option<i64> {
+    civil_seconds(tag).map(|local| utc_from_local(local, offset))
+}
+
+/// Local clock reading → UTC: the offset is looked up at a first guess and once more at the
+/// result, which settles it on both sides of a change to or from daylight saving time. A time
+/// that does not exist (skipped hour) or exists twice (repeated hour) gets one of the two
+/// candidates; Syncthing has the same ambiguity.
+fn utc_from_local(local: i64, offset: &Offset) -> i64 {
+    let guess = local - offset(local);
+    local - offset(guess)
+}
+
+/// `YYYYMMDD-HHMMSS` as seconds since the epoch of that clock reading, without a zone.
+fn civil_seconds(tag: &str) -> Option<i64> {
     let digits = |s: &str| {
         s.chars()
             .all(|c| c.is_ascii_digit())
@@ -33,9 +59,10 @@ pub fn parse_tag(tag: &str) -> Option<i64> {
     Some(days_from_civil(year, month, day) * 86_400 + hour * 3_600 + minute * 60 + second)
 }
 
-/// Seconds since the epoch as `YYYYMMDD-HHMMSS` (UTC), Syncthing's version tag.
-pub fn format_tag(seconds: i64) -> String {
-    let (days, rest) = (seconds.div_euclid(86_400), seconds.rem_euclid(86_400));
+/// Seconds since the epoch as `YYYYMMDD-HHMMSS` in local time, Syncthing's version tag.
+pub fn format_tag(seconds: i64, offset: &Offset) -> String {
+    let local = seconds + offset(seconds);
+    let (days, rest) = (local.div_euclid(86_400), local.rem_euclid(86_400));
     let (year, month, day) = civil_from_days(days);
     format!(
         "{year:04}{month:02}{day:02}-{:02}{:02}{:02}",
@@ -80,12 +107,12 @@ mod tests {
 
     #[test]
     fn tags_round_trip_and_match_known_dates() {
-        assert_eq!(parse_tag("19700101-000000"), Some(0));
-        assert_eq!(parse_tag("20000301-000000"), Some(951_868_800));
+        assert_eq!(parse_tag("19700101-000000", &utc), Some(0));
+        assert_eq!(parse_tag("20000301-000000", &utc), Some(951_868_800));
         for seconds in [0, 951_868_800, 1_791_798_071] {
-            assert_eq!(parse_tag(&format_tag(seconds)), Some(seconds));
+            assert_eq!(parse_tag(&format_tag(seconds, &utc), &utc), Some(seconds));
         }
-        assert_eq!(parse_tag("20261312-000000"), None);
+        assert_eq!(parse_tag("20261312-000000", &utc), None);
         assert_eq!(
             tag_filename("a/b/config.ts", "20261012-103112"),
             "a/b/config~20261012-103112.ts"
@@ -93,6 +120,45 @@ mod tests {
         assert_eq!(
             tag_filename(".bashrc", "20261012-103112"),
             ".bashrc~20261012-103112"
+        );
+    }
+
+    /// Central European Time: UTC+1, from the last Sunday of March 01:00 UTC to the last Sunday
+    /// of October 01:00 UTC UTC+2 (in 2026: 29 March, 25 October).
+    fn berlin(seconds: i64) -> i64 {
+        let summer = 1_774_746_000..1_792_890_000;
+        if summer.contains(&seconds) {
+            7_200
+        } else {
+            3_600
+        }
+    }
+
+    #[test]
+    fn tags_are_local_time_of_the_server() {
+        // 10:30 in Berlin: in December 09:30 UTC, in July 08:30 UTC.
+        assert_eq!(parse_tag("20261221-103000", &berlin), Some(1_797_845_400));
+        assert_eq!(parse_tag("20260701-103000", &berlin), Some(1_782_894_600));
+        assert_eq!(format_tag(1_797_845_400, &berlin), "20261221-103000");
+        assert_eq!(format_tag(1_782_894_600, &berlin), "20260701-103000");
+        // Around the changes: the last minute of winter time and the first of summer time; the
+        // last second before the repeated hour 02:00–02:59 in October and the first after it.
+        for seconds in [
+            1_774_745_940,
+            1_774_746_000,
+            1_792_890_000 - 3_601,
+            1_792_890_000 + 3_600,
+        ] {
+            assert_eq!(
+                parse_tag(&format_tag(seconds, &berlin), &berlin),
+                Some(seconds)
+            );
+        }
+        // 02:30 exists twice that night: either is right.
+        let repeated = parse_tag("20261025-023000", &berlin).unwrap();
+        assert!(
+            [1_792_888_200, 1_792_891_800].contains(&repeated),
+            "{repeated}"
         );
     }
 }

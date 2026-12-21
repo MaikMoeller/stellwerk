@@ -1,9 +1,20 @@
-//! The activity feed.
+//! The activity feed. It stays bounded: an entry's text is cut to [`MAX_TEXT_CHARS`], and every
+//! [`PRUNE_EVERY`] entries everything older than [`MAX_AGE_SECS`] or beyond the newest
+//! [`MAX_EVENTS`] goes, so neither time nor a paired device can fill the server's disk.
 
 use serde::Serialize;
 use sqlx::FromRow;
 
 use super::{Result, Store};
+
+/// So viele Einträge bleiben höchstens; die Oberfläche liest ohnehin nur die neuesten 500.
+pub const MAX_EVENTS: i64 = 50_000;
+/// Älteres geht beim Aufräumen: ein Jahr.
+pub const MAX_AGE_SECS: i64 = 365 * 24 * 60 * 60;
+/// Länger wird kein Text gespeichert, gezählt in Zeichen.
+pub const MAX_TEXT_CHARS: usize = 1_000;
+/// Aufgeräumt wird bei jedem so vielten Eintrag, nicht bei jedem.
+const PRUNE_EVERY: i64 = 100;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, FromRow)]
 #[serde(rename_all = "camelCase")]
@@ -25,14 +36,31 @@ impl Store {
         kind: &str,
         text: &str,
     ) -> Result<()> {
-        sqlx::query(
+        let id = sqlx::query(
             "INSERT INTO events (at, device_id, folder_id, kind, text) VALUES (?, ?, ?, ?, ?)",
         )
         .bind(at)
         .bind(device_id)
         .bind(folder_id)
         .bind(kind)
-        .bind(text)
+        .bind(shortened(text))
+        .execute(&self.pool)
+        .await?
+        .last_insert_rowid();
+        if id % PRUNE_EVERY == 0 {
+            self.prune_events(at).await?;
+        }
+        Ok(())
+    }
+
+    /// Löscht, was vor `now - MAX_AGE_SECS` liegt oder über die neuesten [`MAX_EVENTS`] hinausgeht.
+    pub async fn prune_events(&self, now: i64) -> Result<()> {
+        sqlx::query(
+            "DELETE FROM events WHERE at < ? \
+             OR id <= (SELECT id FROM events ORDER BY id DESC LIMIT 1 OFFSET ?)",
+        )
+        .bind(now - MAX_AGE_SECS)
+        .bind(MAX_EVENTS)
         .execute(&self.pool)
         .await?;
         Ok(())
@@ -46,5 +74,122 @@ impl Store {
         .bind(limit)
         .fetch_all(&self.pool)
         .await?)
+    }
+}
+
+/// Der Text, auf [`MAX_TEXT_CHARS`] Zeichen gekürzt, mit `…` am Ende, wenn etwas fehlt.
+fn shortened(text: &str) -> std::borrow::Cow<'_, str> {
+    match text.char_indices().nth(MAX_TEXT_CHARS) {
+        None => text.into(),
+        Some((cut, _)) => format!("{}…", &text[..cut]).into(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_text_is_cut_at_a_character_boundary() {
+        assert_eq!(shortened("kurz"), "kurz");
+        let exact = "x".repeat(MAX_TEXT_CHARS);
+        assert_eq!(shortened(&exact), exact);
+        let umlauts = "ä".repeat(MAX_TEXT_CHARS + 5);
+        let cut = shortened(&umlauts);
+        assert_eq!(cut.chars().count(), MAX_TEXT_CHARS + 1);
+        assert!(cut.ends_with("ä…"));
+    }
+
+    async fn store() -> (Store, tempfile::TempDir) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(&dir.path().join("stellwerk.db")).await.unwrap();
+        (store, dir)
+    }
+
+    async fn count(store: &Store) -> i64 {
+        sqlx::query_scalar("SELECT COUNT(*) FROM events")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn pruning_drops_what_is_older_than_a_year() {
+        let (store, _dir) = store().await;
+        let now = 1_800_000_000;
+        store
+            .add_event(now - MAX_AGE_SECS - 1, None, None, "online", "")
+            .await
+            .unwrap();
+        store
+            .add_event(now - MAX_AGE_SECS, None, None, "online", "")
+            .await
+            .unwrap();
+        store
+            .add_event(now, None, None, "offline", "")
+            .await
+            .unwrap();
+        store.prune_events(now).await.unwrap();
+        let left = store.events(10).await.unwrap();
+        assert_eq!(
+            left.iter().map(|e| e.at).collect::<Vec<_>>(),
+            [now, now - MAX_AGE_SECS]
+        );
+    }
+
+    #[tokio::test]
+    async fn pruning_keeps_only_the_newest_entries() {
+        let (store, _dir) = store().await;
+        let now = 1_800_000_000;
+        let total = MAX_EVENTS + 7;
+        // Schneller als einzeln über add_event, das bei jedem hundertsten Eintrag aufräumt.
+        sqlx::query(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < ?) \
+             INSERT INTO events (at, kind, text) SELECT ?, 'online', i FROM n",
+        )
+        .bind(total)
+        .bind(now)
+        .execute(&store.pool)
+        .await
+        .unwrap();
+        store.prune_events(now).await.unwrap();
+        assert_eq!(count(&store).await, MAX_EVENTS);
+        let newest = store.events(1).await.unwrap();
+        assert_eq!(newest[0].text, total.to_string());
+        let oldest: String = sqlx::query_scalar("SELECT text FROM events ORDER BY id LIMIT 1")
+            .fetch_one(&store.pool)
+            .await
+            .unwrap();
+        assert_eq!(oldest, "8");
+    }
+
+    #[tokio::test]
+    async fn adding_entries_prunes_by_itself() {
+        let (store, _dir) = store().await;
+        let now = 1_800_000_000;
+        for _ in 0..PRUNE_EVERY - 1 {
+            store
+                .add_event(now - MAX_AGE_SECS - 10, None, None, "online", "")
+                .await
+                .unwrap();
+        }
+        assert_eq!(count(&store).await, PRUNE_EVERY - 1);
+        store
+            .add_event(now, None, None, "offline", "")
+            .await
+            .unwrap();
+        assert_eq!(count(&store).await, 1);
+    }
+
+    #[tokio::test]
+    async fn a_stored_text_is_shortened() {
+        let (store, _dir) = store().await;
+        let long = "e".repeat(MAX_TEXT_CHARS * 3);
+        store
+            .add_event(1, None, None, "error", &long)
+            .await
+            .unwrap();
+        let stored = &store.events(1).await.unwrap()[0].text;
+        assert_eq!(stored.chars().count(), MAX_TEXT_CHARS + 1);
     }
 }

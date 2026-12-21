@@ -1,14 +1,16 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
-
-use std::io::BufRead;
+use std::time::Duration;
 
 use clap::{Parser, Subcommand};
 use stellwerk_engine::process::shutdown_signal;
 use stellwerk_zentrale::auth::hash_password;
 use stellwerk_zentrale::discovery::announce;
+use stellwerk_zentrale::healthcheck;
+use stellwerk_zentrale::password_prompt::read_password;
 use stellwerk_zentrale::server::{Options, start};
 use stellwerk_zentrale::store::Store;
+use stellwerk_zentrale::webhook;
 
 /// Stellwerk Zentrale: central web UI to manage Syncthing on all your devices.
 #[derive(Parser)]
@@ -25,8 +27,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Set the admin password, read from standard input; logs out every session.
+    /// Set the admin password: asked twice without echo at a terminal, otherwise one line from
+    /// standard input; logs out every session.
     SetPassword,
+    /// Exit 0 if the server at --listen is healthy (`/api/health`); for `HEALTHCHECK` in the
+    /// image.
+    Healthcheck,
     /// Download the pinned Syncthing, check it, and put binary and license into a directory
     /// (used when building the Docker image).
     FetchSyncthing {
@@ -73,6 +79,13 @@ struct Serve {
     /// pairing command, so devices trust it without setup.
     #[arg(long, env = "STELLWERK_CA_CERT")]
     ca_cert: Option<PathBuf>,
+    /// Send a small JSON by POST to this address on a new conflict, an error applying the
+    /// configuration on a device, and a device away longer than --webhook-away-hours.
+    #[arg(long, env = "STELLWERK_WEBHOOK_URL")]
+    webhook_url: Option<String>,
+    /// Hours a device may be offline before the webhook reports it.
+    #[arg(long, env = "STELLWERK_WEBHOOK_AWAY_HOURS", default_value_t = 72)]
+    webhook_away_hours: u64,
 }
 
 #[tokio::main]
@@ -85,6 +98,7 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Some(Command::SetPassword) => set_password(&cli.data_dir).await,
+        Some(Command::Healthcheck) => healthcheck::check(healthcheck::target(cli.serve.listen)),
         Some(Command::FetchSyncthing { dir }) => fetch_syncthing(&dir).await,
         None => serve(cli.data_dir, cli.serve).await,
     }
@@ -103,6 +117,13 @@ async fn serve(data_dir: PathBuf, serve: Serve) -> anyhow::Result<()> {
         activity_window: stellwerk_zentrale::hub::ACTIVITY_WINDOW,
         lan_pairing: serve.lan_pairing,
         ca_cert: serve.ca_cert,
+        webhook: serve
+            .webhook_url
+            .as_deref()
+            .map(|url| {
+                webhook::Settings::new(url, Duration::from_secs(serve.webhook_away_hours * 3600))
+            })
+            .transpose()?,
     };
     let listener = tokio::net::TcpListener::bind(serve.listen).await?;
     let mut running = start(&options, listener).await?;
@@ -150,10 +171,8 @@ async fn fetch_syncthing(dir: &std::path::Path) -> anyhow::Result<()> {
 }
 
 async fn set_password(data_dir: &std::path::Path) -> anyhow::Result<()> {
-    eprintln!("New admin password (one line):");
-    let mut password = String::new();
-    std::io::stdin().lock().read_line(&mut password)?;
-    let hash = hash_password(password.trim_end_matches(['\r', '\n']))?;
+    let password = read_password()?;
+    let hash = hash_password(&password)?;
     std::fs::create_dir_all(data_dir)?;
     let store = Store::open(&data_dir.join("stellwerk.db")).await?;
     store.set_admin_password_hash(&hash).await?;
