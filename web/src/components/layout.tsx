@@ -42,7 +42,7 @@ export function Layout({ children }: { children: ReactNode }) {
         tabIndex={-1}
         className="min-w-0 flex-1 px-4 pt-6 pb-12 outline-none sm:px-10 roomy:pt-7"
       >
-        <div className="mx-auto flex max-w-[1160px] flex-col gap-6">{children}</div>
+        <div className="mx-auto flex max-w-[1200px] flex-col gap-6">{children}</div>
       </main>
     </div>
   );

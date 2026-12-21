@@ -1,13 +1,13 @@
 <div align="center">
 
-<h1>Stellwerk: central web UI for Syncthing – keep files up to date on every computer, managed from one place</h1>
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screenshot-dark.png">
-  <img src="docs/screenshot.png" alt="Stellwerk overview: a matrix of folders and devices showing which device sends, receives or doesn't have each Syncthing folder, with a draft of two changes still to be applied" width="900">
-</picture>
+<h1>Stellwerk</h1>
 
 **Central web UI for Syncthing on your server: open source, no cloud and no file server.**
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/readme-dark.png">
+  <img src="docs/readme.png" alt="Stellwerk overview: what needs attention, and a matrix of folders and devices showing which device sends, receives or doesn't have each Syncthing folder">
+</picture>
 
 Project folders, templates and plans in the office and on the laptop at the construction site. You decide once who
 gets which folder, without clicking “accept” on every computer.

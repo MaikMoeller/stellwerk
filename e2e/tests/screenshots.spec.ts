@@ -25,6 +25,31 @@ test("overview @screenshots", async ({ page }) => {
   await wholePage(page, "screenshot");
 });
 
+// The README's picture: landscape, wide enough for the whole matrix (server and six devices), cut
+// below the matrix so it doesn't fill more than a screen on GitHub. The window ends there too, so
+// the sidebar's foot sits at the picture's edge.
+const README_VIEWPORT = { width: 1520, height: 1200 };
+
+async function readmeShot(page: Page, name: string) {
+  await page.setViewportSize(README_VIEWPORT);
+  await page.goto("/");
+  const matrix = page.getByRole("table", { name: "Share matrix" });
+  await expect(matrix).toBeVisible();
+  const shares = page.getByRole("region", { name: "Shares" });
+  const box = await shares.boundingBox();
+  if (!box) throw new Error("Shares not on the page");
+  const height = Math.min(README_VIEWPORT.height, Math.ceil(box.y + box.height + 20));
+  await page.setViewportSize({ ...README_VIEWPORT, height });
+  await page.screenshot({ path: shot(name) });
+  await page.setViewportSize(VIEWPORT);
+}
+
+test("readme @screenshots", async ({ page }) => {
+  await readmeShot(page, "readme");
+  await page.emulateMedia({ colorScheme: "dark" });
+  await readmeShot(page, "readme-dark");
+});
+
 test("devices and pairing @screenshots", async ({ page }) => {
   await page.goto("/devices");
   await expect(page.getByRole("region", { name: "office-pc" })).toBeVisible();
