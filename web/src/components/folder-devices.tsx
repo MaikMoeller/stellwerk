@@ -6,15 +6,17 @@ import { api } from "../backend";
 import { refresh } from "../backend/queries";
 import { errorMessage } from "../lib/errors";
 import { deviceStatus, nowSeconds } from "../lib/format";
-import { folderSize, shareStatus } from "../lib/live";
+import { folderSize, shareStatus, syncProgress } from "../lib/live";
 import { type CellMode, matrixDevices, storedMode } from "../lib/matrix";
 import { cn } from "../lib/utils";
+import { hasReason } from "../lib/why";
 import { m } from "../paraglide/messages.js";
 import { StatusDot } from "./device-icon";
 import { PathField } from "./path-field";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { Input, Select } from "./ui/input";
+import { WhyDialog } from "./why-dialog";
 
 const options = (): { value: CellMode; label: string }[] => [
   { value: "sendReceive", label: m.folder_option_both() },
@@ -29,17 +31,22 @@ type Row = { mode: CellMode; path: string };
 const GRID =
   "grid grid-cols-[minmax(160px,1fr)_220px_minmax(240px,2fr)_minmax(160px,1fr)] gap-3 border-b px-5 py-3";
 
-/** Mode and path of a folder per device. */
+/** Mode and path of a folder per device; `why` names the device whose reasons are open. */
 export function FolderDevices({
   overview,
   live,
   folder,
+  why,
+  onWhy,
 }: {
   overview: Overview;
   live: Live | undefined;
   folder: Folder;
+  why?: string;
+  onWhy: (deviceId: string | undefined) => void;
 }) {
   const devices = matrixDevices(overview);
+  const askedDevice = devices.find((d) => d.id === why);
   const now = nowSeconds();
   const stored = (deviceId: string): Row => ({
     mode: storedMode(overview, folder.id, deviceId),
@@ -98,6 +105,14 @@ export function FolderDevices({
             row={rows[device.id] ?? stored(device.id)}
             onChange={(row) => set(device.id, row)}
             status={shareStatus(device, live, folder.id, overview.revision)}
+            explain={
+              explainable(live, folder.id, device)
+                ? {
+                    label: m.why_open({ folder: folder.label, device: device.name }),
+                    open: () => onWhy(device.id),
+                  }
+                : undefined
+            }
             placeholder={`~/Stellwerk/${folder.label}`}
             now={now}
           />
@@ -106,6 +121,16 @@ export function FolderDevices({
           <p className="px-5 py-6 text-muted-foreground">{m.folder_no_devices()}</p>
         )}
       </div>
+      {askedDevice && (
+        <WhyDialog
+          folder={folder}
+          device={askedDevice}
+          devices={overview.devices}
+          live={live}
+          open
+          onOpenChange={(open) => !open && onWhy(undefined)}
+        />
+      )}
       <div className="flex flex-wrap items-center justify-between gap-3 bg-subtle px-5 py-3 text-xs text-muted-foreground">
         <span>{m.folder_new_path_hint()}</span>
         <div className="flex items-center gap-3">
@@ -121,6 +146,12 @@ export function FolderDevices({
       </div>
     </Card>
   );
+}
+
+/** A device that is below 100 % or keeps changes of its own: its reasons can be shown. */
+function explainable(live: Live | undefined, folderId: string, device: Device): boolean {
+  const done = syncProgress(live, folderId, device.id);
+  return done !== undefined && hasReason(done.percent, done.localChanges);
 }
 
 function HubRow({ folder, live }: { folder: Folder; live: Live | undefined }) {
@@ -162,6 +193,7 @@ function DeviceRow({
   row,
   onChange,
   status,
+  explain,
   placeholder,
   now,
 }: {
@@ -169,6 +201,7 @@ function DeviceRow({
   row: Row;
   onChange: (row: Partial<Row>) => void;
   status: string;
+  explain: { label: string; open: () => void } | undefined;
   placeholder: string;
   now: number;
 }) {
@@ -200,8 +233,18 @@ function DeviceRow({
         disabled={off}
         onChange={(path) => onChange({ path })}
       />
-      <span className="text-[13px] text-muted-foreground">
+      <span className="flex flex-wrap items-baseline gap-x-2 text-[13px] text-muted-foreground">
         {off ? m.folder_not_here() : status}
+        {!off && explain && (
+          <button
+            type="button"
+            onClick={explain.open}
+            aria-label={explain.label}
+            className="cursor-pointer font-medium text-foreground underline underline-offset-2 hover:no-underline"
+          >
+            {m.why_link()}
+          </button>
+        )}
       </span>
     </div>
   );

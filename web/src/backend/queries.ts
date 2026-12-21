@@ -42,6 +42,14 @@ export const leftoversQuery = queryOptions({
   refetchInterval: 30_000,
 });
 
+/** Why a folder is not at 100 % on a device; asked of the device only while someone looks. */
+export const whyQuery = (folderId: string, deviceId: string, limit: number) =>
+  queryOptions({
+    queryKey: ["why", folderId, deviceId, limit],
+    queryFn: () => api.why(folderId, deviceId, limit),
+    refetchInterval: 10_000,
+  });
+
 export function refresh(queryClient: QueryClient) {
   return Promise.all([
     queryClient.invalidateQueries({ queryKey: overviewQuery.queryKey }),

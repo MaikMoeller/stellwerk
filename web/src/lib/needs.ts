@@ -7,11 +7,31 @@ export type Need =
   | { kind: "conflict"; folder: Folder; conflict: Conflict }
   | { kind: "waiting"; device: WaitingDevice }
   | { kind: "error"; folder: Folder; deviceId: string | null; device: string; message: string }
+  | { kind: "kept"; folder: Folder; device: Device }
   | { kind: "never"; device: Device }
   | { kind: "updates"; devices: Device[] };
 
 /**
- * Conflicts first (a choice is open), then devices waiting for approval, errors, devices whose
+ * Devices that only receive and keep changes of their own in a folder that the others lack:
+ * they stay below 100 % until someone decides which version counts. Files only such a device
+ * has count for nothing, so only `localChangesOnHub` matters.
+ */
+function kept(overview: Overview, live: Live | undefined) {
+  return overview.shares
+    .filter((s) => s.mode === "receiveOnly")
+    .flatMap((share) => {
+      const folder = overview.folders.find((f) => f.id === share.folderId);
+      const device = overview.devices.find((d) => d.id === share.deviceId && d.approved);
+      const status = live?.devices[share.deviceId]?.folders[share.folderId];
+      if (!folder || !device || !status) return [];
+      const changes = status.localChangesOnHub ?? status.localChanges ?? 0;
+      return changes > 0 ? [{ kind: "kept" as const, folder, device }] : [];
+    });
+}
+
+/**
+ * Conflicts first (a choice is open), then devices waiting for approval, errors, local changes
+ * on devices that only receive, devices whose
  * agent never signed in, and last the agents older than the Zentrale, together. A device that is
  * only offline is not here: nothing to settle, the status line names it.
  */
@@ -38,7 +58,7 @@ export function needs(overview: Overview, live: Live | undefined): Need[] {
   // One row for all of them: „Alle aktualisieren“ on the devices page settles them together.
   const outdated = overview.devices.filter((d) => d.approved && agentOutdated(d, overview.version));
   const updates = outdated.length > 0 ? [{ kind: "updates" as const, devices: outdated }] : [];
-  return [...conflicts, ...waiting, ...errors, ...never, ...updates];
+  return [...conflicts, ...waiting, ...errors, ...kept(overview, live), ...never, ...updates];
 }
 
 /** A key that stays the same for the same case while the list changes around it. */
@@ -50,6 +70,8 @@ export function needKey(need: Need): string {
       return `waiting-${need.device.fingerprint}`;
     case "error":
       return `error-${need.folder.id}-${need.deviceId ?? "hub"}`;
+    case "kept":
+      return `kept-${need.folder.id}-${need.device.id}`;
     case "never":
       return `never-${need.device.id}`;
     case "updates":

@@ -203,6 +203,7 @@ server cannot be reached.
 | default path of a new share | `~/Stellwerk/<folder name>` |
 | search on a device | 8 levels deep, 50 hits, 10 s on the device; the server waits 15 s |
 | folder picker response | the server waits 5 s |
+| why not 100 % | 1,000 files per answer, up to 5,000 with “Load more files”; at most 500 looked up one by one on the device; the server waits 30 s for the device, 60 s for a revert to start |
 
 ## REST API { #rest-api }
 

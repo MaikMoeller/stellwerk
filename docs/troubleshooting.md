@@ -68,9 +68,10 @@ Syncthing on that device could not sync some files. The text says why; the most 
   stops the folder instead of treating everything as deleted. Mount the drive or set the path again.
 - files that another program has open or locked (common on Windows); they are retried.
 
-**A folder on a device is set to “Receive only” but has local changes.**
-In mode Receive only, changes on the device stay there and are not sent. That is intended. Set the
-mode to Both, or remove the local changes.
+**A device stays below 100 % or shows “own” / a folder is set to “Receive only” but has local changes.**
+In mode Receive only, changes on the device stay there and are not sent, and the server counts the
+file as missing there. Click the percentage or **own** in the matrix: the answer names the files and offers to keep the
+device's version or to use the server's ([Why is a device not at 100 %?](user-guide.md#why-not-100)).
 
 **A file I deleted is back.**
 Another device in mode Both still had it and sent it again before it learned of the deletion, or

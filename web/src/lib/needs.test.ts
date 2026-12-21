@@ -13,8 +13,33 @@ const overview = {
 const live: Live = { ...demoLive(now), conflicts: state.conflicts, waiting: state.waiting };
 
 describe("needs", () => {
-  it("lists conflicts, then devices waiting for approval, then errors", () => {
-    expect(needs(overview, live).map((n) => n.kind)).toEqual(["conflict", "waiting", "error"]);
+  it("lists conflicts, then devices waiting for approval, errors and changes kept on a device", () => {
+    expect(needs(overview, live).map((n) => n.kind)).toEqual([
+      "conflict",
+      "waiting",
+      "error",
+      "kept",
+    ]);
+  });
+
+  it("names a device that only receives and keeps changes the others lack", () => {
+    const kept = needs(overview, live).find((n) => n.kind === "kept");
+    expect(kept?.kind === "kept" && [kept.folder.label, kept.device.name]).toEqual([
+      "PAW Patrol World",
+      "steamdeck",
+    ]);
+    // Files only the device has count for nothing.
+    const deck = live.devices.steamdeck;
+    const paw = deck?.folders.paw;
+    if (!deck || !paw) throw new Error("demo without the Steamdeck");
+    const onlyAdded: Live = {
+      ...live,
+      devices: {
+        ...live.devices,
+        steamdeck: { ...deck, folders: { paw: { ...paw, localChangesOnHub: 0 } } },
+      },
+    };
+    expect(needs(overview, onlyAdded).some((n) => n.kind === "kept")).toBe(false);
   });
 
   it("adds the agents older than the Zentrale last, in one row, without unapproved ones", () => {

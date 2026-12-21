@@ -40,7 +40,7 @@ test("search and filter narrow the list", async ({ page }) => {
   await page.getByRole("button", { name: "Offline 1" }).click();
   await expect(page.getByRole("cell", { name: "office-pc Windows" })).toBeVisible();
   await expect(page.getByRole("cell", { name: "laptop Windows" })).toBeHidden();
-  await page.getByRole("button", { name: "Alle 4" }).click();
+  await page.getByRole("button", { name: "Alle 5" }).click();
   await page.getByPlaceholder("Geräte durchsuchen").fill("mac");
   await expect(page.getByRole("cell", { name: "macbook macOS" })).toBeVisible();
   await expect(page.getByRole("cell", { name: "laptop Windows" })).toBeHidden();
@@ -81,5 +81,5 @@ test("a device can be removed", async ({ page }) => {
   await page.getByRole("button", { name: "Aktionen für macbook" }).click();
   await page.getByRole("menuitem", { name: "Entfernen …" }).click();
   await expect(page.getByRole("cell", { name: "macbook macOS" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Alle 3" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Alle 4" })).toBeVisible();
 });

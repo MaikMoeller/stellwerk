@@ -12,6 +12,7 @@ use stellwerk_engine::Client;
 use stellwerk_engine::files::Conflict;
 use stellwerk_engine::monitor::Snapshot;
 use stellwerk_protocol::messages::{Directory, Matches, Status};
+use stellwerk_protocol::out_of_sync::{FolderFiles, Reverted};
 
 use crate::browse::{self, BrowseError, Jobs, Request};
 use crate::ca::Ca;
@@ -153,6 +154,7 @@ impl App {
         let Status {
             folders,
             can_update,
+            can_explain,
         } = status;
         lock(&self.inner.live).devices.insert(
             device_id.to_string(),
@@ -160,6 +162,7 @@ impl App {
                 at,
                 folders,
                 can_update,
+                can_explain,
             },
         );
         self.tick();
@@ -239,6 +242,32 @@ impl App {
         let version = env!("CARGO_PKG_VERSION").to_string();
         let request = Request::Update { version };
         browse::updated(self.ask(device_id, request, browse::UPDATE_TIMEOUT).await?)
+    }
+
+    /// Why a folder (its engine ID) is not complete on a connected device; `paths` are what the
+    /// hub counts as missing there.
+    pub async fn out_of_sync(
+        &self,
+        device_id: &str,
+        folder: String,
+        paths: Vec<String>,
+        limit: u32,
+    ) -> Result<FolderFiles, BrowseError> {
+        let request = Request::OutOfSync {
+            folder,
+            paths,
+            limit,
+        };
+        browse::out_of_sync(
+            self.ask(device_id, request, browse::OUT_OF_SYNC_TIMEOUT)
+                .await?,
+        )
+    }
+
+    /// Gives up the local changes in a folder (its engine ID) that a device only receives.
+    pub async fn revert(&self, device_id: &str, folder: String) -> Result<Reverted, BrowseError> {
+        let request = Request::Revert { folder };
+        browse::reverted(self.ask(device_id, request, browse::REVERT_TIMEOUT).await?)
     }
 
     async fn ask(

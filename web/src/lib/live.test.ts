@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { FolderView, Overview } from "../api/types";
 import { demoLive, demoState } from "../demo/fixtures";
+import { nowSeconds } from "./format";
 import {
   deviceFolderCount,
   deviceProgress,
@@ -11,6 +12,7 @@ import {
   formatBytes,
   holders,
   shareStatus,
+  syncProgress,
   waitingChanges,
 } from "./live";
 
@@ -42,6 +44,8 @@ describe("live state in words", () => {
     const live = demoLive(now);
     expect(folderBadge(o, live, "photos")).toEqual({ tone: "info", text: "Läuft · 72 %" });
     expect(folderBadge(o, live, "music")).toEqual({ tone: "ok", text: "Synchron" });
+    // The Steamdeck keeps its own save: no "running", that would never end by itself.
+    expect(folderBadge(o, live, "paw")).toEqual({ tone: "warn", text: "Eigene Fassung" });
     expect(folderBadge(o, live, "documents")).toEqual({ tone: "warn", text: "Fehler" });
     expect(folderBadge(o, undefined, "music").text).toBe("…");
     const withConflict = { ...live, conflicts: demoState(now).conflicts };
@@ -87,15 +91,14 @@ describe("live state in words", () => {
       return { o, live, device };
     }
 
-    it("is in sync when only local changes are left", () => {
+    it("has nothing to fetch when only local changes are left", () => {
       const { o, live, device } = deviceWith(
         { percent: 89.9, needItems: 1903 },
         { localChanges: 1903 },
       );
       expect(deviceSummary(o, live, device)).toBe("Synchron, 1.903 lokale Änderungen");
-      expect(shareStatus(device, live, "photos", o.revision)).toBe(
-        "Synchron, 1.903 lokale Änderungen",
-      );
+      // In the folder it is no "in sync": the changes stay until someone decides.
+      expect(shareStatus(device, live, "photos", o.revision)).toBe("Behält 1.903 eigene Dateien");
       expect(deviceProgress(o, live, "workbench")).toBeUndefined();
       expect(waitingChanges(o, live, "workbench")).toBe(0);
     });
@@ -189,5 +192,37 @@ describe("live state in words", () => {
     if (!photos) throw new Error("fixtures changed");
     photos.needItems = 0;
     expect(status("workbench", "photos", onlyDeletes)).toBe("Synchron");
+  });
+
+  it("never reads 100 % while files are missing", () => {
+    const live = structuredClone(demoLive(now));
+    // The hub's 99.99 % for one missing save would round to 100 %.
+    const projects = live.hub.completion.projects;
+    if (!projects?.laptop) throw new Error("fixtures changed");
+    projects.laptop = { percent: 99.995, needBytes: 145_101, needItems: 12 };
+    expect(syncProgress(live, "projects", "laptop")).toEqual({
+      percent: 99,
+      missing: 12,
+      localChanges: 0,
+    });
+    projects.laptop = { percent: 100, needBytes: 0, needItems: 0 };
+    expect(syncProgress(live, "projects", "laptop")?.percent).toBe(100);
+  });
+
+  it("names changes a device keeps, also as it last reported them while offline", () => {
+    const o = overview();
+    const live = structuredClone(demoLive(now));
+    const deck = o.devices.find((d) => d.id === "steamdeck");
+    const own = live.devices.steamdeck?.folders.paw;
+    const hub = live.hub.completion.paw?.steamdeck;
+    if (!deck || !live.devices.steamdeck || !own || !hub) throw new Error("fixtures changed");
+    // The update has arrived; only the deck's own save is left, which the hub counts.
+    Object.assign(own, { needItems: 0, needBytes: 0, needFiles: 0 });
+    Object.assign(hub, { percent: 99.99, needItems: 1, needBytes: 145_101 });
+    expect(shareStatus(deck, live, "paw", o.revision)).toBe("Behält 1 eigene Datei");
+    live.devices.steamdeck.at = nowSeconds() - 2 * 60 * 60;
+    expect(shareStatus({ ...deck, online: false }, live, "paw", o.revision)).toBe(
+      "Offline · zuletzt (vor 2 Std.): 1 eigene Datei",
+    );
   });
 });

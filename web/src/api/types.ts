@@ -169,6 +169,8 @@ export const liveSchema = z.object({
       at: z.number(),
       folders: z.record(z.string(), folderViewSchema),
       canUpdate: z.boolean().optional(),
+      /** The agent says why a folder is not complete and can revert local changes. */
+      canExplain: z.boolean().optional(),
     }),
   ),
   hub: z.object({
@@ -206,6 +208,68 @@ export const fileVersionsSchema = z.object({
   versions: z.array(z.object({ versionTime: z.string(), modTime: z.string(), size: z.number() })),
 });
 export type FileVersions = z.infer<typeof fileVersionsSchema>;
+
+/** Who made a version of a file: a device by its ID, or the server (crates/zentrale/src/why.rs). */
+export const authorSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("device"), id: z.string() }),
+  z.object({ kind: z.literal("server") }),
+]);
+export type Author = z.infer<typeof authorSchema>;
+
+export const whyVersionSchema = z.object({
+  size: z.number(),
+  modified: z.number().nullable(),
+  deleted: z.boolean(),
+  changedBy: authorSchema.nullable(),
+});
+export type WhyVersion = z.infer<typeof whyVersionSchema>;
+
+export const reasonSchema = z.enum([
+  "transferring",
+  "waiting",
+  "deletePending",
+  "updating",
+  "keptLocal",
+  "localDeleted",
+  "localOnly",
+  "ignored",
+  "failed",
+]);
+export type Reason = z.infer<typeof reasonSchema>;
+
+export const whyItemSchema = z.object({
+  path: z.string(),
+  reason: reasonSchema,
+  category: z.enum(["problem", "stuck", "normal", "info"]),
+  device: whyVersionSchema.nullable(),
+  server: whyVersionSchema.nullable(),
+  newer: z.enum(["device", "server", "same"]).nullable(),
+  failure: z.enum(["noPermission", "noSpace", "other"]).optional(),
+  message: z.string().optional(),
+});
+export type WhyItem = z.infer<typeof whyItemSchema>;
+
+/** Why a folder is not at 100 % on a device (`GET /api/folders/{id}/devices/{device}/why`). */
+export const whySchema = z.object({
+  source: z.enum(["device", "server"]),
+  mode: modeSchema,
+  items: z.array(whyItemSchema),
+  conflicts: z.array(
+    z.object({
+      path: z.string(),
+      original: z.string(),
+      size: z.number(),
+      modified: z.number(),
+      changedBy: authorSchema.nullable(),
+    }),
+  ),
+  truncated: z.boolean(),
+  canRevert: z.boolean(),
+  deviceError: z.string().optional(),
+});
+export type Why = z.infer<typeof whySchema>;
+
+export const revertedSchema = z.object({ backups: z.array(z.string()) });
 
 /** Proton-Prefixe in einem Ordner auf dem Hub. */
 export const protonPrefixesSchema = z.array(z.string());
@@ -282,6 +346,10 @@ export type Api = {
   /** Proton-Prefixe im Ordner auf dem Hub, relativ mit `/`. */
   protonPrefixes(folderId: string): Promise<string[]>;
   restoreVersion(folderId: string, path: string, versionTime: string): Promise<void>;
+  /** Why the folder is not at 100 % on the device: at most `limit` files and their reasons. */
+  why(folderId: string, deviceId: string, limit: number): Promise<Why>;
+  /** The device gives up its own changes and takes the server's; resolves with its copies. */
+  revert(folderId: string, deviceId: string): Promise<string[]>;
   tokens(): Promise<ApiToken[]>;
   createToken(name: string, scope: TokenScope): Promise<CreatedToken>;
   deleteToken(id: string): Promise<void>;

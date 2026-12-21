@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use crate::monitor::{CompletionReply, Event, FolderSummary};
+use crate::out_of_sync::{FileErrors, FileInfo, FileReply, LocalChanged, Need};
 use crate::syncthing_config::{Actual, Config, DeviceConfig, FolderConfig};
 
 /// How long a call may take, so that a stalled Syncthing cannot block the monitor or a
@@ -177,6 +178,102 @@ impl Client {
         url.query_pairs_mut()
             .append_pair("folder", folder)
             .append_pair("device", device);
+        Ok(self.send_to(Method::GET, url, |r| r).await?.json().await?)
+    }
+
+    /// `GET /rest/db/need?folder={id}&perpage={n}`: what this device still lacks, the
+    /// transfers running and queued first (lib/api/api.go, `getDBNeed`).
+    pub async fn need(&self, folder: &str, per_page: u32) -> Result<Need> {
+        self.paged(&["rest", "db", "need"], &[("folder", folder)], per_page)
+            .await
+    }
+
+    /// `GET /rest/db/localchanged?folder={id}&perpage={n}`: the items changed here in a folder
+    /// that only receives (lib/model/model.go, `LocalChangedFolderFiles`).
+    pub async fn local_changed(&self, folder: &str, per_page: u32) -> Result<Vec<FileInfo>> {
+        self.local_changed_page(folder, 1, per_page).await
+    }
+
+    /// One page of [`Self::local_changed`], counted from 1.
+    pub async fn local_changed_page(
+        &self,
+        folder: &str,
+        page: u32,
+        per_page: u32,
+    ) -> Result<Vec<FileInfo>> {
+        let path = ["rest", "db", "localchanged"];
+        let reply: LocalChanged = self
+            .page(&path, &[("folder", folder)], page, per_page)
+            .await?;
+        Ok(reply.files)
+    }
+
+    /// `GET /rest/db/remoteneed?folder={id}&device={id}&perpage={n}`: what another device
+    /// lacks, from its index (lib/model/model.go, `RemoteNeedFolderFiles`).
+    pub async fn remote_need(
+        &self,
+        folder: &str,
+        device: &str,
+        per_page: u32,
+    ) -> Result<Vec<FileInfo>> {
+        let query = [("folder", folder), ("device", device)];
+        let reply: LocalChanged = self
+            .paged(&["rest", "db", "remoteneed"], &query, per_page)
+            .await?;
+        Ok(reply.files)
+    }
+
+    /// `GET /rest/folder/errors?folder={id}&perpage={n}`: files that failed to sync.
+    pub async fn folder_errors(&self, folder: &str, per_page: u32) -> Result<FileErrors> {
+        self.paged(
+            &["rest", "folder", "errors"],
+            &[("folder", folder)],
+            per_page,
+        )
+        .await
+    }
+
+    /// `GET /rest/db/file?folder={id}&file={path}`: the local and the global version of one
+    /// file (lib/api/api.go, `getDBFile`).
+    pub async fn file(&self, folder: &str, path: &str) -> Result<FileReply> {
+        let mut url = self.url(&["rest", "db", "file"]);
+        url.query_pairs_mut()
+            .append_pair("folder", folder)
+            .append_pair("file", path);
+        Ok(self.send_to(Method::GET, url, |r| r).await?.json().await?)
+    }
+
+    /// `POST /rest/db/revert?folder={id}`: gives up the local changes of a folder that only
+    /// receives. Syncthing starts it and answers at once (lib/api/api.go, `postDBRevert`).
+    pub async fn revert(&self, folder: &str) -> Result<()> {
+        let mut url = self.url(&["rest", "db", "revert"]);
+        url.query_pairs_mut().append_pair("folder", folder);
+        self.send_to(Method::POST, url, |r| r).await.map(drop)
+    }
+
+    /// The first page of a paged list (lib/api/api.go, `getPagingParams`).
+    async fn paged<T: DeserializeOwned>(
+        &self,
+        path: &[&str],
+        query: &[(&str, &str)],
+        per_page: u32,
+    ) -> Result<T> {
+        self.page(path, query, 1, per_page).await
+    }
+
+    /// One page of a paged list, counted from 1.
+    async fn page<T: DeserializeOwned>(
+        &self,
+        path: &[&str],
+        query: &[(&str, &str)],
+        page: u32,
+        per_page: u32,
+    ) -> Result<T> {
+        let mut url = self.url(path);
+        url.query_pairs_mut()
+            .extend_pairs(query)
+            .append_pair("page", &page.to_string())
+            .append_pair("perpage", &per_page.to_string());
         Ok(self.send_to(Method::GET, url, |r| r).await?.json().await?)
     }
 

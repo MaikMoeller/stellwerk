@@ -1,10 +1,12 @@
 //! Questions for a device's agent over its open socket: a directory for the UI's folder
-//! picker, or a search for directories by name.
+//! picker, a search for directories by name, an update, why a folder is not complete, or a
+//! revert of local changes.
 
 use std::collections::BTreeMap;
 use std::time::Duration;
 
 use stellwerk_protocol::messages::{Directory, Matches, ServerMessage};
+use stellwerk_protocol::out_of_sync::{FolderFiles, Reverted};
 use tokio::sync::{mpsc, oneshot};
 
 /// How long an agent has to list a directory. One that never answers is older than the picker
@@ -17,6 +19,13 @@ pub const SEARCH_TIMEOUT: Duration = Duration::from_secs(15);
 
 /// How long an agent has to download and check a new version.
 pub const UPDATE_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// How long an agent has to say why a folder is not complete: one question to its Syncthing per
+/// listed file, and a walk through the folder for conflict copies.
+pub const OUT_OF_SYNC_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// How long an agent has to put local changes aside and start the revert.
+pub const REVERT_TIMEOUT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum BrowseError {
@@ -31,9 +40,24 @@ pub enum BrowseError {
 /// What is asked of the agent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
-    Browse { path: String },
-    Search { path: String, query: String },
-    Update { version: String },
+    Browse {
+        path: String,
+    },
+    Search {
+        path: String,
+        query: String,
+    },
+    Update {
+        version: String,
+    },
+    OutOfSync {
+        folder: String,
+        paths: Vec<String>,
+        limit: u32,
+    },
+    Revert {
+        folder: String,
+    },
 }
 
 impl Request {
@@ -43,6 +67,17 @@ impl Request {
             Self::Browse { path } => ServerMessage::Browse { id, path },
             Self::Search { path, query } => ServerMessage::Search { id, path, query },
             Self::Update { version } => ServerMessage::Update { id, version },
+            Self::OutOfSync {
+                folder,
+                paths,
+                limit,
+            } => ServerMessage::OutOfSync {
+                id,
+                folder,
+                paths,
+                limit,
+            },
+            Self::Revert { folder } => ServerMessage::Revert { id, folder },
         }
     }
 }
@@ -53,6 +88,8 @@ pub enum Answer {
     Listing(Directory),
     Matches(Matches),
     Updated,
+    OutOfSync(FolderFiles),
+    Reverted(Reverted),
 }
 
 pub type Reply = oneshot::Sender<Result<Answer, String>>;
@@ -104,6 +141,22 @@ pub fn matches(answer: Answer) -> Result<Matches, BrowseError> {
 pub fn updated(answer: Answer) -> Result<(), BrowseError> {
     match answer {
         Answer::Updated => Ok(()),
+        _ => Err(unexpected()),
+    }
+}
+
+/// The files from an answer to why a folder is not complete.
+pub fn out_of_sync(answer: Answer) -> Result<FolderFiles, BrowseError> {
+    match answer {
+        Answer::OutOfSync(files) => Ok(files),
+        _ => Err(unexpected()),
+    }
+}
+
+/// Where the agent put the files it gave up.
+pub fn reverted(answer: Answer) -> Result<Reverted, BrowseError> {
+    match answer {
+        Answer::Reverted(reverted) => Ok(reverted),
         _ => Err(unexpected()),
     }
 }

@@ -192,6 +192,7 @@ fn folders_show_size_shares_and_state() {
         crate::live::DeviceLiveView {
             at: 1,
             can_update: false,
+            can_explain: false,
             folders: BTreeMap::from([("serien".to_string(), live.hub.folders["serien"].clone())]),
         },
     );
@@ -229,6 +230,7 @@ fn folders_show_what_failed_on_a_device_and_the_conflicts_on_the_server() {
         crate::live::DeviceLiveView {
             at: 1,
             can_update: false,
+            can_explain: false,
             folders: BTreeMap::from([("serien".to_string(), stopped)]),
         },
     );

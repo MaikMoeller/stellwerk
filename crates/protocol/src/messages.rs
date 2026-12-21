@@ -16,9 +16,14 @@
 //! 6. Zentrale → agent, any time after the welcome: [`ServerMessage::Search`] when a script or
 //!    assistant looks for a directory by name; the agent answers with [`AgentMessage::Matches`]
 //!    under the same `id`. Agents up to v0.1.9 skip it unanswered.
+//! 7. Zentrale → agent, only to agents that said they can ([`Status::can_explain`]):
+//!    [`ServerMessage::OutOfSync`] when the UI asks why a folder is not complete, answered with
+//!    [`AgentMessage::OutOfSyncFiles`]; [`ServerMessage::Revert`] to give up the changes made on
+//!    the device in a folder that only receives, answered with [`AgentMessage::Reverted`].
 
 use serde::{Deserialize, Serialize};
 
+use crate::out_of_sync::{FolderFiles, Reverted};
 use crate::status::FolderStatus;
 use crate::{DesiredState, DeviceId};
 
@@ -67,6 +72,21 @@ pub enum ServerMessage {
         id: u64,
         version: String,
     },
+    /// List the files that keep `folder` (its engine ID) from being complete on the device: the
+    /// given `paths` (what the hub counts as missing there) and what the device itself lacks or
+    /// changed, at most `limit` in all.
+    OutOfSync {
+        id: u64,
+        folder: String,
+        paths: Vec<String>,
+        limit: u32,
+    },
+    /// Give up the changes made on the device in `folder`, a folder that only receives: they
+    /// are replaced by the version everyone else has, after a copy of each is put aside.
+    Revert {
+        id: u64,
+        folder: String,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +111,16 @@ pub enum AgentMessage {
     Updated {
         id: u64,
         result: Result<(), String>,
+    },
+    /// The answer to the [`ServerMessage::OutOfSync`] with this `id`.
+    OutOfSyncFiles {
+        id: u64,
+        result: Result<FolderFiles, String>,
+    },
+    /// The answer to the [`ServerMessage::Revert`] with this `id`.
+    Reverted {
+        id: u64,
+        result: Result<Reverted, String>,
     },
 }
 
@@ -133,6 +163,10 @@ pub struct Status {
     /// The agent takes [`ServerMessage::Update`]; older agents and Windows do not.
     #[serde(default)]
     pub can_update: bool,
+    /// The agent answers [`ServerMessage::OutOfSync`] and [`ServerMessage::Revert`]; older
+    /// agents do not.
+    #[serde(default)]
+    pub can_explain: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -217,6 +251,7 @@ mod tests {
     fn a_status_from_an_older_agent_cannot_update() {
         let status: Status = serde_json::from_str(r#"{"folders":[]}"#).unwrap();
         assert!(!status.can_update);
+        assert!(!status.can_explain);
     }
 
     #[test]

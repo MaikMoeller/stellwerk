@@ -16,9 +16,11 @@ import {
   liveSchema,
   overviewSchema,
   protonPrefixesSchema,
+  revertedSchema,
   revisionSchema,
   type Session,
   sessionSchema,
+  whySchema,
 } from "./types";
 
 /**
@@ -48,12 +50,22 @@ const parsed =
   (json: unknown): T =>
     schema.parse(json);
 
-/** Konflikte, Versionen und Prefixe: alles, was die Zentrale in einem Ordner auf dem Hub liest. */
+/** A folder on one device. */
+const shareUrl = (folderId: string, deviceId: string) =>
+  `/api/folders/${encodeURIComponent(folderId)}/devices/${encodeURIComponent(deviceId)}`;
+
+/** Konflikte, Versionen, Prefixe und warum ein Gerät nicht bei 100 % ist: Dateien in einem Ordner. */
 const folderFilesApi = (
   request: Request,
 ): Pick<
   Api,
-  "conflictContent" | "resolveConflict" | "versions" | "protonPrefixes" | "restoreVersion"
+  | "conflictContent"
+  | "resolveConflict"
+  | "versions"
+  | "protonPrefixes"
+  | "restoreVersion"
+  | "why"
+  | "revert"
 > => ({
   conflictContent: (folderId, path) =>
     request(
@@ -80,6 +92,12 @@ const folderFilesApi = (
       versionTime,
     });
   },
+  why: (folderId, deviceId, limit) =>
+    request("GET", `${shareUrl(folderId, deviceId)}/why?limit=${limit}`).then(parsed(whySchema)),
+  revert: (folderId, deviceId) =>
+    request("POST", `${shareUrl(folderId, deviceId)}/revert`)
+      .then(parsed(revertedSchema))
+      .then((reverted) => reverted.backups),
 });
 
 /** The real Zentrale. Remembers the CSRF token from the session for every change. */

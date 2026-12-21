@@ -4,11 +4,12 @@ use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use serde_json::{Value, json};
+use stellwerk_protocol::FolderMode;
 use stellwerk_zentrale::app::App;
 use stellwerk_zentrale::auth::hash_password;
 use stellwerk_zentrale::model::{DeviceKind, Hub};
 use stellwerk_zentrale::server::router;
-use stellwerk_zentrale::store::{NewDevice, Store, now};
+use stellwerk_zentrale::store::{NewDevice, ShareChange, Store, now};
 use tower::ServiceExt;
 
 const PASSWORD: &str = "a long admin password";
@@ -825,4 +826,68 @@ async fn removing_a_folder_with_its_copy_is_not_reported_as_failed_once_the_fold
         status.is_success(),
         "the folder is gone, but the removal answered {status}: {body}"
     );
+}
+
+/// Angriff: „Fassung vom Server übernehmen“ löscht auf dem Gerät, was nur dort liegt, und
+/// ersetzt eigene Änderungen. Das bleibt der Anmeldung im Browser vorbehalten: kein Token, auch
+/// keins mit „Verwalten“, und keine Anfrage ohne CSRF-Token; nur für einen Ordner, den das Gerät
+/// wirklich und nur empfangend hält.
+#[tokio::test]
+async fn angriff_ein_token_nimmt_die_eigenen_aenderungen_eines_geraets_nicht_zurueck() {
+    let (router, app, _dir) = app().await;
+    let mut admin = logged_in(&router, &app).await;
+    let (mut manager, _) = script(&router, &mut admin, "manage").await;
+    let (mut reader, _) = script(&router, &mut admin, "read").await;
+    let store = app.store();
+    let device = |name: &str| NewDevice {
+        name: name.into(),
+        kind: DeviceKind::Laptop,
+        os: "linux".into(),
+        public_key: format!("key-{name}"),
+        syncthing_id: name.to_uppercase(),
+        agent_version: "0.1.18".into(),
+        syncthing_version: "v2".into(),
+    };
+    let deck = store.add_device(device("steamdeck"), now()).await.unwrap();
+    let laptop = store.add_device(device("laptop"), now()).await.unwrap();
+    let paw = store
+        .create_folder("PAW Patrol World", now())
+        .await
+        .unwrap();
+    let share = |device_id: &str, mode| ShareChange {
+        folder_id: paw.id.clone(),
+        device_id: device_id.to_string(),
+        mode: Some(mode),
+        path: Some("/home/deck/paw".into()),
+    };
+    store
+        .apply_shares(&[
+            share(&deck.id, FolderMode::ReceiveOnly),
+            share(&laptop.id, FolderMode::SendReceive),
+        ])
+        .await
+        .unwrap();
+    let revert = |device_id: &str| format!("/api/folders/{}/devices/{device_id}/revert", paw.id);
+
+    for script in [&mut manager, &mut reader] {
+        let (status, json) = script.send(&router, "POST", &revert(&deck.id), None).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+    }
+    let mut no_csrf = Browser {
+        cookie: admin.cookie.clone(),
+        ..Browser::default()
+    };
+    let (status, json) = no_csrf.send(&router, "POST", &revert(&deck.id), None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{json}");
+
+    let (status, json) = admin.send(&router, "POST", &revert(&laptop.id), None).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{json}");
+    assert!(
+        json["error"].as_str().unwrap().contains("only receives"),
+        "{json}"
+    );
+    let (status, json) = admin
+        .send(&router, "POST", &revert("unbekannt"), None)
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{json}");
 }

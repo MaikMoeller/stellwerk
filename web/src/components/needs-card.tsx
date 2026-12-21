@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { Check, MonitorUp, Radar, TriangleAlert, Unplug } from "lucide-react";
+import { Check, CircleDot, MonitorUp, Radar, TriangleAlert, Unplug } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Device } from "../api/types";
 import { type Need, needKey } from "../lib/needs";
@@ -75,6 +75,22 @@ function NeedRow({ need, zentrale }: { need: Need; zentrale: string }) {
           action={
             <Link to="/folders/$folderId" params={{ folderId: need.folder.id }}>
               {m.needs_error_action()}
+            </Link>
+          }
+        />
+      );
+    case "kept":
+      return (
+        <Row
+          icon={<CircleDot className="size-4" aria-hidden="true" />}
+          text={m.needs_kept({ folder: need.folder.label, device: need.device.name })}
+          action={
+            <Link
+              to="/folders/$folderId"
+              params={{ folderId: need.folder.id }}
+              search={{ why: need.device.id }}
+            >
+              {m.needs_kept_action()}
             </Link>
           }
         />

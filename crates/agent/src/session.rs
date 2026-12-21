@@ -1,17 +1,18 @@
 //! One connection to the Zentrale: answer the challenge, then apply every desired state and
 //! report it back.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
-use stellwerk_engine::Client;
 use stellwerk_engine::monitor::Snapshot;
+use stellwerk_engine::{Client, files, out_of_sync};
 use stellwerk_protocol::messages::{
     AgentMessage, Applied, ApplyError, Directory, Hello, Matches, ServerMessage, Status,
 };
+use stellwerk_protocol::out_of_sync::{FolderFiles, MAX_FILES, Reverted};
 use stellwerk_protocol::{DesiredState, DeviceId};
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
@@ -179,6 +180,20 @@ pub async fn run(
                         let result = Err("an update is already running".to_string());
                         send(&mut sink, &AgentMessage::Updated { id, result }).await?;
                     }
+                    ServerMessage::OutOfSync { id, folder, paths, limit } => {
+                        let (answer, syncthing) = (answer_tx.clone(), syncthing.clone());
+                        tokio::spawn(async move {
+                            let result = out_of_sync(&syncthing, &folder, &paths, limit).await;
+                            let _ = answer.send(AgentMessage::OutOfSyncFiles { id, result });
+                        });
+                    }
+                    ServerMessage::Revert { id, folder } => {
+                        let (answer, syncthing) = (answer_tx.clone(), syncthing.clone());
+                        tokio::spawn(async move {
+                            let result = revert(&syncthing, &folder).await;
+                            let _ = answer.send(AgentMessage::Reverted { id, result });
+                        });
+                    }
                     ServerMessage::Rejected { reason } => return Ok(End::Rejected(reason)),
                     ServerMessage::Challenge { .. } => {}
                 }
@@ -217,8 +232,8 @@ pub async fn run(
                     return Ok(End::Closed);
                 }
                 let folders = status.borrow_and_update().folders.clone();
-                let can_update = update::SUPPORTED;
-                send(&mut sink, &AgentMessage::Status(Status { folders, can_update })).await?;
+                let status = Status { folders, can_update: update::SUPPORTED, can_explain: true };
+                send(&mut sink, &AgentMessage::Status(status)).await?;
             }
         }
     }
@@ -269,6 +284,41 @@ async fn search(path: String, query: String) -> Result<Matches, String> {
     })
     .await
     .unwrap_or_else(|err| Err(err.to_string()))
+}
+
+/// Where Syncthing keeps a folder on this device.
+async fn folder_root(syncthing: &Client, folder: &str) -> Result<PathBuf, String> {
+    let config = syncthing.config().await.map_err(|err| err.to_string())?;
+    config
+        .folders
+        .iter()
+        .find(|f| f.id == folder)
+        .map(|f| PathBuf::from(&f.path))
+        .ok_or_else(|| format!("folder {folder} is not on this device"))
+}
+
+/// The files that keep a folder from being complete here.
+async fn out_of_sync(
+    syncthing: &Client,
+    folder: &str,
+    paths: &[String],
+    limit: u32,
+) -> Result<FolderFiles, String> {
+    let root = folder_root(syncthing, folder).await?;
+    let limit = limit.min(MAX_FILES);
+    out_of_sync::collect(syncthing, folder, &root, paths, limit)
+        .await
+        .map_err(|err| err.to_string())
+}
+
+/// Gives up the changes made here in a folder that only receives, after putting them aside.
+/// The copies are named in UTC: a device has no versioning that would read the names.
+async fn revert(syncthing: &Client, folder: &str) -> Result<Reverted, String> {
+    let root = folder_root(syncthing, folder).await?;
+    tracing::info!(folder, "reverting local changes");
+    out_of_sync::revert(syncthing, folder, &root, files::now(), files::utc)
+        .await
+        .map_err(|err| err.to_string())
 }
 
 /// Reconciles the local Syncthing; whatever fails becomes an error in the report.

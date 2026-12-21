@@ -69,9 +69,14 @@ One row per folder, one column per device, plus the **Server** column to the lef
 - **The Server column cannot be switched.** The hub holds every folder; its cells show **Stores**.
 - **waiting** in a cell means: the device is offline and has not applied the current revision yet.
   It gets the change and then the files as soon as it is back. There is nothing else to do.
-- **A percentage** in a cell (e.g. `72 %`) means that this device is receiving the folder right now.
-- **Under the folder name**: its size and a badge: *In sync*, *Syncing · 72 %*, *Error* or the
-  number of open conflicts.
+- **A percentage** in a cell (e.g. `72 %`) means that this device is not complete yet. **Click it**
+  to see why ([Why is a device not at 100 %?](#why-not-100)). While anything is missing it never
+  reads 100 %, however close it is. **own** in its place: the device keeps changes of its own that
+  the others lack; that stays visible while the device is offline, as it last reported it, and a
+  click shows it too.
+- **Under the folder name**: its size and a badge: *In sync*, *Syncing · 72 %*, *Error*, *Own
+  version* (a device that only receives keeps a version of its own) or the number of open
+  conflicts.
 - **Under the device name**: online or how long offline, and its operating system.
 
 A cell that brings a folder to a device for the first time asks below the draft **Where does it go
@@ -88,6 +93,9 @@ you deal with it. With nothing open, the card says **Nothing to do.**
   ([Waiting devices](#waiting-devices)).
 - **Error in … on …**: Syncthing reports files it could not sync on a device, e.g. because a path
   is not writable.
+- **… has changes of its own and does not pass them on**: a device set to Receive only changed or
+  deleted files itself. **Show** opens the reasons with what you can do
+  ([Why is a device not at 100 %?](#why-not-100)).
 - **… never connected**: a device was created, but its agent never signed in.
 - **… has agent …, the server …** or, for several, **… agents are older than the server**: one
   row for all of them; **Devices** updates them
@@ -193,7 +201,8 @@ type the path instead.
   device: Syncthing scans the new place, keeps files that are already there and fetches the rest.
   The files at the old path stay where they are; Stellwerk never moves or deletes them.
 - **Status**: in sync, syncing with progress, error, or how much is waiting for a device that is
-  offline.
+  offline. **Why?** next to it opens the reasons
+  ([Why is a device not at 100 %?](#why-not-100)).
 
 Changes to modes and paths collect until you click **Save**; that applies them as one revision.
 
@@ -244,6 +253,59 @@ get the restored file with the next sync.
   with all versions** deletes it once the server's Syncthing has let go of the folder; if that takes
   longer than 30 seconds, the folder is removed all the same and the copy stays under Leftovers on
   the server.
+
+### Why is a device not at 100 %? { #why-not-100 }
+
+A click on the percentage or on **own** in the matrix, on **Why?** on the folder page or on **Show**
+under **Needs you** opens the answer for that folder on that device. It starts with one sentence
+about what is going on and whether you have to do anything. Below it, **By reason** counts the files
+and their size per reason, the rare ones that need a look (errors, changes of the device's own,
+conflict copies) above the mass of transfers; a click on a reason shows only its files, and the
+search field narrows them by path. The files come grouped by directory (“prefix/drive_c/windows/
+system32/ – 577 files”); a group with something to look at is open, the others open on a click and
+show 50 files at a time. Each file shows why it is missing, the version on the device and the one on
+the server (date, size, who changed it last) and which one is newer. The first answer lists up to
+1,000 files, **Load more files** up to 5,000; the counts at the top always come from the server and
+cover all of them. The server asks the device itself; while it is offline, its agent is older or it
+does not answer, you see the server's view only, and the answer says so; for a device that is
+offline and last reported changes of its own, the answer says that instead of calling them
+downloads.
+
+| What it says | What is going on | To do |
+|---|---|---|
+| *being transferred*, *waiting to be transferred* | The file is on its way. | Nothing. |
+| *arrives once … is back online* | The device is offline; the server keeps the file for it. | Nothing. |
+| *the deletion … is still to come* | Deleted elsewhere, not yet on this device. | Nothing. |
+| *… has the file already* | The device just finished; the server hears of it shortly. | Nothing. |
+| *… has its own version of … and keeps it* | The device is set to **Receive only** and changed the file itself. It neither sends its version nor lets the server's overwrite it, so it stays below 100 % for good. | Decide which version counts (below). |
+| *Deleted on …* | The same for a file the device deleted. | Decide (below). |
+| *Only on …* | A file only this device has, in a folder it only receives. It does not count. | Nothing. |
+| *Excluded on … (pattern)* | An ignore pattern of the folder, or a program on the device ([Exclusions from other programs](reference.md#exclusions-from-other-programs)), keeps it out. | Nothing, if that is intended. |
+| *no permission*, *the disk is full*, *Error on …* | The device tried and failed. | Fix the cause on the device; then it carries on by itself. |
+
+**Conflict copies** on the device (`….sync-conflict-…`) are listed too, read-only.
+
+For changes of its own on a device that only receives, the answer offers two ways out, the
+recommended one first, each with what it does. Both act on the whole folder:
+
+- **Keep the version from …** sets the device to **Both** in this folder. Its version goes to every
+  device, and what it deleted is deleted on the others too; where versions differ, the newer one
+  wins and the other stays as a conflict copy. From then on, everything changed on that device goes
+  to the others too; set it back to Receive only later if you want. Recommended when the device's
+  versions are the newer ones and it deleted nothing.
+- **Use the server's version** replaces every change of the device's own in this folder with the
+  server's version, and removes files only the device has. Devices keep no versions (the server
+  does), and Syncthing deletes what it replaces, so Stellwerk first puts a copy of each changed or
+  added file into `.stversions` inside the folder on the device, under Syncthing's naming for
+  versions (`name~YYYYMMDD-HHMMSS.ext`, time in UTC). The confirming button names how many
+  changes it replaces (“Yes, replace all 2 changes of its own”). Needs the device online with a
+  current agent.
+
+**Example.** PAW Patrol World is set to Send only on the PC and Receive only on the Steam Deck. The
+deck saved the game on 13 Nov.; the PC's save is from 3 Nov. Its cell shows **own**, the folder *Own
+version*, and the answer reads: *Steam Deck has its own version of GameProgression.sav and keeps
+it*, with *Changed on Steam Deck (13.11.), newer than the version from PC (3.11.)*. To carry the
+deck's progress over, keep the deck's version; to throw it away, use the server's.
 
 ## Conflicts { #conflicts }
 

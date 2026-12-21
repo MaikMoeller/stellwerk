@@ -124,6 +124,12 @@ async fn serve(app: &App, device_id: &str, socket: &mut WebSocket, mut jobs: mps
                 Some(AgentMessage::Updated { id, result }) => {
                     pending.answer(id, result.map(|()| Answer::Updated));
                 }
+                Some(AgentMessage::OutOfSyncFiles { id, result }) => {
+                    pending.answer(id, result.map(Answer::OutOfSync));
+                }
+                Some(AgentMessage::Reverted { id, result }) => {
+                    pending.answer(id, result.map(Answer::Reverted));
+                }
                 Some(AgentMessage::Hello(_)) => {}
                 None => return,
             },

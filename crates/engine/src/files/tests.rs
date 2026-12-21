@@ -157,3 +157,41 @@ fn keeping_both_names_the_copy_after_its_device() {
         "already resolved"
     );
 }
+
+#[test]
+fn a_kept_copy_survives_when_the_file_is_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("Saved")).unwrap();
+    std::fs::write(dir.path().join("Saved/Game.sav"), "mine").unwrap();
+    let kept = keep_copy(dir.path(), "Saved/Game.sav", 0, &utc).unwrap();
+    assert_eq!(kept, ".stversions/Saved/Game~19700101-000000.sav");
+    // Syncthing removes the old file and renames the new one in its place.
+    std::fs::remove_file(dir.path().join("Saved/Game.sav")).unwrap();
+    std::fs::write(dir.path().join("Saved/Game.sav"), "theirs").unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join(&kept)).unwrap(),
+        "mine"
+    );
+    assert_eq!(
+        keep_copy(dir.path(), "Saved/Game.sav", 0, &utc).unwrap(),
+        ".stversions/Saved/Game~19700101-000001.sav"
+    );
+}
+
+#[test]
+fn a_kept_copy_stays_inside_the_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().join("folder");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(dir.path().join("outside.txt"), "fremd").unwrap();
+    for path in ["../outside.txt", "Saved/../../outside.txt"] {
+        assert!(keep_copy(&root, path, 0, &utc).is_err(), "{path}");
+    }
+    let escaped: Vec<_> = std::fs::read_dir(dir.path())
+        .unwrap()
+        .flatten()
+        .map(|e| e.file_name())
+        .collect();
+    assert_eq!(escaped.len(), 2, "{escaped:?}");
+    assert!(!root.join(".stversions").exists());
+}

@@ -12,6 +12,7 @@ import type {
   Share,
   WaitingDevice,
 } from "../api/types";
+import { UPDATE_BYTES, UPDATE_FILES } from "./why";
 
 // Demo data for `vite --mode demo`, the E2E tests and the screenshots. Times are relative to
 // `now`, so "offline for 3 days" stays true.
@@ -87,6 +88,42 @@ const folder = (
 /** An old folder, removed without its copy on the hub: the leftovers until a state names its own. */
 export const demoLeftovers: Leftover[] = [{ name: "games-7k2m9", bytes: 3_400_000_000 }];
 
+/** A handheld that only receives the game and saved it itself: it keeps its own, newer save. */
+const steamdeck = (now: number) =>
+  device(now, {
+    id: "steamdeck",
+    name: "steamdeck",
+    kind: "laptop",
+    os: "linux",
+    agentVersion: "0.1.18",
+    fingerprint: "5D0E-C4A1-77B2-9E36",
+  });
+
+const pawPatrolShares: Share[] = [
+  { folderId: "paw", deviceId: "workbench", mode: "sendOnly", path: "~/Games/PAW Patrol World" },
+  { folderId: "paw", deviceId: "steamdeck", mode: "receiveOnly", path: "~/Games/PAW Patrol World" },
+];
+
+const demoWaiting = (now: number): WaitingDevice[] => [
+  {
+    fingerprint: "9C41-07AB-E2D5-3F18",
+    name: "living-room-pc",
+    os: "windows",
+    syncthingId: "LIVINGR-SYNCTHING-ID",
+    since: now - 40,
+  },
+];
+
+const demoTokens = (now: number): ApiToken[] => [
+  {
+    id: "token-claude",
+    name: "Claude Code",
+    scope: "manage",
+    createdAt: now - 9 * DAY,
+    lastUsedAt: now - 2 * 3600,
+  },
+];
+
 export function demoState(now: number): DemoState {
   const devices = [
     device(now, {
@@ -119,6 +156,7 @@ export function demoState(now: number): DemoState {
       os: "macos",
       fingerprint: "11F0-8B3A-D27C-5409",
     }),
+    steamdeck(now),
   ];
   const folders = [
     folder(now, "projects", "Projects", "k3j9x-2mwqa", [
@@ -131,6 +169,7 @@ export function demoState(now: number): DemoState {
     folder(now, "documents", "Documents", "p8rte-4nq2c"),
     folder(now, "photos", "Photos", "b7wz4-hh3ke"),
     folder(now, "music", "Music", "m2xc9-q7tpa"),
+    folder(now, "paw", "PAW Patrol World", "g4m3s-paw01"),
   ];
   const shares: Share[] = [
     { folderId: "projects", deviceId: "workbench", mode: "sendReceive", path: "~/dev" },
@@ -159,6 +198,7 @@ export function demoState(now: number): DemoState {
       mode: "receiveOnly",
       path: "C:\\Users\\tristan\\Music",
     },
+    ...pawPatrolShares,
   ];
   const events: ActivityEvent[] = [
     {
@@ -218,24 +258,7 @@ export function demoState(now: number): DemoState {
     ],
     documents: [{ path: "Taxes/2025/Receipts.pdf", versions: [version(5 * DAY, 2_400_000)] }],
   };
-  const waiting: WaitingDevice[] = [
-    {
-      fingerprint: "9C41-07AB-E2D5-3F18",
-      name: "living-room-pc",
-      os: "windows",
-      syncthingId: "LIVINGR-SYNCTHING-ID",
-      since: now - 40,
-    },
-  ];
-  const tokens: ApiToken[] = [
-    {
-      id: "token-claude",
-      name: "Claude Code",
-      scope: "manage",
-      createdAt: now - 9 * DAY,
-      lastUsedAt: now - 2 * 3600,
-    },
-  ];
+  const [waiting, tokens] = [demoWaiting(now), demoTokens(now)];
   return { revision: 12, devices, folders, shares, events, conflicts, versions, waiting, tokens };
 }
 
@@ -266,6 +289,21 @@ export function demoLive(now: number): Live {
             needBytes: 115_000_000_000,
           }),
           music: folderView(9_880, 96_000_000_000),
+          paw: folderView(3_204, 8_700_000_000),
+        },
+      },
+      steamdeck: {
+        at: now,
+        canExplain: true,
+        folders: {
+          paw: folderView(3_204, 8_700_000_000, {
+            state: "syncing",
+            needFiles: UPDATE_FILES,
+            needBytes: UPDATE_BYTES,
+            needItems: UPDATE_FILES,
+            localChanges: 2,
+            localChangesOnHub: 1,
+          }),
         },
       },
       laptop: {
@@ -290,6 +328,7 @@ export function demoLive(now: number): Live {
         documents: folderView(3_912, 2_100_000_000),
         photos: folderView(61_004, 412_000_000_000),
         music: folderView(9_880, 96_000_000_000),
+        paw: folderView(3_204, 8_700_000_000),
       },
       completion: {
         projects: {
@@ -308,6 +347,15 @@ export function demoLive(now: number): Live {
           macbook: done,
         },
         music: { workbench: done, laptop: done },
+        // The hub counts the Steamdeck's own save as missing, besides the update on its way.
+        paw: {
+          workbench: done,
+          steamdeck: {
+            percent: 73.4,
+            needBytes: UPDATE_BYTES + 145_101,
+            needItems: UPDATE_FILES + 1,
+          },
+        },
       },
     },
     conflicts: {},

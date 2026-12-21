@@ -1,6 +1,6 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { ArrowDown, ArrowUp, ArrowUpDown, Check, Clock, Database } from "lucide-react";
+import { Check, Database } from "lucide-react";
 import { useState } from "react";
 import type { Device, Folder, Live, Overview } from "../api/types";
 import { api } from "../backend";
@@ -8,17 +8,12 @@ import { refresh } from "../backend/queries";
 import { errorMessage } from "../lib/errors";
 import { deviceStatus, nowSeconds } from "../lib/format";
 import { byCount } from "../lib/i18n";
-import { folderBadge, folderSize, holders, syncProgress } from "../lib/live";
+import { folderBadge, folderSize, holders } from "../lib/live";
 import {
-  type CellMode,
-  cellKey,
-  cellMode,
-  cellName,
   cycleCell,
   type Draft,
   type DraftPaths,
   draftChanges,
-  isWaiting,
   matrixDevices,
   modeLabel,
   newShares,
@@ -27,24 +22,11 @@ import {
 import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
 import { DeviceIcon, StatusDot } from "./device-icon";
+import { CELL_STYLE, MatrixCell, ModeIcon } from "./matrix-cell";
 import { NewSharePaths } from "./new-share-paths";
 import { Button } from "./ui/button";
 import { Badge, Card } from "./ui/card";
-
-const MODE_ICON = { sendReceive: ArrowUpDown, sendOnly: ArrowUp, receiveOnly: ArrowDown };
-
-const CELL_STYLE: Record<CellMode, string> = {
-  sendReceive: "border-primary bg-primary text-primary-foreground",
-  sendOnly: "border-secondary bg-secondary text-secondary-foreground",
-  receiveOnly: "border-border-strong bg-background text-foreground",
-  off: "border-dashed border-border-strong bg-transparent text-muted-foreground",
-};
-
-function ModeIcon({ mode }: { mode: CellMode }) {
-  if (mode === "off") return null;
-  const Icon = MODE_ICON[mode];
-  return <Icon className="size-3.5" strokeWidth={2.4} aria-hidden="true" />;
-}
+import { WhyDialog } from "./why-dialog";
 
 export function Legend() {
   return (
@@ -106,6 +88,7 @@ export function Matrix({ overview, live }: { overview: Overview; live: Live | un
     setToast("");
     setDraft(cycleCell(overview, draft, folderId, deviceId));
   };
+  const [asked, setAsked] = useState<{ folderId: string; deviceId: string }>();
 
   return (
     <Card aria-labelledby="matrix-title" className="overflow-hidden">
@@ -175,6 +158,7 @@ export function Matrix({ overview, live }: { overview: Overview; live: Live | un
                   devices={devices}
                   draft={draft}
                   onCycle={cycle}
+                  onWhy={(folderId, deviceId) => setAsked({ folderId, deviceId })}
                 />
               ))}
             </tbody>
@@ -185,7 +169,35 @@ export function Matrix({ overview, live }: { overview: Overview; live: Live | un
         <Database className="size-3.5" aria-hidden="true" />
         {m.matrix_footer()}
       </div>
+      <AskedWhy overview={overview} live={live} asked={asked} onClose={() => setAsked(undefined)} />
     </Card>
+  );
+}
+
+/** "Why not 100 %?" for the cell whose label was clicked, if any. */
+function AskedWhy({
+  overview,
+  live,
+  asked,
+  onClose,
+}: {
+  overview: Overview;
+  live: Live | undefined;
+  asked: { folderId: string; deviceId: string } | undefined;
+  onClose: () => void;
+}) {
+  const folder = overview.folders.find((f) => f.id === asked?.folderId);
+  const device = overview.devices.find((d) => d.id === asked?.deviceId);
+  if (!folder || !device) return null;
+  return (
+    <WhyDialog
+      folder={folder}
+      device={device}
+      devices={overview.devices}
+      live={live}
+      open
+      onOpenChange={(open) => !open && onClose()}
+    />
   );
 }
 
@@ -277,6 +289,7 @@ function FolderRow({
   devices,
   draft,
   onCycle,
+  onWhy,
 }: {
   overview: Overview;
   live: Live | undefined;
@@ -284,6 +297,7 @@ function FolderRow({
   devices: readonly Device[];
   draft: Draft;
   onCycle: (folderId: string, deviceId: string) => void;
+  onWhy: (folderId: string, deviceId: string) => void;
 }) {
   const holderCount = holders(overview, folder.id).length;
   const badge = folderBadge(overview, live, folder.id);
@@ -327,70 +341,9 @@ function FolderRow({
           device={device}
           draft={draft}
           onCycle={() => onCycle(folder.id, device.id)}
+          onWhy={() => onWhy(folder.id, device.id)}
         />
       ))}
     </tr>
-  );
-}
-
-/** One folder on one device: its mode, a ring when changed, progress or "waiting". */
-function MatrixCell({
-  overview,
-  live,
-  folder,
-  device,
-  draft,
-  onCycle,
-}: {
-  overview: Overview;
-  live: Live | undefined;
-  folder: Folder;
-  device: Device;
-  draft: Draft;
-  onCycle: () => void;
-}) {
-  const mode = cellMode(overview, draft, folder.id, device.id);
-  const changed = draft.has(cellKey(folder.id, device.id));
-  const waiting = !changed && mode !== "off" && isWaiting(device, overview.revision);
-  const percent = syncProgress(live, folder.id, device.id)?.percent ?? 100;
-  const progress =
-    !changed && !waiting && mode !== "off" && device.online && percent < 100
-      ? Math.floor(percent)
-      : undefined;
-  const badge =
-    progress !== undefined
-      ? m.matrix_progress({ percent: progress })
-      : waiting
-        ? m.matrix_waiting()
-        : undefined;
-  const label = cellName(folder.label, device.name, mode, badge);
-  return (
-    <td className="border-l border-muted p-2">
-      <button
-        type="button"
-        aria-label={label}
-        title={label}
-        onClick={onCycle}
-        className={cn(
-          "relative flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border text-[13px] font-medium transition-transform hover:-translate-y-px",
-          CELL_STYLE[mode],
-          changed && "ring-2 ring-info-accent ring-offset-2 ring-offset-background",
-        )}
-      >
-        <ModeIcon mode={mode} />
-        <span>{modeLabel(mode)}</span>{" "}
-        {progress !== undefined && (
-          <span className="absolute -top-2 -right-1.5 rounded-full border border-info-border bg-background px-1.5 text-[10px] font-medium text-info-foreground tabular-nums dark:text-info-accent">
-            {m.matrix_progress({ percent: progress })}
-          </span>
-        )}
-        {waiting && (
-          <span className="absolute -top-2 -right-1.5 inline-flex items-center gap-0.5 rounded-full border border-info-border bg-background px-1.5 text-[10px] font-medium text-info-foreground dark:text-info-accent">
-            <Clock className="size-2.5" strokeWidth={2.6} aria-hidden="true" />
-            {m.matrix_waiting()}
-          </span>
-        )}
-      </button>
-    </td>
   );
 }

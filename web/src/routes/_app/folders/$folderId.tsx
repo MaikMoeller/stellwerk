@@ -23,8 +23,10 @@ const tabLabel = (tab: Tab): string =>
   })[tab]();
 
 export const Route = createFileRoute("/_app/folders/$folderId")({
-  validateSearch: (search: Record<string, unknown>): { tab?: Tab } => ({
+  // `why`: the device whose reasons for not being at 100 % are open (from „Braucht dich“).
+  validateSearch: (search: Record<string, unknown>): { tab?: Tab; why?: string } => ({
     tab: TABS.find((t) => t === search.tab),
+    why: typeof search.why === "string" ? search.why : undefined,
   }),
   component: FolderPage,
 });
@@ -33,9 +35,11 @@ function FolderPage() {
   const { folderId } = Route.useParams();
   const { data: overview } = useQuery(overviewQuery);
   const { data: live } = useQuery(statusQuery);
-  const { tab = "devices" } = Route.useSearch();
+  const { tab = "devices", why } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const setTab = (next: Tab) => navigate({ search: { tab: next }, replace: true });
+  const setWhy = (deviceId: string | undefined) =>
+    navigate({ search: (current) => ({ ...current, why: deviceId }), replace: true });
   const folder = overview?.folders.find((f) => f.id === folderId);
 
   if (!overview) return null;
@@ -106,7 +110,14 @@ function FolderPage() {
         ))}
       </div>
       {tab === "devices" && (
-        <FolderDevices key={folder.id} overview={overview} live={live} folder={folder} />
+        <FolderDevices
+          key={folder.id}
+          overview={overview}
+          live={live}
+          folder={folder}
+          why={why}
+          onWhy={setWhy}
+        />
       )}
       {tab === "versions" && <VersionsList folderId={folder.id} />}
       {tab === "conflicts" &&

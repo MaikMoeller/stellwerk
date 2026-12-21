@@ -17,6 +17,7 @@ import {
   demoState,
 } from "./fixtures";
 import { demoDirectory } from "./folders";
+import { demoWhy } from "./why";
 
 /** How many status polls until the demo's "new device" shows up in the pairing dialog. */
 const POLLS_UNTIL_PAIRED = 2;
@@ -25,11 +26,48 @@ const POLLS_UNTIL_PAIRED = 2;
  * The API in memory: logged in, seeded from the fixtures. Online devices apply every new
  * revision at once, offline ones keep waiting, as with a real Zentrale.
  */
-/** Versionen und Prefixe der Ordner, nur lesend; `findFolder` wirft für einen unbekannten Ordner. */
+/**
+ * Why a cell is not at 100 %, and the Steamdeck giving up its own save: afterwards the demo
+ * answers without it, as a real device would once it has the server's version.
+ */
+const demoWhyApi = (current: () => DemoState): Pick<Api, "why" | "revert"> => {
+  const reverted = new Set<string>();
+  const share = (folderId: string, deviceId: string) => {
+    const found = current().shares.find((s) => s.folderId === folderId && s.deviceId === deviceId);
+    if (!found) throw new ApiError(404, "share not found");
+    return found;
+  };
+  return {
+    why: async (folderId, deviceId, limit) => {
+      const { mode } = share(folderId, deviceId);
+      const now = nowSeconds();
+      return demoWhy({
+        folderId,
+        deviceId,
+        mode,
+        online: current().devices.some((d) => d.id === deviceId && d.online),
+        missing: demoLive(now).hub.completion[folderId]?.[deviceId]?.needItems ?? 0,
+        reverted: reverted.has(`${folderId}/${deviceId}`),
+        now,
+        limit,
+      });
+    },
+    revert: async (folderId, deviceId) => {
+      if (share(folderId, deviceId).mode !== "receiveOnly") {
+        throw new ApiError(409, "only a device that only receives keeps changes of its own");
+      }
+      reverted.add(`${folderId}/${deviceId}`);
+      return [".stversions/GameProgression~20261213-214000.sav"];
+    },
+  };
+};
+
+/** Versionen, Prefixe und Gründe der Ordner; `findFolder` wirft für einen unbekannten Ordner. */
 const demoFolderFiles = (
   current: () => DemoState,
   findFolder: (id: string) => Folder,
-): Pick<Api, "versions" | "protonPrefixes" | "restoreVersion"> => ({
+): Pick<Api, "versions" | "protonPrefixes" | "restoreVersion" | "why" | "revert"> => ({
+  ...demoWhyApi(current),
   versions: async (folderId) => {
     findFolder(folderId);
     return structuredClone(current().versions[folderId] ?? []);

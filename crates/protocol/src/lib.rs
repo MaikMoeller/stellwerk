@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod ca;
 pub mod messages;
+pub mod out_of_sync;
 pub mod status;
 
 /// A Syncthing device ID in its canonical form (`XXXXXXX-XXXXXXX-…`).

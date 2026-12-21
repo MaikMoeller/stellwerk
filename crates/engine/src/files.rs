@@ -190,6 +190,26 @@ fn slashes(path: &Path) -> String {
 /// taken: `rename` would replace it.
 pub fn archive(root: &Path, path: &str, now: i64, offset: &Offset) -> Result<String> {
     let source = root.join(safe_relative(path)?);
+    let (target, archived) = version_target(root, path, now, offset)?;
+    std::fs::rename(&source, &target).map_err(io_at(&source))?;
+    Ok(archived)
+}
+
+/// Puts a copy of a file into `.stversions` like [`archive`], and leaves the file where it is:
+/// a hard link, which costs no space and keeps the content when Syncthing replaces the file;
+/// a copy where the file system has no links.
+pub fn keep_copy(root: &Path, path: &str, now: i64, offset: &Offset) -> Result<String> {
+    let source = root.join(safe_relative(path)?);
+    let (target, archived) = version_target(root, path, now, offset)?;
+    if std::fs::hard_link(&source, &target).is_err() {
+        std::fs::copy(&source, &target).map_err(io_at(&source))?;
+    }
+    Ok(archived)
+}
+
+/// Where a version of `path` made at `now` goes, its directory created: the absolute path
+/// and the one relative to the folder.
+fn version_target(root: &Path, path: &str, now: i64, offset: &Offset) -> Result<(PathBuf, String)> {
     let versions = root.join(VERSIONS_DIR);
     let tagged = (now..)
         .map(|at| tag_filename(path, &format_tag(at, offset)))
@@ -199,8 +219,7 @@ pub fn archive(root: &Path, path: &str, now: i64, offset: &Offset) -> Result<Str
     if let Some(parent) = target.parent() {
         std::fs::create_dir_all(parent).map_err(io_at(parent))?;
     }
-    std::fs::rename(&source, &target).map_err(io_at(&source))?;
-    Ok(format!("{VERSIONS_DIR}/{tagged}"))
+    Ok((target, format!("{VERSIONS_DIR}/{tagged}")))
 }
 
 /// Resolves a conflict copy in place; Syncthing then sends the result to every device.

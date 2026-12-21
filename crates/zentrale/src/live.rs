@@ -20,6 +20,8 @@ pub struct DeviceLive {
     pub at: i64,
     pub folders: Vec<FolderStatus>,
     pub can_update: bool,
+    /// The agent says why a folder is not complete and can revert local changes.
+    pub can_explain: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -64,6 +66,8 @@ pub struct DeviceLiveView {
     pub folders: BTreeMap<String, FolderView>,
     /// The agent can update itself from the UI.
     pub can_update: bool,
+    /// The agent can list why a folder is not complete and revert local changes.
+    pub can_explain: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
@@ -136,6 +140,7 @@ pub fn view(config: &Config, live: &Live, conflicts: &BTreeMap<String, Vec<Confl
                 at: device.at,
                 folders: folder_views(config, &device.folders),
                 can_update: device.can_update,
+                can_explain: device.can_explain,
             };
             (id.clone(), view)
         })
@@ -269,6 +274,7 @@ mod tests {
                             status("gone", SyncState::Idle),
                         ],
                         can_update: true,
+                        can_explain: false,
                     },
                 ),
                 ("removed".into(), DeviceLive::default()),

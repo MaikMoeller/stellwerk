@@ -82,12 +82,16 @@ field (`crates/protocol/src/messages.rs`).
 | Server → agent | `welcome` | the device's ID on the server |
 | Server → agent | `desiredState` | revision, peers (device IDs and addresses), folders with ID, label, mode, path, versioning, ignore patterns, peers |
 | Agent → server | `applied` | revision, per-folder errors |
-| Agent → server | `status` | per folder: state, total files and bytes and those still needed, errors; on change, at most about once per second |
+| Agent → server | `status` | per folder: state, total files and bytes and those still needed, errors; whether the agent can update itself and explain (`can_update`, `can_explain`); on change, at most about once per second |
 | Server → agent | `waiting` | LAN pairing: the agent is unknown and came without a code; the fingerprint of its key. The socket stays open until the UI decides |
 | Server → agent | `browse` | the folder picker: a request ID and a path (empty for the home directory) |
 | Agent → server | `listing` | the answer under the same ID: the directory, its parent, its subdirectories with name and path, the home directory and the file system roots; or why it could not be read |
 | Server → agent | `search` | a request ID, a start path (empty for the home directory) and a name to search for |
 | Agent → server | `matches` | the answer under the same ID: the start directory, the directories whose name contains every word of the search (shallower first, nothing below a match), and whether the search stopped early; or why it could not start |
+| Server → agent | `outOfSync` | only to agents that report `can_explain`: a request ID, a folder, the paths the hub counts as missing there and a limit |
+| Agent → server | `outOfSyncFiles` | the answer under the same ID: per file the local and the global version (size, time, who made it, deleted), whether it is a local change, ignored, needed or being transferred; the files that failed with Syncthing's message; the conflict copies in the folder on disk; whether the list was cut; or why it failed |
+| Server → agent | `revert` | only to agents that report `can_explain`: a request ID and a folder that the device only receives |
+| Agent → server | `reverted` | the answer under the same ID: where the agent put a copy of each file it gave up; or why it failed |
 | Server → agent | `rejected` | why; the socket closes |
 
 The desired state is always complete, never a diff: an agent that was offline for three days
@@ -177,6 +181,8 @@ and a request with a token gets `403` there. A new password revokes every token.
 | `POST /api/waiting/{fingerprint}/approve`, `…/reject` | decide on a device waiting in the LAN | |
 | `GET /api/folders/{id}/conflicts/content`, `POST …/conflicts/resolve` | both sides of a conflict, resolve it | |
 | `GET /api/folders/{id}/versions`, `POST …/versions/restore` | versions on the hub, restore one | |
+| `GET /api/folders/{id}/devices/{device}/why?limit=` | why the folder is not at 100 % on the device: per file a reason, both versions and which is newer; the device's conflict copies (see [Why not 100 %](#why-not-100)) | R |
+| `POST /api/folders/{id}/devices/{device}/revert` | the device gives up its own changes in a folder it only receives | |
 | `GET /api/folders/{id}/proton-prefixes` | Proton prefixes in the folder on the hub, for the ignore template ([User guide](user-guide.md#settings-rename-ignore-patterns-remove)) | R |
 | `GET /api/events` | activity log | R |
 | `GET /api/status` | live status of devices and hub | R |
@@ -349,6 +355,40 @@ every device (`crates/engine/src/files.rs`, `crates/zentrale/src/files.rs`).
   `GET /rest/folder/versions` and restores one with `POST /rest/folder/versions`, which archives
   the current file first.
 
+## Why not 100 % { #why-not-100 }
+
+A device below 100 % has reasons only the device itself fully knows. `GET /api/folders/{id}/
+devices/{device}/why` asks the hub for what it counts as missing there (`/rest/db/remoteneed`) and,
+when the device is online and its agent reports `can_explain`, the agent for its side
+(`outOfSync`). The agent (`engine::out_of_sync::collect`) reads Syncthing's need list
+(`/rest/db/need`: running and queued transfers first, each with its global version), the local
+changes of a folder it only receives (`/rest/db/localchanged`), the failed files
+(`/rest/folder/errors`) and the conflict copies on disk, and looks up both versions of a local
+change or of a path only the hub named with `/rest/db/file` (at most 500 of them; beyond that the
+answer is marked as cut). Local changes
+come first, so they are never cut off by the mass of a large transfer; at most 5,000 files per
+answer (`protocol::out_of_sync::MAX_FILES`).
+
+`crates/zentrale/src/why.rs` turns both into one reason per file, a pure function with unit tests:
+transferring, waiting, deletion pending, just finished, kept local (changed on a device that only
+receives and counted as missing by the others, lib/model/folder_recvonly.go; see [Live
+status](#live-status-und-aktivitat)), deleted locally, only on the device, ignored, failed (no
+permission, no space, other). It compares the modification times, as Syncthing does when it settles
+a conflict (lib/protocol/bep_fileinfo.go, `WinsConflict`), and maps short device IDs to devices or
+the server. Without the agent's answer the reasons rest on the hub's view.
+
+**Revert** (`POST …/revert`, agent message `revert`): Syncthing's `POST /rest/db/revert` resets the
+versions of the local changes so the next pull replaces them, and deletes files only the device has
+(lib/model/folder_recvonly.go, `revert`). It creates no conflict copies, and devices run without
+versioning, so Syncthing deletes what it replaces (lib/model/folder_sendrecv.go,
+`deleteItemOnDisk`). The agent therefore first hard-links, or copies where the file system has no
+links, every changed or added file into `.stversions` under Syncthing's version name
+(`engine::files::keep_copy`), all pages of `/rest/db/localchanged`, and reverts only when every
+copy succeeded; Syncthing never syncs that directory. Setting the device to **Both**
+instead sends its versions, and a conflict goes to the newer one, the other becoming a conflict
+copy; both ways are tested against the pinned Syncthing in `crates/engine/tests/out_of_sync.rs`
+and end to end in `crates/zentrale/tests/why.rs`.
+
 ## Agent { #agent }
 
 `stellwerk-agent run` loads `agent.json`, starts its Syncthing (on first start it downloads the
@@ -429,7 +469,8 @@ stop before it removes `status.json`.
 | `reconcile` | pure function: actual configuration + desired state → list of API calls |
 | `apply` | runs those calls; the only side effects of reconciling |
 | `monitor` | event stream, folder status, completion of other devices, incoming changes |
-| `files` | conflict copies and versions in a folder on disk: find, parse, resolve, archive |
+| `files` | conflict copies and versions in a folder on disk: find, parse, resolve, archive, keep a copy |
+| `out_of_sync` | the files that keep a folder from being complete on this device; revert after keeping a copy of each local change |
 
 ### Reconciler { #reconciler }
 
