@@ -1,7 +1,7 @@
-//! Das Tray-Icon, im Code gezeichnet: das abgerundete Quadrat des Logos (`docs/assets/icon.svg`),
-//! gefüllt in der Farbe des Zustands, mit einem weißen Zeichen darin; beim Synchronisieren sind
-//! es die beiden Pfeile des Logos. Als Pixmaps im Protokoll übertragen, so kommt das Icon mit dem
-//! Programm, und ein Update, das nur das Programm ersetzt, hält es richtig.
+//! Das Tray-Icon, im Code gezeichnet: ein abgerundetes Quadrat in der Farbe des Zustands mit einem
+//! weißen Ordner darin. Der Ordner sagt, welches Programm es ist: Spielstand trägt dasselbe Quadrat
+//! in denselben Farben, aber mit einem Gamepad. Als Pixmaps im Protokoll übertragen, so kommt das
+//! Icon mit dem Programm, und ein Update, das nur das Programm ersetzt, hält es richtig.
 
 use std::sync::OnceLock;
 
@@ -15,9 +15,6 @@ pub type Pixmap = (i32, i32, Vec<u8>);
 const SIZES: [u32; 5] = [16, 22, 32, 48, 64];
 /// Abtastpunkte je Pixel und Achse, für glatte Kanten.
 const SAMPLES: u32 = 4;
-/// Der Eckradius des Logos in seinem 32×32-Kasten.
-const RADIUS: f32 = 7.0;
-const STROKE: f32 = 3.0;
 
 const LOOKS: [Look; 5] = [
     Look::Problem,
@@ -29,43 +26,56 @@ const LOOKS: [Look; 5] = [
 
 type Point = (f32, f32);
 
-/// Ein Kreisbogen um `center` von `from` bis `to` (Grad, im Uhrzeigersinn wie in SVG), als Linie.
-fn arc(center: Point, radius: f32, from: f32, to: f32) -> Vec<Point> {
-    (0..=12)
-        .map(|i| (from + (to - from) * i as f32 / 12.0).to_radians())
-        .map(|angle| {
-            (
-                center.0 + radius * angle.cos(),
-                center.1 + radius * angle.sin(),
-            )
-        })
-        .collect()
+/// Ein Rechteck von `(links, oben)` bis `(rechts, unten)` mit dem Eckradius `radius`.
+struct Rounded {
+    from: Point,
+    to: Point,
+    radius: f32,
 }
 
-/// Die Pfeile des Logos, um 4 verschoben wie dort: `M21 12a9 9 0 0 1-15.5 6.3L3 16`,
-/// `M3 21v-5h5`, `M3 12a9 9 0 0 1 15.5-6.3L21 8`, `M21 3v5h-5`. Die Bögen enden bei 136° und
-/// 316°, wo die Pfade sie zu den Spitzen weiterführen.
-fn arrows() -> Vec<Vec<Point>> {
-    let center = (16.0, 16.0);
-    let lower = [arc(center, 9.0, 0.0, 136.0), vec![(7.0, 20.0)]].concat();
-    let upper = [arc(center, 9.0, 180.0, 316.0), vec![(25.0, 12.0)]].concat();
-    vec![
-        lower,
-        vec![(7.0, 25.0), (7.0, 20.0), (12.0, 20.0)],
-        upper,
-        vec![(25.0, 7.0), (25.0, 12.0), (20.0, 12.0)],
-    ]
-}
-
-/// Das Zeichen im Quadrat, als Striche (Linienzüge); ein Strich aus einem Punkt ist ein Punkt.
-fn sign(look: Look) -> Vec<Vec<Point>> {
-    match look {
-        Look::InSync => vec![vec![(9.5, 16.5), (14.0, 21.0), (22.5, 12.0)]],
-        Look::Syncing => arrows(),
-        Look::Offline => vec![vec![(10.0, 16.0), (22.0, 16.0)]],
-        Look::Waiting => vec![vec![(9.5, 16.0)], vec![(16.0, 16.0)], vec![(22.5, 16.0)]],
-        Look::Problem => vec![vec![(16.0, 8.5), (16.0, 18.0)], vec![(16.0, 23.0)]],
+impl Rounded {
+    fn contains(&self, (x, y): Point) -> bool {
+        let nearest = |v: f32, lo: f32, hi: f32| v.clamp(lo + self.radius, hi - self.radius);
+        let (dx, dy) = (
+            x - nearest(x, self.from.0, self.to.0),
+            y - nearest(y, self.from.1, self.to.1),
+        );
+        (self.from.0..=self.to.0).contains(&x)
+            && (self.from.1..=self.to.1).contains(&y)
+            && dx * dx + dy * dy <= self.radius * self.radius
     }
+}
+
+/// Das Quadrat, 1,5 vom Rand des 32×32-Kastens eingerückt wie bei Spielstand, damit beide Icons in
+/// der Leiste gleich groß sind.
+const BADGE: Rounded = Rounded {
+    from: (1.5, 1.5),
+    to: (30.5, 30.5),
+    radius: 7.0,
+};
+
+/// Der Ordner: `M6.5 10.5a2 2 0 0 1 2-2h4.6l2.2 2.4h8.2a2 2 0 0 1 2 2v9.6a2 2 0 0 1-2 2H8.5a2 2 0
+/// 0 1-2-2z`, als Körper, Reiter und die Schräge vom Reiter zum Körper.
+fn in_folder(point: Point) -> bool {
+    const BODY: Rounded = Rounded {
+        from: (6.5, 10.9),
+        to: (25.5, 24.5),
+        radius: 2.0,
+    };
+    // Reicht bis zum Boden des Körpers, damit die linke Kante wie im Pfad gerade durchläuft und
+    // zwischen Reiter und Körper keine Kerbe bleibt.
+    const TAB: Rounded = Rounded {
+        from: (6.5, 8.5),
+        to: (12.5, 24.5),
+        radius: 2.0,
+    };
+    BODY.contains(point) || TAB.contains(point) || in_slope(point)
+}
+
+/// Die Schräge des Reiters: das Viereck (10,5|8,5), (13,1|8,5), (15,3|10,9), (10,5|10,9).
+fn in_slope((x, y): Point) -> bool {
+    let on_left_of_slant = (x - 13.1) * (10.9 - 8.5) - (y - 8.5) * (15.3 - 13.1) <= 0.0;
+    (10.5..=15.3).contains(&x) && (8.5..=10.9).contains(&y) && on_left_of_slant
 }
 
 /// Die Füllung, in den 600er-Tönen von Tailwind wie in der Oberfläche: grün synchron, blau beim
@@ -80,53 +90,26 @@ fn colour(look: Look) -> [u8; 3] {
     }
 }
 
-/// Ob `(x, y)` im abgerundeten Quadrat liegt, das den 32×32-Kasten füllt.
-fn inside((x, y): Point) -> bool {
-    let nearest = |v: f32| v.clamp(RADIUS, 32.0 - RADIUS);
-    let (dx, dy) = (x - nearest(x), y - nearest(y));
-    (0.0..=32.0).contains(&x) && (0.0..=32.0).contains(&y) && dx * dx + dy * dy <= RADIUS * RADIUS
-}
-
-fn distance_to_segment((px, py): Point, (ax, ay): Point, (bx, by): Point) -> f32 {
-    let (dx, dy) = (bx - ax, by - ay);
-    let length = dx * dx + dy * dy;
-    let t = if length == 0.0 {
-        0.0
-    } else {
-        (((px - ax) * dx + (py - ay) * dy) / length).clamp(0.0, 1.0)
-    };
-    let (cx, cy) = (ax + t * dx, ay + t * dy);
-    ((px - cx).powi(2) + (py - cy).powi(2)).sqrt()
-}
-
-fn on_stroke(strokes: &[Vec<Point>], point: Point) -> bool {
-    strokes.iter().any(|line| {
-        line.iter()
-            .zip(line.iter().skip(1).chain(line.last()))
-            .any(|(&a, &b)| distance_to_segment(point, a, b) <= STROKE / 2.0)
-    })
-}
-
-/// Ein Pixel: wie viele seiner Abtastpunkte im Quadrat und wie viele davon auf dem Zeichen liegen.
-fn coverage(strokes: &[Vec<Point>], (px, py): (u32, u32), scale: f32) -> (u32, u32) {
+/// Ein Pixel: wie viele seiner Abtastpunkte im Quadrat und wie viele davon im Ordner liegen.
+fn coverage((px, py): (u32, u32), scale: f32) -> (u32, u32) {
     let offset =
         |pixel: u32, sample: u32| (pixel as f32 + (sample as f32 + 0.5) / SAMPLES as f32) * scale;
     (0..SAMPLES * SAMPLES)
         .map(|i| (offset(px, i % SAMPLES), offset(py, i / SAMPLES)))
-        .filter(|&point| inside(point))
+        .filter(|&point| BADGE.contains(point))
         .fold((0, 0), |(fill, white), point| {
-            (fill + 1, white + u32::from(on_stroke(strokes, point)))
+            (fill + 1, white + u32::from(in_folder(point)))
         })
 }
 
 /// Zeichnet einen Zustand in einer Größe.
 pub fn render(look: Look, size: u32) -> Pixmap {
-    let (strokes, [r, g, b]) = (sign(look), colour(look));
+    let [r, g, b] = colour(look);
     let scale = 32.0 / size as f32;
     let data = (0..size * size)
         .flat_map(|i| {
-            let (fill, white) = coverage(&strokes, (i % size, i / size), scale);
-            // Gerades (nicht vormultipliziertes) Alpha; das Zeichen mischt von der Füllung zu Weiß.
+            let (fill, white) = coverage((i % size, i / size), scale);
+            // Gerades (nicht vormultipliziertes) Alpha; der Ordner mischt von der Füllung zu Weiß.
             let mix = |c: u8| ((c as u32 * (fill - white) + 255 * white) / fill.max(1)) as u8;
             let alpha = (fill * 255 / (SAMPLES * SAMPLES)) as u8;
             [alpha, mix(r), mix(g), mix(b)]
@@ -171,24 +154,38 @@ mod tests {
     }
 
     #[test]
-    fn the_corners_are_transparent_and_the_square_is_filled_in_the_state_colour() {
+    fn a_square_in_the_state_colour_with_room_to_the_edge() {
         let drawn = render(Look::Problem, 32);
+        // Die Ecken sind rund, und am Rand des Kastens bleibt Luft.
         assert_eq!(pixel(&drawn, 0, 0)[0], 0);
         assert_eq!(pixel(&drawn, 31, 31)[0], 0);
-        // Mitten an der Kante, wo keine Ecke rundet.
-        assert_eq!(pixel(&drawn, 0, 16), [255, 0xdc, 0x26, 0x26]);
-        // Links vom Ausrufezeichen.
-        assert_eq!(pixel(&drawn, 8, 12), [255, 0xdc, 0x26, 0x26]);
-        // Auf dem Ausrufezeichen.
-        assert_eq!(pixel(&drawn, 15, 12), [255, 255, 255, 255]);
+        assert_eq!(pixel(&drawn, 0, 16)[0], 0);
+        // Gleich daneben, links vom Ordner, ist das Quadrat gefüllt.
+        assert_eq!(pixel(&drawn, 3, 16), [255, 0xdc, 0x26, 0x26]);
     }
 
     #[test]
-    fn syncing_shows_the_arrows_of_the_logo() {
-        let drawn = render(Look::Syncing, 32);
-        // Auf dem oberen Bogen (Mitte 16/16, Radius 9, bei 270°) und in der leeren Mitte.
-        assert_eq!(pixel(&drawn, 15, 7), [255, 255, 255, 255]);
-        assert_eq!(pixel(&drawn, 15, 15), [255, 0x25, 0x63, 0xeb]);
+    fn every_state_shows_the_folder() {
+        for look in LOOKS {
+            let drawn = render(look, 32);
+            let [r, g, b] = colour(look);
+            // Im Körper des Ordners, im Reiter und rechts über dem Reiter, wo der Körper erst beginnt.
+            assert_eq!(pixel(&drawn, 15, 17), [255, 255, 255, 255], "{look:?}");
+            assert_eq!(pixel(&drawn, 8, 9), [255, 255, 255, 255], "{look:?}");
+            assert_eq!(pixel(&drawn, 20, 8), [255, r, g, b], "{look:?}");
+        }
+    }
+
+    /// Der Pfad hat links eine gerade Kante von y=10,5 bis 22,5 (nur oben und unten gerundet);
+    /// zwischen Reiter und Körper darf keine Kerbe sein.
+    #[test]
+    fn the_left_edge_of_the_folder_is_straight() {
+        for y in [11.2_f32, 11.7, 12.2] {
+            assert!(in_folder((6.7, y)), "Kerbe bei (6,7|{y})");
+        }
+        // Bei 64 px deckt Pixel 13 den Streifen x 6,5..7 ab, im Pfad zur Hälfte weiß.
+        let drawn = render(Look::Problem, 64);
+        assert_eq!(pixel(&drawn, 13, 23), pixel(&drawn, 13, 30));
     }
 
     #[test]

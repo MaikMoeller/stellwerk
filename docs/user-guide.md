@@ -339,15 +339,15 @@ An assistant can see conflict copies in `list_folders`, but not resolve them.
 ### The tray icon on Linux { #tray-icon }
 
 On Linux the agent shows an icon in the panel's tray (system tray, notification area): a rounded
-square in the color of its state.
+square in the color of its state with a white folder in it.
 
 | Icon | |
 |---|---|
-| green with a check | connected to the server, every folder in sync |
-| blue with the two arrows | connected, a folder is syncing or still has files to fetch |
-| grey with a dash | not connected yet, or the server is not reachable and the agent keeps trying |
-| orange with three dots | the device waits for approval on the server; the tooltip shows its fingerprint |
-| red with `!` | the server turned the agent away, a folder has an error or files that failed to sync, or applying the configuration failed |
+| green | connected to the server, every folder in sync |
+| blue | connected, a folder is syncing or still has files to fetch |
+| grey | not connected yet, or the server is not reachable and the agent keeps trying |
+| orange | the device waits for approval on the server; the tooltip shows its fingerprint |
+| red | the server turned the agent away, a folder has an error or files that failed to sync, or applying the configuration failed |
 
 An orange or red icon asks the panel for attention; the tooltip says which folder and why. The
 menu opens the server's web UI, lists each error and each folder with its state, and shows the
