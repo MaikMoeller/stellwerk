@@ -9,7 +9,8 @@ import { CopyableCode } from "../../components/copyable-code";
 import { PageHeader } from "../../components/layout";
 import { Button } from "../../components/ui/button";
 import { Badge, Card } from "../../components/ui/card";
-import { Field, Input, Select } from "../../components/ui/input";
+import { Field, Input } from "../../components/ui/input";
+import { Select } from "../../components/ui/select";
 import { errorMessage } from "../../lib/errors";
 import { nowSeconds } from "../../lib/format";
 import { claudeCommand, scopeLabel, TOKEN_SCOPES, tokenUsage } from "../../lib/tokens";
@@ -83,14 +84,9 @@ function NewToken({ onCreated }: { onCreated: (token: CreatedToken) => void }) {
               <Select
                 id={id}
                 value={scope}
-                onChange={(e) => setScope(e.target.value as TokenScope)}
-              >
-                {TOKEN_SCOPES.map((s) => (
-                  <option key={s} value={s}>
-                    {scopeLabel(s)}
-                  </option>
-                ))}
-              </Select>
+                onValueChange={setScope}
+                options={TOKEN_SCOPES.map((s) => ({ value: s, label: scopeLabel(s) }))}
+              />
             )}
           </Field>
         </div>

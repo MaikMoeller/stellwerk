@@ -9,7 +9,8 @@ import { keepChoices, keepDays, keepWarning, versioningFor } from "../lib/versio
 import { m } from "../paraglide/messages.js";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
-import { Field, Select } from "./ui/input";
+import { Field } from "./ui/input";
+import { Select } from "./ui/select";
 
 /** „Aus“, „30 Tage“, „1 Jahr“: volle Jahre in Jahren, alles andere in Tagen. */
 export function keepLabel(days: number): string {
@@ -60,15 +61,13 @@ export function FolderVersioning({ folder }: { folder: Folder }) {
             <Select
               id={id}
               className="max-w-48"
-              value={days}
-              onChange={(e) => setDays(Number(e.target.value))}
-            >
-              {keepChoices(current).map((choice) => (
-                <option key={choice} value={choice}>
-                  {keepLabel(choice)}
-                </option>
-              ))}
-            </Select>
+              value={String(days)}
+              onValueChange={(choice) => setDays(Number(choice))}
+              options={keepChoices(current).map((choice) => ({
+                value: String(choice),
+                label: keepLabel(choice),
+              }))}
+            />
             <Button
               variant="outline"
               disabled={days === current || save.isPending}

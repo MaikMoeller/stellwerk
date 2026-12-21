@@ -1,0 +1,43 @@
+import { describe, expect, it } from "vitest";
+import type { Device, Folder, Overview } from "../api/types";
+import { demoLive, demoState } from "../demo/fixtures";
+import { cellState, explainable } from "./cell";
+import { cellKey, type Draft } from "./matrix";
+
+// The demo: Photos arrives on workbench, which only receives it (72.4 %), office-pc is offline behind revision 12, the
+// Steamdeck only receives PAW Patrol World.
+const NOW = 1_800_000_000;
+const state = demoState(NOW);
+const overview = state as unknown as Overview;
+const live = demoLive(NOW);
+const device = (id: string) => state.devices.find((d) => d.id === id) as Device;
+const folder = (id: string) => state.folders.find((f) => f.id === id) as Folder;
+const cell = (folderId: string, deviceId: string, draft: Draft = new Map()) =>
+  cellState(overview, live, draft, folder(folderId), device(deviceId));
+
+describe("cellState", () => {
+  it("floors the progress of a device that is online", () => {
+    const photos = cell("photos", "workbench");
+    expect(photos).toMatchObject({ mode: "receiveOnly", progress: 72, badge: "72 %" });
+    expect(explainable(photos)).toBe(true);
+  });
+
+  it("says an offline device behind the revision waits, with nothing to explain", () => {
+    const office = cell("projects", "office");
+    expect(office).toMatchObject({ waiting: true, progress: undefined, badge: "wartet" });
+    expect(explainable(office)).toBe(false);
+  });
+
+  it("shows a changed cell as changed, without a label", () => {
+    const draft = new Map([[cellKey("photos", "workbench"), "off" as const]]);
+    expect(cell("photos", "workbench", draft)).toMatchObject({
+      mode: "off",
+      changed: true,
+      badge: undefined,
+    });
+  });
+
+  it("has nothing to say about a folder that is not on the device", () => {
+    expect(cell("music", "macbook")).toMatchObject({ mode: "off", badge: undefined, own: false });
+  });
+});

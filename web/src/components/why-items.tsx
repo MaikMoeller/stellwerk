@@ -177,7 +177,7 @@ function GroupRow({ group, open, context }: { group: Group; open: boolean; conte
           <button
             type="button"
             onClick={() => setShown(shown + PAGE)}
-            className="mb-2 ml-6 cursor-pointer text-xs font-medium underline underline-offset-2"
+            className="mb-2 ml-6 min-h-6 cursor-pointer text-xs font-medium underline underline-offset-2 pointer-coarse:min-h-11"
           >
             {m.why_more_in_group({ count: formatCount(Math.min(rest, PAGE)) })}
           </button>
@@ -323,7 +323,7 @@ export function WhyItems({
         <button
           type="button"
           onClick={onMore}
-          className="cursor-pointer self-start text-sm font-medium underline underline-offset-2"
+          className="min-h-6 cursor-pointer self-start text-sm font-medium underline underline-offset-2 pointer-coarse:min-h-11"
         >
           {m.why_load_more()}
         </button>

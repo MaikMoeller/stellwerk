@@ -53,7 +53,7 @@ export function VersionsList({ folderId }: { folderId: string }) {
           placeholder={m.versions_search()}
           value={search}
           onChange={(e) => setSearch(e.target.value)}
-          className="h-9 w-full rounded-md border border-border bg-background pr-3 pl-9"
+          className="h-9 w-full rounded-md border border-border bg-background pr-3 pl-9 pointer-coarse:h-11 pointer-coarse:text-base"
         />
       </label>
       {restored && (

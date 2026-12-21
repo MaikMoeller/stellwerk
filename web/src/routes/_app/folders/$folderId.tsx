@@ -85,8 +85,9 @@ function FolderPage() {
       <div
         role="tablist"
         aria-label={m.folder_tabs()}
-        // Scrolls sideways on a phone; the line is a shadow, so no tab hangs out of the box.
-        className="flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--border)]"
+        // Scrolls sideways on a narrow phone, where the fading edge says so; the line is a
+        // shadow, so no tab hangs out of the box.
+        className="flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--border)] max-[400px]:mask-r-from-85%"
       >
         {TABS.map((t) => (
           <button
@@ -95,8 +96,14 @@ function FolderPage() {
             role="tab"
             aria-selected={tab === t}
             onClick={() => setTab(t)}
+            // The chosen tab in view, also when the link led to one off the edge.
+            ref={
+              tab === t
+                ? (el) => el?.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+                : undefined
+            }
             className={cn(
-              "h-10 shrink-0 cursor-pointer border-b-2 px-3 text-sm whitespace-nowrap",
+              "h-11 shrink-0 cursor-pointer border-b-2 px-2.5 text-sm whitespace-nowrap sm:px-3",
               tab === t ? "border-primary font-medium" : "border-transparent text-muted-foreground",
             )}
           >

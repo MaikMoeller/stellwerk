@@ -20,7 +20,7 @@ export function DialogContent({
       <Primitive.Overlay className="fixed inset-0 z-40 bg-black/40" />
       <Primitive.Content
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 flex max-h-[calc(100vh-32px)] w-[calc(100vw-32px)] max-w-xl -translate-x-1/2 -translate-y-1/2 flex-col gap-5 overflow-y-auto rounded-xl border border-border bg-background p-6 shadow-xl",
+          "fixed top-1/2 left-1/2 z-50 flex overscroll-contain max-h-[calc(100dvh-32px)] w-[calc(100vw-32px)] max-w-xl -translate-x-1/2 -translate-y-1/2 flex-col gap-5 overflow-y-auto rounded-xl border border-border bg-background p-6 shadow-xl",
           className,
         )}
         {...props}
@@ -37,7 +37,7 @@ export function DialogContent({
             )}
           </div>
           <Primitive.Close
-            className="-mt-1 -mr-2 grid size-9 cursor-pointer place-items-center rounded-md hover:bg-muted"
+            className="-mt-1 -mr-2 grid size-9 shrink-0 cursor-pointer place-items-center rounded-md hover:bg-muted pointer-coarse:size-11"
             aria-label={m.dialog_close()}
           >
             <X className="size-4" />

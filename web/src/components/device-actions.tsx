@@ -34,7 +34,7 @@ export function DeviceActions({ device }: { device: Device }) {
 
   const error = update.error ?? remove.error;
   const item =
-    "flex h-9 cursor-pointer items-center rounded px-2.5 text-sm outline-none data-[highlighted]:bg-muted";
+    "flex h-9 cursor-pointer items-center rounded px-2.5 text-sm outline-none pointer-coarse:h-11 data-[highlighted]:bg-muted";
   return (
     <div className="flex flex-col items-end gap-1">
       <DropdownMenu.Root>
@@ -50,6 +50,7 @@ export function DeviceActions({ device }: { device: Device }) {
         <DropdownMenu.Portal>
           <DropdownMenu.Content
             align="end"
+            collisionPadding={8}
             className="z-50 min-w-44 rounded-md border border-border bg-background p-1 shadow-lg"
           >
             <DropdownMenu.Item className={item} onSelect={rename}>

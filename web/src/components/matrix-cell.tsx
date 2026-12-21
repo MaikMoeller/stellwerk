@@ -1,17 +1,8 @@
 import { ArrowDown, ArrowUp, ArrowUpDown, Clock } from "lucide-react";
 import type { Device, Folder, Live, Overview } from "../api/types";
-import { keepsOwn, syncProgress } from "../lib/live";
-import {
-  type CellMode,
-  cellKey,
-  cellMode,
-  cellName,
-  type Draft,
-  isWaiting,
-  modeLabel,
-} from "../lib/matrix";
+import { cellState, explainable } from "../lib/cell";
+import { type CellMode, cellName, type Draft, modeLabel } from "../lib/matrix";
 import { cn } from "../lib/utils";
-import { hasReason } from "../lib/why";
 import { m } from "../paraglide/messages.js";
 
 // One cell of the matrix: the mode as a button that cycles it, and a label on top that opens
@@ -54,29 +45,8 @@ export function MatrixCell({
   onCycle: () => void;
   onWhy: () => void;
 }) {
-  const mode = cellMode(overview, draft, folder.id, device.id);
-  const changed = draft.has(cellKey(folder.id, device.id));
-  const waiting = !changed && mode !== "off" && isWaiting(device, overview.revision);
-  const done = syncProgress(live, folder.id, device.id);
-  const percent = done?.percent ?? 100;
-  const settled = !changed && !waiting && mode !== "off" && device.online;
-  const progress = settled && percent < 100 ? Math.floor(percent) : undefined;
-  // Changes of its own stay until someone decides, so they show while the device is offline
-  // too, as it last reported them.
-  const own =
-    progress === undefined &&
-    !changed &&
-    !waiting &&
-    mode !== "off" &&
-    (keepsOwn(live, folder.id, device.id) || (settled && hasReason(100, done?.localChanges ?? 0)));
-  const badge =
-    progress !== undefined
-      ? m.matrix_progress({ percent: progress })
-      : own
-        ? m.matrix_local_changes()
-        : waiting
-          ? m.matrix_waiting()
-          : undefined;
+  const state = cellState(overview, live, draft, folder, device);
+  const { mode, changed, waiting, badge } = state;
   const label = cellName(folder.label, device.name, mode, badge);
   return (
     <td className="border-l border-muted p-2">
@@ -87,7 +57,7 @@ export function MatrixCell({
           title={label}
           onClick={onCycle}
           className={cn(
-            "flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border text-[13px] font-medium transition-transform hover:-translate-y-px",
+            "flex h-9 w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border text-[13px] font-medium transition-transform hover:-translate-y-px pointer-coarse:h-11 motion-reduce:transition-none motion-reduce:hover:translate-y-0",
             CELL_STYLE[mode],
             changed && "ring-2 ring-info-accent ring-offset-2 ring-offset-background",
           )}
@@ -95,7 +65,7 @@ export function MatrixCell({
           <ModeIcon mode={mode} />
           <span>{modeLabel(mode)}</span>
         </button>
-        {(progress !== undefined || own) && (
+        {explainable(state) && (
           <button
             type="button"
             onClick={onWhy}
@@ -107,8 +77,9 @@ export function MatrixCell({
             title={m.why_open({ folder: folder.label, device: device.name })}
             className={cn(
               BADGE,
-              "cursor-pointer hover:bg-info",
-              keepsOwn(live, folder.id, device.id) &&
+              // A finger needs more than the small label: the hit area reaches past it.
+              "cursor-pointer after:absolute after:-inset-x-1 after:-inset-y-3 hover:bg-info",
+              state.keeps &&
                 "border-warn-border bg-warn text-warn-foreground hover:bg-warn/70 dark:text-warn-foreground",
             )}
           >

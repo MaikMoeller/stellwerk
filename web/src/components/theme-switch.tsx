@@ -27,7 +27,7 @@ export function ThemeSwitch() {
         <label
           key={option}
           className={cn(
-            "flex h-8 flex-1 cursor-pointer items-center justify-center gap-1.5 rounded text-xs text-muted-foreground hover:text-foreground has-focus-visible:outline-2 has-focus-visible:outline-primary",
+            "flex h-8 flex-1 cursor-pointer pointer-coarse:h-11 items-center justify-center gap-1.5 rounded text-xs text-muted-foreground hover:text-foreground has-focus-visible:outline-2 has-focus-visible:outline-primary",
             theme === option && "bg-muted font-medium text-foreground",
           )}
         >

@@ -8,7 +8,8 @@ test("an API token is shown once and can be revoked", async ({ page }) => {
   await expect(list.getByText("Claude Code")).toBeVisible();
 
   await page.getByLabel("Name").fill("Backup-Skript");
-  await page.getByLabel("Umfang").selectOption("read");
+  await page.getByRole("combobox", { name: "Umfang" }).click();
+  await page.getByRole("option", { name: "Lesen" }).click();
   await expect(page.getByText("Ändert nichts.", { exact: false })).toBeVisible();
   await page.getByRole("button", { name: "Token erstellen" }).click();
   const created = page.getByRole("status").filter({ hasText: "Token „Backup-Skript“ erstellt" });

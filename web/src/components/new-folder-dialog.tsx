@@ -11,7 +11,8 @@ import { m } from "../paraglide/messages.js";
 import { PathField } from "./path-field";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "./ui/dialog";
-import { Field, Input, Select } from "./ui/input";
+import { Field, Input } from "./ui/input";
+import { Select } from "./ui/select";
 
 type NewFolder = { label: string; device?: Device; path: string };
 
@@ -77,14 +78,15 @@ function NewFolderForm({ onDone }: { onDone: () => void }) {
         {devices.length > 0 && (
           <Field label={m.new_folder_device()}>
             {(id) => (
-              <Select id={id} value={deviceId} onChange={(e) => setDeviceId(e.target.value)}>
-                {devices.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.name}
-                  </option>
-                ))}
-                <option value="">{m.new_folder_server_only()}</option>
-              </Select>
+              <Select
+                id={id}
+                value={deviceId}
+                onValueChange={setDeviceId}
+                options={[
+                  ...devices.map((d) => ({ value: d.id, label: d.name })),
+                  { value: "", label: m.new_folder_server_only() },
+                ]}
+              />
             )}
           </Field>
         )}

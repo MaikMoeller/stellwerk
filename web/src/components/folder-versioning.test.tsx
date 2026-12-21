@@ -25,7 +25,10 @@ const show = () =>
   );
 
 const choose = async (label: string) => {
-  await userEvent.selectOptions(screen.getByLabelText(/Frühere Stände/), label);
+  // Our select (ui/select.tsx) opens its list from the keyboard, as in the browser.
+  screen.getByRole("combobox", { name: /Frühere Stände/ }).focus();
+  await userEvent.keyboard("{Enter}");
+  await userEvent.click(screen.getByRole("option", { name: label }));
   await userEvent.click(screen.getByRole("button", { name: "Speichern" }));
 };
 

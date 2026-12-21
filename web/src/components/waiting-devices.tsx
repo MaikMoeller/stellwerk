@@ -54,14 +54,15 @@ function WaitingRow({ device }: { device: WaitingDevice }) {
       <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
         <Radar className="size-4" aria-hidden="true" />
       </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+      {/* At least 220 px for the text: on a phone the buttons move below it. */}
+      <div className="flex min-w-0 flex-1 basis-[220px] flex-col gap-0.5">
         <span className="font-medium">{device.name}</span>
         <span className="text-[13px] text-muted-foreground">
           {m.waiting_meta({ os: osLabel(device.os), since: since(nowSeconds() - device.since) })}
         </span>
         <span className="text-[13px]">
           {m.waiting_fingerprint()}{" "}
-          <span className="font-mono tracking-wide">{device.fingerprint}</span>
+          <span className="font-mono tracking-wide whitespace-nowrap">{device.fingerprint}</span>
         </span>
         {error && <span className="text-[13px] text-danger">{errorMessage(error)}</span>}
       </div>

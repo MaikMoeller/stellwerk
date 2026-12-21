@@ -7,7 +7,8 @@ test("mode and path are set per device", async ({ page }) => {
 
   const save = page.getByRole("button", { name: "Speichern" });
   await expect(save).toBeDisabled();
-  await page.getByLabel("Modus für laptop").selectOption("receiveOnly");
+  await page.getByRole("combobox", { name: "Modus für laptop" }).click();
+  await page.getByRole("option", { name: "Nur empfangen" }).click();
   await page.getByLabel("Pfad auf laptop").fill("D:\\Pictures");
   await save.click();
   // Disabled also while pending; the stored path after leaving and coming back proves the save.
@@ -90,7 +91,7 @@ test("a folder that no longer exists says so", async ({ page }) => {
 test("a new folder starts from a folder picked on a device", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Neuer Ordner" }).click();
-  await expect(page.getByLabel("Gerät")).toHaveValue("workbench");
+  await expect(page.getByRole("combobox", { name: "Gerät" })).toHaveText("workbench");
 
   await page.getByRole("button", { name: "Ordner auf workbench auswählen" }).click();
   const picker = page.getByRole("dialog", { name: "Ordner auf workbench" });
@@ -109,7 +110,9 @@ test("a new folder starts from a folder picked on a device", async ({ page }) =>
   await page.getByRole("button", { name: "Anlegen" }).click();
 
   await page.getByRole("link", { name: "Holidays 2026" }).click();
-  await expect(page.getByLabel("Modus für workbench")).toHaveValue("sendReceive");
+  await expect(page.getByRole("combobox", { name: "Modus für workbench" })).toHaveText(
+    "Senden & empfangen",
+  );
   await expect(page.getByLabel("Pfad auf workbench")).toHaveValue(
     "/home/demo/Pictures/Holidays 2026",
   );
@@ -125,7 +128,8 @@ test("the picker walks a Windows device's drives and is off for offline devices"
   ).toBeDisabled();
   // Not on the laptop yet: the picker opens once the folder is.
   await expect(page.getByRole("button", { name: "Ordner auf laptop auswählen" })).toBeDisabled();
-  await page.getByLabel("Modus für laptop").selectOption("sendReceive");
+  await page.getByRole("combobox", { name: "Modus für laptop" }).click();
+  await page.getByRole("option", { name: "Senden & empfangen" }).click();
 
   await page.getByRole("button", { name: "Ordner auf laptop auswählen" }).click();
   const picker = page.getByRole("dialog", { name: "Ordner auf laptop" });

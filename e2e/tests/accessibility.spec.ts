@@ -3,7 +3,16 @@ import { expect, type Page, test } from "@playwright/test";
 
 // Every page of the app, checked by axe. `checks pages` (checks.json) compares this list with the
 // router's route tree, so a new page cannot be left out.
-const PAGES = ["/", "/folders", "/folders/projects", "/devices", "/conflicts", "/tokens", "/login"];
+const PAGES = [
+  "/",
+  "/folders",
+  "/folders/projects",
+  "/devices",
+  "/devices/steamdeck",
+  "/conflicts",
+  "/tokens",
+  "/login",
+];
 
 async function violations(page: Page) {
   const { violations } = await new AxeBuilder({ page }).analyze();

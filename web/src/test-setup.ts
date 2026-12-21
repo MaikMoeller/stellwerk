@@ -6,3 +6,8 @@ import { overwriteGetLocale } from "./paraglide/runtime.js";
 overwriteGetLocale(() => "de");
 
 afterEach(cleanup);
+
+// jsdom lacks what Radix Select calls while its list is open (ui/select.tsx).
+Element.prototype.scrollIntoView ??= () => undefined;
+Element.prototype.hasPointerCapture ??= () => false;
+Element.prototype.releasePointerCapture ??= () => undefined;

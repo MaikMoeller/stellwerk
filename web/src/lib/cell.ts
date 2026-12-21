@@ -1,0 +1,62 @@
+import type { Device, Folder, Live, Overview } from "../api/types";
+import { m } from "../paraglide/messages.js";
+import { keepsOwn, syncProgress } from "./live";
+import { type CellMode, cellKey, cellMode, type Draft, isWaiting } from "./matrix";
+import { hasReason } from "./why";
+
+// What one folder on one device shows, in the matrix on a wide screen and in its cards on a
+// phone: the mode, whether the draft changed it, and the small label (progress, own version,
+// waiting). Pure, tested without React.
+
+export type CellState = {
+  mode: CellMode;
+  /** Changed in the draft, not applied yet. */
+  changed: boolean;
+  /** Offline and behind the current revision. */
+  waiting: boolean;
+  /** Below 100 % while online and settled: the floored percentage. */
+  progress: number | undefined;
+  /** Changes of its own the others lack: opens "why" like the progress. */
+  own: boolean;
+  /** The device keeps them (receive only): shown as a warning. */
+  keeps: boolean;
+  /** The label's text, if any. */
+  badge: string | undefined;
+};
+
+export function cellState(
+  overview: Overview,
+  live: Live | undefined,
+  draft: Draft,
+  folder: Folder,
+  device: Device,
+): CellState {
+  const mode = cellMode(overview, draft, folder.id, device.id);
+  const changed = draft.has(cellKey(folder.id, device.id));
+  const waiting = !changed && mode !== "off" && isWaiting(device, overview.revision);
+  const done = syncProgress(live, folder.id, device.id);
+  const percent = done?.percent ?? 100;
+  const settled = !changed && !waiting && mode !== "off" && device.online;
+  const progress = settled && percent < 100 ? Math.floor(percent) : undefined;
+  const keeps = keepsOwn(live, folder.id, device.id);
+  // Changes of its own stay until someone decides, so they show while the device is offline
+  // too, as it last reported them.
+  const own =
+    progress === undefined &&
+    !changed &&
+    !waiting &&
+    mode !== "off" &&
+    (keeps || (settled && hasReason(100, done?.localChanges ?? 0)));
+  const badge =
+    progress !== undefined
+      ? m.matrix_progress({ percent: progress })
+      : own
+        ? m.matrix_local_changes()
+        : waiting
+          ? m.matrix_waiting()
+          : undefined;
+  return { mode, changed, waiting, progress, own, keeps, badge };
+}
+
+/** Whether the label opens "why": progress below 100 % or changes of its own. */
+export const explainable = (state: CellState) => state.progress !== undefined || state.own;

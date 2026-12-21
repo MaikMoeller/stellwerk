@@ -15,7 +15,8 @@ import { StatusDot } from "./device-icon";
 import { PathField } from "./path-field";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
-import { Input, Select } from "./ui/input";
+import { Input } from "./ui/input";
+import { Select } from "./ui/select";
 import { WhyDialog } from "./why-dialog";
 
 const options = (): { value: CellMode; label: string }[] => [
@@ -27,9 +28,12 @@ const options = (): { value: CellMode; label: string }[] => [
 
 type Row = { mode: CellMode; path: string };
 
-/** Device, mode, path, status: the same columns for the header and every row. */
+/**
+ * Device, mode, path, status: the same columns for the header and every row once the card is
+ * wide enough (a container query, so the sidebar counts); narrower, each row stacks.
+ */
 const GRID =
-  "grid grid-cols-[minmax(160px,1fr)_220px_minmax(240px,2fr)_minmax(160px,1fr)] gap-3 border-b px-5 py-3";
+  "grid grid-cols-1 gap-2 border-b px-5 py-3 @3xl:grid-cols-[minmax(160px,1fr)_220px_minmax(240px,2fr)_minmax(160px,1fr)] @3xl:gap-3";
 
 /** Mode and path of a folder per device; `why` names the device whose reasons are open. */
 export function FolderDevices({
@@ -87,10 +91,13 @@ export function FolderDevices({
     }));
 
   return (
-    <Card aria-label={m.folder_devices_label()} className="overflow-x-auto">
-      <div className="min-w-[760px]">
+    <Card aria-label={m.folder_devices_label()} className="@container overflow-hidden">
+      <div>
         <div
-          className={cn(GRID, "border-border bg-subtle text-xs font-medium text-muted-foreground")}
+          className={cn(
+            GRID,
+            "hidden border-border bg-subtle text-xs font-medium text-muted-foreground @3xl:grid",
+          )}
         >
           <div>{m.folder_column_device()}</div>
           <div>{m.folder_column_mode()}</div>
@@ -171,10 +178,9 @@ function HubRow({ folder, live }: { folder: Folder; live: Live | undefined }) {
         disabled
         aria-label={m.folder_mode_for({ device: m.server() })}
         value="hub"
-        onChange={() => undefined}
-      >
-        <option value="hub">{m.folder_hub_mode()}</option>
-      </Select>
+        onValueChange={() => undefined}
+        options={[{ value: "hub", label: m.folder_hub_mode() }]}
+      />
       <Input
         disabled
         aria-label={m.folder_path_for({ device: m.server() })}
@@ -217,14 +223,9 @@ function DeviceRow({
       <Select
         aria-label={m.folder_mode_for({ device: device.name })}
         value={row.mode}
-        onChange={(e) => onChange({ mode: e.target.value as CellMode })}
-      >
-        {options().map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </Select>
+        onValueChange={(mode) => onChange({ mode })}
+        options={options()}
+      />
       <PathField
         device={device}
         label={m.folder_path_for({ device: device.name })}
@@ -240,7 +241,7 @@ function DeviceRow({
             type="button"
             onClick={explain.open}
             aria-label={explain.label}
-            className="cursor-pointer font-medium text-foreground underline underline-offset-2 hover:no-underline"
+            className="cursor-pointer font-medium text-foreground underline underline-offset-2 hover:no-underline pointer-coarse:min-h-11"
           >
             {m.why_link()}
           </button>

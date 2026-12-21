@@ -154,6 +154,15 @@ export function folderSize(live: Live | undefined, folderId: string): string | u
   );
 }
 
+/** The line under a folder's name: its size from the hub, else on how many devices it is. */
+export function folderSubline(overview: Overview, live: Live | undefined, folderId: string) {
+  const count = holders(overview, folderId).length;
+  return (
+    folderSize(live, folderId) ??
+    byCount(count, m.matrix_on_devices_one, () => m.matrix_on_devices_other({ count }))
+  );
+}
+
 /** Changes the hub holds for a device that it does not have yet, over all its folders. */
 export function waitingChanges(overview: Overview, live: Live | undefined, deviceId: string) {
   return overview.shares

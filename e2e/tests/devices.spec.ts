@@ -1,4 +1,6 @@
-import { expect, test } from "@playwright/test";
+import { expect, type Page, test } from "@playwright/test";
+
+const devicesList = (page: Page) => page.getByRole("list", { name: "Geräteliste" });
 
 test("pairing shows a command, waits for the device and sets it up", async ({ page }) => {
   await page.goto("/devices");
@@ -28,7 +30,7 @@ test("pairing shows a command, waits for the device and sets it up", async ({ pa
   await dialog.getByRole("button", { name: "Gerät mit 1 Ordner einrichten" }).click();
   await expect(dialog).toBeHidden();
 
-  await expect(page.getByRole("cell", { name: "workshop Linux" })).toBeVisible();
+  await expect(devicesList(page).getByRole("region", { name: "workshop" })).toContainText("Linux");
   await page.getByRole("link", { name: "Übersicht" }).click();
   await expect(page.getByRole("button", { name: /^Documents auf workshop: Beides/ })).toBeVisible();
   await page.getByRole("link", { name: "Documents" }).click();
@@ -37,20 +39,73 @@ test("pairing shows a command, waits for the device and sets it up", async ({ pa
 
 test("search and filter narrow the list", async ({ page }) => {
   await page.goto("/devices");
+  const card = (name: string) => devicesList(page).getByRole("region", { name });
   await page.getByRole("button", { name: "Offline 1" }).click();
-  await expect(page.getByRole("cell", { name: "office-pc Windows" })).toBeVisible();
-  await expect(page.getByRole("cell", { name: "laptop Windows" })).toBeHidden();
+  await expect(card("office-pc")).toContainText("Windows");
+  await expect(card("laptop")).toBeHidden();
   await page.getByRole("button", { name: "Alle 5" }).click();
   await page.getByPlaceholder("Geräte durchsuchen").fill("mac");
-  await expect(page.getByRole("cell", { name: "macbook macOS" })).toBeVisible();
-  await expect(page.getByRole("cell", { name: "laptop Windows" })).toBeHidden();
+  await expect(card("macbook")).toContainText("macOS");
+  await expect(card("laptop")).toBeHidden();
 });
 
-test("a blocked device says so", async ({ page }) => {
+test("a blocked device says so and can be unblocked from its card", async ({ page }) => {
   await page.goto("/devices");
   await page.getByRole("button", { name: "Aktionen für laptop" }).click();
   await page.getByRole("menuitem", { name: "Sperren" }).click();
-  await expect(page.getByRole("row", { name: /laptop/ }).getByText("Gesperrt")).toBeVisible();
+  const laptop = devicesList(page).getByRole("region", { name: "laptop" });
+  await expect(laptop.getByText("Gesperrt")).toBeVisible();
+  await laptop.getByRole("button", { name: "Entsperren" }).click();
+  await expect(laptop.getByText("Gesperrt")).toBeHidden();
+});
+
+test("cards say first what needs someone and sort problems first", async ({ page }) => {
+  await page.goto("/devices");
+  const cards = devicesList(page).getByRole("region");
+  // The demo (src/demo/fixtures.ts): laptop fails files in Documents, the Steamdeck keeps its
+  // own save, office-pc is offline; every agent but the Steamdeck's is older than the Zentrale.
+  await expect(cards).toHaveText([
+    /^Update verfügbar.*workbench/,
+    /^Fehler in 1 Ordner.*laptop.*Documents: Fehler/,
+    /^Update verfügbar.*macbook/,
+    /^1 eigene Fassung.*steamdeck.*PAW Patrol World: eigene Fassung/,
+    /^Offline seit 3 Tagen.*office-pc/,
+    /^Online.*Server/,
+  ]);
+  // The one action of a card leads to the folder with the problem, its reasons open.
+  await cards
+    .filter({ hasText: "steamdeck" })
+    .getByRole("link", { name: "PAW Patrol World ansehen" })
+    .click();
+  await expect(page.getByRole("dialog", { name: "PAW Patrol World auf steamdeck" })).toBeVisible();
+});
+
+test("the list keeps the order, and the choice is remembered", async ({ page }) => {
+  await page.goto("/devices");
+  await page.getByRole("button", { name: "Liste" }).click();
+  await expect(page.getByRole("button", { name: "Liste" })).toHaveAttribute("aria-pressed", "true");
+  const rows = devicesList(page).getByRole("listitem");
+  await expect(rows.first()).toHaveAccessibleName("workbench");
+  await expect(rows.nth(4)).toHaveAccessibleName("office-pc");
+  await expect(rows.last()).toHaveAccessibleName("Server");
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Liste" })).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Karten" }).click();
+  await expect(devicesList(page).getByRole("region", { name: "workbench" })).toBeVisible();
+});
+
+test("a card opens the device with its folders", async ({ page }) => {
+  await page.goto("/devices");
+  await devicesList(page).getByRole("link", { name: "laptop" }).click();
+  await expect(page.getByRole("heading", { name: "laptop", level: 1 })).toBeVisible();
+  await expect(page.getByText("Windows · Agent 0.1.0")).toBeVisible();
+  const folders = page.getByRole("region", { name: "Ordner" });
+  await expect(folders.getByRole("link", { name: "Documents" })).toBeVisible();
+  await expect(folders.getByRole("listitem").filter({ hasText: "Documents" })).toContainText(
+    "Beides",
+  );
+  await page.getByRole("link", { name: "Geräte", exact: true }).first().click();
+  await expect(page.getByRole("heading", { name: "Geräte", level: 1 })).toBeVisible();
 });
 
 test("a device waiting in the LAN is approved with its fingerprint", async ({ page }) => {
@@ -64,7 +119,7 @@ test("a device waiting in the LAN is approved with its fingerprint", async ({ pa
   await expect(waiting.getByText("9C41-07AB-E2D5-3F18")).toBeVisible();
   await waiting.getByRole("button", { name: "living-room-pc freigeben" }).click();
   await expect(waiting).toBeHidden();
-  await expect(page.getByRole("cell", { name: "living-room-pc Windows" })).toBeVisible();
+  await expect(devicesList(page).getByRole("region", { name: "living-room-pc" })).toBeVisible();
 });
 
 test("a device waiting in the LAN can be rejected", async ({ page }) => {
@@ -72,7 +127,7 @@ test("a device waiting in the LAN can be rejected", async ({ page }) => {
   const waiting = page.getByRole("region", { name: "Wartende Geräte" });
   await waiting.getByRole("button", { name: "living-room-pc ablehnen" }).click();
   await expect(waiting).toBeHidden();
-  await expect(page.getByRole("cell", { name: "living-room-pc Windows" })).toHaveCount(0);
+  await expect(devicesList(page).getByRole("region", { name: "living-room-pc" })).toHaveCount(0);
 });
 
 test("a device can be removed", async ({ page }) => {
@@ -80,6 +135,6 @@ test("a device can be removed", async ({ page }) => {
   await page.goto("/devices");
   await page.getByRole("button", { name: "Aktionen für macbook" }).click();
   await page.getByRole("menuitem", { name: "Entfernen …" }).click();
-  await expect(page.getByRole("cell", { name: "macbook macOS" })).toHaveCount(0);
+  await expect(devicesList(page).getByRole("region", { name: "macbook" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Alle 4" })).toBeVisible();
 });

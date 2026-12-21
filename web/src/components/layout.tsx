@@ -1,185 +1,93 @@
-import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useNavigate } from "@tanstack/react-router";
-import {
-  FlaskConical,
-  Folder,
-  KeyRound,
-  Languages,
-  LayoutGrid,
-  LogOut,
-  Monitor,
-  RefreshCw,
-  TriangleAlert,
-} from "lucide-react";
-import type { ReactNode } from "react";
-import { api } from "../backend";
-import { useLiveUpdates } from "../backend/live";
-import { overviewQuery, sessionQuery, statusQuery } from "../backend/queries";
+import { useQuery } from "@tanstack/react-query";
+import { Menu, X } from "lucide-react";
+import { Dialog } from "radix-ui";
+import { type ReactNode, useState } from "react";
+import { type LinkState, useLiveUpdates } from "../backend/live";
+import { statusQuery } from "../backend/queries";
 import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
-import { getLocale, type Locale, setLocale } from "../paraglide/runtime.js";
-import { ThemeSwitch } from "./theme-switch";
-import { Button } from "./ui/button";
-import { Select } from "./ui/input";
-
-const navLink =
-  "flex min-h-9 items-center gap-2.5 rounded-md px-2.5 py-2 text-zinc-700 hover:bg-muted dark:text-zinc-300 [&_svg]:size-4";
-const navActive = "bg-muted font-medium text-foreground";
-
-const INSTALLATION_URL = "https://speicherstadt.org/stellwerk/installation.html";
-const IS_DEMO_SITE = import.meta.env.VITE_DEMO_SITE === "1";
-
-function hostOf(address: string): string {
-  return address.replace(/^\w+:\/\//, "").replace(/:\d+$/, "");
-}
-
-function DemoNotice() {
-  return (
-    <section
-      aria-label={m.demo_notice_title()}
-      className="flex flex-col gap-1 rounded-lg border border-border bg-background p-3 text-xs text-muted-foreground"
-    >
-      <span className="flex items-center gap-1.5 font-medium text-foreground">
-        <FlaskConical className="size-3.5" aria-hidden="true" />
-        {m.demo_notice_title()}
-      </span>
-      <span>{m.demo_notice_text()}</span>
-      <a
-        href={INSTALLATION_URL}
-        target="_blank"
-        rel="noreferrer"
-        className="text-foreground underline"
-      >
-        {m.demo_notice_install()}
-      </a>
-    </section>
-  );
-}
+import { Brand, ConflictCount, linkDot, linkText, MainNav, SidebarFooter } from "./sidebar";
 
 export function Layout({ children }: { children: ReactNode }) {
-  const { data: overview } = useQuery(overviewQuery);
   const { data: live } = useQuery(statusQuery);
   const conflicts = Object.values(live?.conflicts ?? {}).reduce(
     (sum, list) => sum + list.length,
     0,
   );
-  const queryClient = useQueryClient();
-  const navigate = useNavigate();
   const link = useLiveUpdates();
 
-  // Out in any case: a failed logout (session already gone, server down) must not keep the
-  // admin on a page that no longer works.
-  const logout = async () => {
-    try {
-      await api.logout();
-    } finally {
-      queryClient.removeQueries({ queryKey: sessionQuery.queryKey });
-      await navigate({ to: "/login" });
-    }
-  };
-
   return (
-    <div className="flex min-h-screen flex-wrap">
-      {/* Beside the content (from 248 + 560 px plus scrollbar) the sidebar stays put at screen
-          height, so it does not jump with the page length when switching pages. */}
-      <aside className="flex max-w-full flex-[1_1_248px] flex-col gap-5 border-r border-border bg-subtle px-3 py-4 min-[840px]:sticky min-[840px]:top-0 min-[840px]:h-screen min-[840px]:overflow-y-auto">
-        <div className="flex items-center gap-2.5 px-2 py-1">
-          <div className="grid size-8 place-items-center rounded-lg bg-primary text-primary-foreground">
-            <RefreshCw className="size-[18px]" aria-hidden="true" />
-          </div>
-          <div className="flex flex-col">
-            <span className="font-semibold">Stellwerk</span>
-            <span className="font-mono text-xs text-muted-foreground">
-              {overview ? hostOf(overview.hub.address) : "…"}
-            </span>
-          </div>
+    <div className="flex min-h-screen flex-col roomy:flex-row">
+      <a
+        href="#main"
+        className="sr-only z-50 rounded-md bg-background px-3 py-2 focus:not-sr-only focus:fixed focus:top-2 focus:left-2"
+      >
+        {m.skip_to_content()}
+      </a>
+      {/* Beside the content the sidebar stays put at screen height, so it does not jump with the
+          page length when switching pages. */}
+      <aside className="sticky top-0 hidden h-screen w-[248px] shrink-0 flex-col gap-5 overflow-y-auto border-r border-border bg-subtle px-3 py-4 roomy:flex">
+        <div className="px-2 py-1">
+          <Brand />
         </div>
-        <nav aria-label={m.nav_label()} className="flex flex-col gap-0.5">
-          <Link
-            to="/"
-            className={navLink}
-            activeProps={{ className: navActive }}
-            activeOptions={{ exact: true }}
-          >
-            <LayoutGrid aria-hidden="true" />
-            {m.nav_overview()}
-          </Link>
-          <Link to="/folders" className={navLink} activeProps={{ className: navActive }}>
-            <Folder aria-hidden="true" />
-            {m.nav_folders()}
-            <span className="ml-auto text-xs text-muted-foreground">
-              {overview?.folders.length}
-            </span>
-          </Link>
-          <Link to="/devices" className={navLink} activeProps={{ className: navActive }}>
-            <Monitor aria-hidden="true" />
-            {m.nav_devices()}
-            <span className="ml-auto text-xs text-muted-foreground">
-              {overview?.devices.length}
-            </span>
-          </Link>
-          <Link to="/conflicts" className={navLink} activeProps={{ className: navActive }}>
-            <TriangleAlert aria-hidden="true" />
-            {m.nav_conflicts()}
-            {conflicts > 0 && (
-              <span className="ml-auto rounded-full bg-amber-700 px-[7px] text-xs leading-[18px] font-medium text-white">
-                {conflicts}
-              </span>
-            )}
-          </Link>
-          <Link to="/tokens" className={navLink} activeProps={{ className: navActive }}>
-            <KeyRound aria-hidden="true" />
-            {m.nav_tokens()}
-          </Link>
-        </nav>
-        <div className="mt-auto flex flex-col gap-3">
-          {IS_DEMO_SITE && <DemoNotice />}
-          <div className="flex flex-col gap-1 rounded-lg border border-border bg-background p-3">
-            <div className="flex items-center gap-2 font-medium" role="status">
-              <span
-                className={cn(
-                  "size-2 rounded-full",
-                  link === "open" ? "bg-ok" : link === "closed" ? "bg-danger" : "bg-offline",
-                )}
-              />
-              {link === "open"
-                ? m.server_online()
-                : link === "closed"
-                  ? m.server_offline()
-                  : m.server_connecting()}
-            </div>
-            <span className="text-xs text-muted-foreground">
-              {m.server_revision({ revision: overview?.revision ?? "…" })}
-            </span>
-          </div>
-          <div className="flex items-center gap-2.5 px-2.5 text-sm text-zinc-700 dark:text-zinc-300">
-            <Languages className="size-4" aria-hidden="true" />
-            <Select
-              aria-label={m.language()}
-              value={getLocale()}
-              onChange={(e) => setLocale(e.target.value as Locale)}
-              className="flex-1"
-            >
-              <option value="de">Deutsch</option>
-              <option value="en">English</option>
-            </Select>
-          </div>
-          <ThemeSwitch />
-          {!IS_DEMO_SITE && (
-            <Button variant="ghost" className="justify-start" onClick={logout}>
-              <LogOut aria-hidden="true" />
-              {m.logout()}
-            </Button>
-          )}
-          <span className="px-2.5 text-xs text-muted-foreground">
-            {m.app_version({ version: overview?.version ?? "…" })}
-          </span>
-        </div>
+        <MainNav conflicts={conflicts} />
+        <SidebarFooter link={link} />
       </aside>
-      <main className="min-w-0 flex-[999_1_560px] px-4 pt-7 pb-12 sm:px-10">
+      <MobileBar conflicts={conflicts} link={link} />
+      <main
+        id="main"
+        tabIndex={-1}
+        className="min-w-0 flex-1 px-4 pt-6 pb-12 outline-none sm:px-10 roomy:pt-7"
+      >
         <div className="mx-auto flex max-w-[1160px] flex-col gap-6">{children}</div>
       </main>
     </div>
+  );
+}
+
+/**
+ * On a phone, upright or sideways: a slim bar on top with the menu, so every page starts with
+ * its content. The menu holds the same as the sidebar and closes when a page is picked.
+ */
+function MobileBar({ conflicts, link }: { conflicts: number; link: LinkState }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b border-border bg-subtle px-2 roomy:hidden">
+      <Dialog.Root open={open} onOpenChange={setOpen}>
+        <Dialog.Trigger
+          className="relative grid size-11 shrink-0 cursor-pointer place-items-center rounded-md hover:bg-muted"
+          aria-label={conflicts > 0 ? m.nav_open_conflicts({ count: conflicts }) : m.nav_open()}
+        >
+          <Menu className="size-5" aria-hidden="true" />
+          <ConflictCount count={conflicts} className="absolute top-0.5 right-0" />
+        </Dialog.Trigger>
+        <Dialog.Portal>
+          <Dialog.Overlay className="fixed inset-0 z-40 bg-black/40" />
+          <Dialog.Content
+            aria-describedby={undefined}
+            className="fixed inset-y-0 left-0 z-50 flex w-[min(300px,85vw)] flex-col gap-5 overflow-y-auto border-r border-border bg-subtle px-3 py-2 shadow-xl"
+          >
+            <div className="flex items-center justify-between gap-2 pl-2">
+              <Brand />
+              <Dialog.Close
+                className="grid size-11 shrink-0 cursor-pointer place-items-center rounded-md hover:bg-muted"
+                aria-label={m.nav_close()}
+              >
+                <X className="size-5" aria-hidden="true" />
+              </Dialog.Close>
+            </div>
+            <Dialog.Title className="sr-only">{m.nav_menu()}</Dialog.Title>
+            <MainNav conflicts={conflicts} onNavigate={() => setOpen(false)} />
+            <SidebarFooter link={link} />
+          </Dialog.Content>
+        </Dialog.Portal>
+      </Dialog.Root>
+      <Brand />
+      <span className="ml-auto flex items-center gap-2 pr-2 text-xs text-muted-foreground">
+        <span className={cn("size-2 shrink-0 rounded-full", linkDot(link))} />
+        <span className="max-[380px]:sr-only">{linkText(link)}</span>
+      </span>
+    </header>
   );
 }
 

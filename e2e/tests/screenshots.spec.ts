@@ -17,7 +17,7 @@ test("overview @screenshots", async ({ page }) => {
 
 test("devices and pairing @screenshots", async ({ page }) => {
   await page.goto("/devices");
-  await expect(page.getByRole("cell", { name: "office-pc Windows" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "office-pc" })).toBeVisible();
   await page.screenshot({ path: shot("screenshot-devices"), fullPage: true });
   await page.getByRole("button", { name: "Pair device" }).click();
   await expect(page.getByTestId("pair-command")).toContainText("K7Q2-MX9P-41TZ");
