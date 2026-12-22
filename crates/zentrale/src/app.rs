@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 
 use stellwerk_engine::Client;
 use stellwerk_engine::files::Conflict;
@@ -16,6 +16,7 @@ use stellwerk_protocol::out_of_sync::{FolderFiles, Reverted};
 
 use crate::browse::{self, BrowseError, Jobs, Request};
 use crate::ca::Ca;
+use crate::files::Conflicts;
 use crate::live::{DeviceLive, Live};
 use crate::model::{Config, Hub};
 use crate::phones;
@@ -41,8 +42,10 @@ struct Inner {
     store: Store,
     hub: Hub,
     hub_client: Client,
-    /// Conflict copies on the hub by folder ID, from the last scan.
-    conflicts: Mutex<BTreeMap<String, Vec<Conflict>>>,
+    conflicts: Mutex<Conflicts>,
+    /// Held during a search for conflicts, so that a slow one does not overwrite a newer one.
+    conflict_search: tokio::sync::Mutex<()>,
+    conflict_search_wanted: Notify,
     revision: watch::Sender<u64>,
     /// Connected agents by device ID.
     online: Mutex<BTreeMap<String, Connection>>,
@@ -58,8 +61,6 @@ struct Inner {
     /// The private CA devices are told to trust, set once at start.
     ca: OnceLock<Ca>,
     webhook: OnceLock<Webhook>,
-    /// Whether the hub was searched for conflicts since the start ([`Self::set_conflicts`]).
-    conflicts_scanned: AtomicBool,
 }
 
 impl App {
@@ -71,6 +72,8 @@ impl App {
                 hub,
                 hub_client,
                 conflicts: Mutex::default(),
+                conflict_search: tokio::sync::Mutex::default(),
+                conflict_search_wanted: Notify::new(),
                 revision: watch::Sender::new(revision),
                 online: Mutex::default(),
                 connections: AtomicU64::new(0),
@@ -81,7 +84,6 @@ impl App {
                 login_failures: tokio::sync::Mutex::default(),
                 ca: OnceLock::new(),
                 webhook: OnceLock::new(),
-                conflicts_scanned: AtomicBool::new(false),
             }),
         })
     }
@@ -100,23 +102,38 @@ impl App {
     }
 
     pub fn conflicts(&self) -> BTreeMap<String, Vec<Conflict>> {
-        lock(&self.inner.conflicts).clone()
+        lock(&self.inner.conflicts).found.clone()
     }
 
-    /// Whether [`Self::set_conflicts`] ran since the start: before, every conflict on the hub
-    /// is new to this process, though not to the admin.
-    pub fn conflicts_scanned(&self) -> bool {
-        self.inner.conflicts_scanned.load(Ordering::Relaxed)
+    /// Beginnt eine Suche nach Konflikten, sobald keine andere läuft; sie endet mit dem Guard.
+    pub async fn begin_conflict_search(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        let search = self.inner.conflict_search.lock().await;
+        lock(&self.inner.conflicts).resolved.clear();
+        search
     }
 
-    pub fn set_conflicts(&self, conflicts: BTreeMap<String, Vec<Conflict>>) {
-        self.inner.conflicts_scanned.store(true, Ordering::Relaxed);
-        let changed = {
-            let mut current = lock(&self.inner.conflicts);
-            let changed = *current != conflicts;
-            *current = conflicts;
-            changed
-        };
+    /// The result of a search, without what was resolved since it began.
+    pub fn set_conflicts(&self, found: BTreeMap<String, Vec<Conflict>>) {
+        self.change_conflicts(|conflicts| conflicts.found = found);
+    }
+
+    /// Takes a resolved conflict off the list and has the hub searched again soon: other copies
+    /// of the same file may look different now.
+    pub fn conflict_resolved(&self, folder_id: &str, path: &str) {
+        let resolved = (folder_id.to_string(), path.to_string());
+        self.change_conflicts(|conflicts| {
+            conflicts.resolved.insert(resolved);
+        });
+        self.inner.conflict_search_wanted.notify_one();
+    }
+
+    /// Completes when [`Self::conflict_resolved`] asked for a search since the last time.
+    pub async fn conflict_search_wanted(&self) {
+        self.inner.conflict_search_wanted.notified().await;
+    }
+
+    fn change_conflicts(&self, change: impl FnOnce(&mut Conflicts)) {
+        let changed = lock(&self.inner.conflicts).change(change);
         if changed {
             self.tick();
         }
@@ -199,17 +216,20 @@ impl App {
         number
     }
 
-    /// Marks the device offline unless a newer connection of it took over meanwhile.
-    pub fn set_offline(&self, device_id: &str, connection: u64) {
-        let mut online = self.online();
-        if online
-            .get(device_id)
-            .is_some_and(|c| c.number == connection)
-        {
-            online.remove(device_id);
-            drop(online);
+    /// Marks the device offline unless a newer connection of it took over meanwhile; returns
+    /// whether it is offline now because of this.
+    pub fn set_offline(&self, device_id: &str, connection: u64) -> bool {
+        let removed = {
+            let mut online = self.online();
+            let current = online
+                .get(device_id)
+                .is_some_and(|c| c.number == connection);
+            current && online.remove(device_id).is_some()
+        };
+        if removed {
             self.tick();
         }
+        removed
     }
 
     /// Device ID → connected since, for the UI.

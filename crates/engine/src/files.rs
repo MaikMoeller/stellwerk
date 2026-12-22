@@ -137,22 +137,27 @@ pub fn scan_conflicts(root: &Path, offset: &Offset) -> Vec<Conflict> {
         };
         for entry in entries.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
-            let relative = dir.join(&name);
             // Not followed: Syncthing syncs symbolic links, so one could point anywhere on
             // this machine.
-            let Ok(meta) = entry.metadata() else { continue };
-            if meta.is_symlink() {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            if kind.is_symlink() {
                 continue;
             }
-            if meta.is_dir() {
+            if kind.is_dir() {
                 if !(dir.as_os_str().is_empty() && SKIP.contains(&name.as_str())) {
-                    pending.push(relative);
+                    pending.push(dir.join(&name));
                 }
                 continue;
             }
             let Some((original, at, modified_by)) = parse_conflict_name(&name, offset) else {
                 continue;
             };
+            // Erst hier: Die Art kennt schon das Verzeichnis, `metadata` fragt für jede Datei
+            // einzeln nach.
+            let Ok(meta) = entry.metadata() else { continue };
+            let relative = dir.join(&name);
             let original = dir.join(original);
             let original_meta = regular_file(&root.join(&original));
             found.push(Conflict {
@@ -250,7 +255,8 @@ fn version_target(root: &Path, path: &str, now: i64, offset: &Offset) -> Result<
 }
 
 /// Resolves a conflict copy in place; Syncthing then sends the result to every device.
-/// `label` names the copy for [`Keep::Both`] (usually the device it came from).
+/// `label` names the copy for [`Keep::Both`] (usually the device it came from). Returns the paths
+/// in the folder that changed, for a rescan.
 pub fn resolve(
     root: &Path,
     copy: &str,
@@ -258,7 +264,7 @@ pub fn resolve(
     label: &str,
     now: i64,
     offset: &Offset,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     let (original, _, _) = conflict_original(copy, offset)
         .ok_or_else(|| Error::Archive(format!("not a conflict copy: {copy}")))?;
     let relative = safe_relative(copy)?;
@@ -273,20 +279,26 @@ pub fn resolve(
             "conflict copy is gone or not a file: {copy}"
         )));
     }
-    match keep {
-        Keep::Original => archive(root, copy, now, offset).map(drop),
+    let renamed_to = match keep {
+        Keep::Original => {
+            archive(root, copy, now, offset)?;
+            None
+        }
         Keep::Copy => {
             if root.join(&original).exists() {
                 archive(root, &original, now, offset)?;
             }
-            let target = root.join(safe_relative(&original)?);
-            std::fs::rename(&copy_path, &target).map_err(io_at(&copy_path))
+            Some(original)
         }
-        Keep::Both => {
-            let target = root.join(safe_relative(&free_name(root, &original, label))?);
-            std::fs::rename(&copy_path, &target).map_err(io_at(&copy_path))
-        }
+        Keep::Both => Some(free_name(root, &original, label)),
+    };
+    if let Some(name) = &renamed_to {
+        let target = root.join(safe_relative(name)?);
+        std::fs::rename(&copy_path, &target).map_err(io_at(&copy_path))?;
     }
+    Ok(std::iter::once(copy.to_string())
+        .chain(renamed_to)
+        .collect())
 }
 
 /// `dir/name.label.ext`, or with a counter when that exists too.

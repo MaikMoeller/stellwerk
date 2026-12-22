@@ -12,11 +12,10 @@ use crate::monitor::{CompletionReply, Event, FolderSummary};
 use crate::out_of_sync::{FileErrors, FileInfo, FileReply, LocalChanged, Need};
 use crate::syncthing_config::{Actual, Config, DeviceConfig, FolderConfig};
 
-/// How long a call may take, so that a stalled Syncthing cannot block the monitor or a
-/// reconcile forever. Generous: some answers come from the database of a large folder.
+/// How long a call may take: a stalled Syncthing must not block the monitor or a reconcile
+/// forever. Generous: some answers come from the database of a large folder.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
-/// `POST /rest/db/scan` answers only when the scan is done (lib/api/api.go, `postDBScan`),
-/// which on a large folder takes long.
+/// `POST /rest/db/scan` answers only once the scan is done (lib/api/api.go, `postDBScan`).
 const SCAN_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
 /// Where a Syncthing listens and the key that opens it.
@@ -157,11 +156,18 @@ impl Client {
 
     /// `POST /rest/db/scan?folder={id}`: rescan a folder now instead of waiting for the watcher.
     pub async fn scan(&self, folder: &str) -> Result<()> {
+        self.scan_paths(folder, &[]).await
+    }
+
+    /// The same for `paths` in the folder alone (`&sub={path}…`), files or directories, also ones
+    /// that are gone; the whole folder when empty (lib/model/folder.go, `scanSubdirs`).
+    pub async fn scan_paths(&self, folder: &str, paths: &[String]) -> Result<()> {
         let mut url = self.url(&["rest", "db", "scan"]);
-        url.query_pairs_mut().append_pair("folder", folder);
-        self.send_to(Method::POST, url, |r| r.timeout(SCAN_TIMEOUT))
-            .await
-            .map(drop)
+        url.query_pairs_mut()
+            .append_pair("folder", folder)
+            .extend_pairs(paths.iter().map(|path| ("sub", path)));
+        let scan = self.send_to(Method::POST, url, |r| r.timeout(SCAN_TIMEOUT));
+        scan.await.map(drop)
     }
 
     /// `GET /rest/db/status?folder={id}`
@@ -277,8 +283,7 @@ impl Client {
         Ok(self.send_to(Method::GET, url, |r| r).await?.json().await?)
     }
 
-    /// `GET /rest/events?since=…&events=…&timeout=…`: waits up to `timeout_secs` for events
-    /// after `since`.
+    /// `GET /rest/events?since=…&events=…&timeout=…`: waits `timeout_secs` at most.
     pub async fn events(&self, since: u64, kinds: &str, timeout_secs: u32) -> Result<Vec<Event>> {
         let mut url = self.url(&["rest", "events"]);
         url.query_pairs_mut()

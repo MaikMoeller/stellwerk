@@ -115,6 +115,7 @@ async fn serve(data_dir: PathBuf, serve: Serve) -> anyhow::Result<()> {
         hub_listen: serve.hub_listen,
         hub_address,
         activity_window: stellwerk_zentrale::hub::ACTIVITY_WINDOW,
+        presence_every: stellwerk_zentrale::presence::NOTE_EVERY,
         lan_pairing: serve.lan_pairing,
         ca_cert: serve.ca_cert,
         webhook: serve

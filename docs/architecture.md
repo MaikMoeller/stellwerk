@@ -144,9 +144,10 @@ SQLite with migrations embedded in the binary (`crates/zentrale/migrations`).
 
 | Table | Columns |
 |---|---|
-| `devices` | id, name, kind, os, public_key, syncthing_id, agent_version, syncthing_version, approved, created_at, last_seen, applied_rev, managed (0: a phone without an agent; its `public_key` is `syncthing:<device ID>`, which no agent can sign with) |
+| `devices` | id, name, kind, os, public_key, syncthing_id, agent_version, syncthing_version, approved, created_at, last_seen, applied_rev, apply_errors (its reported errors, as long as it has them), managed (0: a phone without an agent; its `public_key` is `syncthing:<device ID>`, which no agent can sign with) |
 | `folders` | id, label, syncthing_folder_id, ignore_patterns, versioning, encrypted_on_hub, created_at |
 | `shares` | folder_id, device_id, mode, path (no row = “off”) |
+| `reported_conflicts` | folder_id, path of the conflict copy, as long as it exists |
 | `enrollments` | code_hash, expires_at, used_at, device_id |
 | `config_rev` | a revision number, bumped in the same transaction as every change |
 | `events` | at, device, folder, kind, text (activity log) |
@@ -349,14 +350,23 @@ second.
   them) are counted per device and folder over 30 seconds and written to the activity log
   (“Laptop changed 18 files in Projects”), as are pairings, connections and disconnections.
 - The activity log stays bounded, so neither time nor a paired device fills the disk: a text is
-  cut to 1,000 characters, an agent's report adds at most 20 errors plus one line with the rest,
-  and every 100th entry removes everything older than a year or beyond the newest 50,000
-  (`crates/zentrale/src/store/events.rs`).
+  cut to 1,000 characters, at most 20 of a device's current errors are listed one by one plus one
+  line with the number of the others, and every 100th entry removes everything older than a year or
+  beyond the newest 50,000 (`crates/zentrale/src/store/events.rs`).
+- The database remembers what was reported, so an error or conflict that stays is logged once,
+  also across restarts. Per device these are the listed errors, shortened like in the log
+  (`crates/zentrale/src/activity.rs`); when one is fixed, a hidden one takes its place. For
+  conflicts it is the path of every copy, as long as the copy exists; a folder without its
+  `.stfolder` (not mounted) keeps its entries (`crates/zentrale/src/store/conflicts.rs`).
+- When an agent reconnects before its old connection counts as lost, the end of the old one is not
+  logged as offline.
+- `last_seen` is written when a device connects, applies or disconnects, and every minute for all
+  devices online, phones included (`crates/zentrale/src/presence.rs`), without a new revision.
 - With `--webhook-url`, a new conflict, an agent's error and a device away for longer than the
   set time also go out as a small JSON by `POST` (`crates/zentrale/src/webhook.rs`). Each notice
   is its own task with a 10 s timeout, so a dead receiver only shows up in the log. Which devices
-  were reported as away is kept in memory; the first conflict scan after a start reports nothing,
-  because the hub Syncthing only runs with the server. Format: [Reference](reference.md#webhook).
+  were reported as away is kept in memory; the first check comes five minutes after the start, so
+  that devices can reconnect. Format: [Reference](reference.md#webhook).
 - The UI gets everything via `/api/ws`: an `update` with revision, devices online and the live
   state per change (throttled to 300 ms). The status goes straight into the Query cache; a new
   revision or a new online state reloads the overview.
@@ -374,7 +384,10 @@ every device (`crates/engine/src/files.rs`, `crates/zentrale/src/files.rs`).
   scans the hub's folders every 30 seconds, notes new conflicts in the activity log and shows both
   sides, with a line-by-line diff for text up to 256 KB. Syncthing's temporary files are not
   conflicts, and symbolic links are neither listed nor read, since a device could sync one that
-  points anywhere on the machine. Conflicts are resolved on the hub's disk, followed by a rescan:
+  points anywhere on the machine. Conflicts are resolved on the hub's disk; the hub then rescans
+  only the files that changed (`sub` of `POST /rest/db/scan`), in the background, and a failed
+  rescan is only a warning in the server's log. Only one search runs at a time; resolving doesn't
+  wait for it, but takes the conflict off the list at once and asks for another search:
   - keep the current file: the copy goes into the versions;
   - keep the copy: the current file goes into the versions, the copy gets its name;
   - keep both: the copy becomes `name.<device>.ext` next to the original.

@@ -10,9 +10,9 @@ use tokio::time::Instant;
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{State, WebSocketUpgrade};
 use axum::response::Response;
-use stellwerk_protocol::messages::{AgentMessage, Applied, Hello, ServerMessage};
+use stellwerk_protocol::messages::{AgentMessage, Hello, ServerMessage};
 
-use crate::activity::error_texts;
+use crate::activity::record_applied;
 use crate::app::App;
 use crate::browse::{Answer, Job, Pending};
 use crate::desired;
@@ -20,7 +20,6 @@ use crate::model::{Device, DeviceKind};
 use crate::pairing::{code_hash, new_nonce, verify_hello};
 use crate::store::{self, Enrolled, NewDevice, now};
 use crate::waiting::{Decision, Refused};
-use crate::webhook::{self, Event};
 
 /// How long an agent has to answer the challenge.
 const HELLO_TIMEOUT: Duration = Duration::from_secs(30);
@@ -73,7 +72,11 @@ async fn session(app: App, mut socket: WebSocket) {
     if send(&mut socket, &welcome).await.is_ok() {
         serve(&app, &device.id, &mut socket, browse_jobs).await;
     }
-    app.set_offline(&device.id, connection);
+    if !app.set_offline(&device.id, connection) {
+        // Der Agent hat sich neu verbunden, bevor diese Verbindung als tot galt.
+        tracing::info!(device = %device.name, "replaced agent connection ended");
+        return;
+    }
     let _ = app.store().touch_device(&device.id, now()).await;
     let _ = app
         .store()
@@ -134,24 +137,6 @@ async fn serve(app: &App, device_id: &str, socket: &mut WebSocket, mut jobs: mps
                 None => return,
             },
         }
-    }
-}
-
-async fn record_applied(app: &App, device_id: &str, applied: Applied) {
-    let at = now();
-    if let Err(err) = app
-        .store()
-        .set_applied(device_id, applied.revision, at)
-        .await
-    {
-        tracing::warn!(%err, "could not record applied revision");
-    }
-    for text in error_texts(&applied.errors) {
-        let _ = app
-            .store()
-            .add_event(at, Some(device_id), None, "error", &text)
-            .await;
-        webhook::notify(app, Event::Error, Some(device_id), None, &text).await;
     }
 }
 

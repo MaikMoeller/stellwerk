@@ -12,11 +12,15 @@ use crate::app::App;
 use crate::desired::hub_path;
 use crate::local_time;
 use crate::model::{Config, Folder};
-use crate::store::{self, now};
+use crate::store::events::shortened;
+use crate::store::{self, InFolder, Store, now};
 use crate::webhook::{self, Event};
 
 /// How often the hub's folders are searched for conflict copies.
 pub const SCAN_INTERVAL: Duration = Duration::from_secs(30);
+/// Syncthings Zeichen, dass ein Ordner da ist (lib/config/folderconfiguration.go,
+/// `DefaultMarkerName`).
+const FOLDER_MARKER: &str = ".stfolder";
 /// Larger files are not shown as text.
 const TEXT_LIMIT: u64 = 256 * 1024;
 
@@ -104,64 +108,123 @@ pub async fn hub_root(app: &App, folder_id: &str) -> Result<PathBuf> {
     Ok(root(app, folder(&config, folder_id)?))
 }
 
+/// Conflict copies on the hub by folder ID, from the last search.
+#[derive(Debug, Default)]
+pub(crate) struct Conflicts {
+    pub found: BTreeMap<String, Vec<Conflict>>,
+    /// Resolved since the current search began, which may still have seen them.
+    pub resolved: BTreeSet<InFolder>,
+}
+
+impl Conflicts {
+    /// Applies `change`, drops what is resolved, and returns whether the list differs now.
+    pub fn change(&mut self, change: impl FnOnce(&mut Self)) -> bool {
+        let before = self.found.clone();
+        change(self);
+        let resolved = &self.resolved;
+        self.found.retain(|folder, list| {
+            list.retain(|c| !resolved.contains(&(folder.clone(), c.path.clone())));
+            !list.is_empty()
+        });
+        self.found != before
+    }
+}
+
+/// Was eine Suche in einem Ordner auf dem Hub ergab.
+struct Searched {
+    folder: String,
+    /// Der Ordner war da. Ist er nicht eingehängt, sieht er leer aus.
+    there: bool,
+    conflicts: Vec<Conflict>,
+}
+
 /// Searches every folder on the hub now; new conflicts go into the activity feed.
 pub async fn scan(app: &App) -> Result<()> {
+    let _search = app.begin_conflict_search().await;
     let config = app.store().config().await?;
     let roots: Vec<(String, PathBuf)> = config
         .folders
         .iter()
         .map(|f| (f.id.clone(), root(app, f)))
         .collect();
-    let found = tokio::task::spawn_blocking(move || {
+    let searched = tokio::task::spawn_blocking(move || {
         roots
             .into_iter()
-            .map(|(id, root)| (id, files::scan_conflicts(&root, &local_time::offset)))
-            .filter(|(_, conflicts)| !conflicts.is_empty())
-            .collect::<BTreeMap<_, _>>()
+            .map(|(folder, root)| Searched {
+                folder,
+                conflicts: files::scan_conflicts(&root, &local_time::offset),
+                there: root.join(FOLDER_MARKER).exists(),
+            })
+            .collect::<Vec<_>>()
     })
     .await
     .map_err(|err| FilesError::Failed(err.to_string()))?;
 
-    let known: BTreeSet<(String, String)> = app
-        .conflicts()
-        .iter()
-        .flat_map(|(folder, list)| list.iter().map(move |c| (folder.clone(), c.path.clone())))
-        .collect();
-    // Conflicts already there at the start were reported before the restart.
-    let report = app.conflicts_scanned();
-    for (folder, list) in &found {
-        for conflict in list
-            .iter()
-            .filter(|c| !known.contains(&(folder.clone(), c.path.clone())))
-        {
-            let device = device_by_short_id(&config, &conflict.modified_by).map(|d| d.id.as_str());
-            let _ = app
-                .store()
-                .add_event(now(), device, Some(folder), "conflict", &conflict.original)
-                .await;
-            if report {
-                webhook::notify(
-                    app,
-                    Event::Conflict,
-                    device,
-                    Some(folder),
-                    &conflict.original,
-                )
-                .await;
-            }
-        }
+    for (folder, conflict) in remember(app.store(), &searched).await? {
+        report(app, &config, folder, conflict).await;
     }
-    app.set_conflicts(found);
+    let found = searched.into_iter().map(|s| (s.folder, s.conflicts));
+    app.set_conflicts(found.collect());
     Ok(())
 }
 
-/// Scans now and then every [`SCAN_INTERVAL`].
+/// Merkt sich die gefundenen Kopien als gemeldet, vergisst die verschwundenen und gibt die neuen
+/// zurück. Nach einem Update steht statt der Kopie noch ihr Original da (Migration 5).
+async fn remember<'a>(
+    store: &Store,
+    searched: &'a [Searched],
+) -> Result<Vec<(&'a str, &'a Conflict)>> {
+    let reported = store.reported_conflicts().await?;
+    let found: Vec<(InFolder, &str, &Conflict)> = searched
+        .iter()
+        .flat_map(|s| s.conflicts.iter().map(|c| (s.folder.as_str(), c)))
+        .map(|(folder, c)| ((folder.to_string(), c.path.clone()), folder, c))
+        .collect();
+    let present: BTreeSet<&InFolder> = found.iter().map(|(copy, _, _)| copy).collect();
+    let missing: BTreeSet<&str> = searched
+        .iter()
+        .filter(|s| !s.there)
+        .map(|s| s.folder.as_str())
+        .collect();
+    let added: Vec<&InFolder> = present
+        .iter()
+        .copied()
+        .filter(|copy| !reported.contains(*copy))
+        .collect();
+    let gone: Vec<&InFolder> = reported
+        .iter()
+        .filter(|copy| !present.contains(copy) && !missing.contains(copy.0.as_str()))
+        .collect();
+    store.update_reported_conflicts(&added, &gone).await?;
+    let is_new = |copy: &InFolder, conflict: &Conflict| {
+        let original = shortened(&conflict.original).into_owned();
+        !reported.contains(copy) && !reported.contains(&(copy.0.clone(), original))
+    };
+    Ok(found
+        .iter()
+        .filter(|(copy, _, conflict)| is_new(copy, conflict))
+        .map(|(_, folder, conflict)| (*folder, *conflict))
+        .collect())
+}
+
+/// Ein neuer Konflikt kommt in den Verlauf und an den Webhook.
+async fn report(app: &App, config: &Config, folder: &str, conflict: &Conflict) {
+    let device = device_by_short_id(config, &conflict.modified_by).map(|d| d.id.as_str());
+    let original = &conflict.original;
+    let _ = app
+        .store()
+        .add_event(now(), device, Some(folder), "conflict", original)
+        .await;
+    webhook::notify(app, Event::Conflict, device, Some(folder), original).await;
+}
+
+/// Scans now, then every [`SCAN_INTERVAL`] and after a conflict was resolved.
 pub async fn watch(app: App) {
     loop {
         if let Err(err) = scan(&app).await {
             tracing::warn!(%err, "could not search for conflicts");
         }
-        tokio::time::sleep(SCAN_INTERVAL).await;
+        let _ = tokio::time::timeout(SCAN_INTERVAL, app.conflict_search_wanted()).await;
     }
 }
 
@@ -212,7 +275,9 @@ pub async fn content(app: &App, folder_id: &str, copy: &str) -> Result<ConflictC
     })
 }
 
-/// Resolves on the hub, rescans the folder there so Syncthing sends the result out at once.
+/// Resolves on the hub and takes the conflict off the list. The hub then rescans what changed, so
+/// Syncthing sends it out at once; nobody waits for that, and it is no failure of the resolving:
+/// without it, Syncthing finds the change by its watcher or its next full scan.
 pub async fn resolve(app: &App, folder_id: &str, copy: &str, keep: Keep) -> Result<()> {
     let config = app.store().config().await?;
     let folder = folder(&config, folder_id)?;
@@ -221,15 +286,11 @@ pub async fn resolve(app: &App, folder_id: &str, copy: &str, keep: Keep) -> Resu
         .unwrap_or_else(|| "conflict".into());
     let root = root(app, folder);
     let copy_owned = copy.to_string();
-    tokio::task::spawn_blocking(move || {
+    let changed = tokio::task::spawn_blocking(move || {
         files::resolve(&root, &copy_owned, keep, &label, now(), &local_time::offset)
     })
     .await
     .map_err(|err| FilesError::Failed(err.to_string()))??;
-    app.hub_client()
-        .scan(&folder.syncthing_folder_id)
-        .await
-        .map_err(FilesError::from)?;
     let text = match keep {
         Keep::Original => "original",
         Keep::Copy => "copy",
@@ -239,7 +300,24 @@ pub async fn resolve(app: &App, folder_id: &str, copy: &str, keep: Keep) -> Resu
         .store()
         .add_event(now(), None, Some(folder_id), "resolved", text)
         .await;
-    scan(app).await
+    tokio::spawn(rescan(
+        app.clone(),
+        folder.syncthing_folder_id.clone(),
+        changed,
+    ));
+    app.conflict_resolved(folder_id, copy);
+    Ok(())
+}
+
+/// Lässt das Syncthing des Hubs `paths` neu einlesen.
+async fn rescan(app: App, syncthing_folder_id: String, paths: Vec<String>) {
+    if let Err(err) = app
+        .hub_client()
+        .scan_paths(&syncthing_folder_id, &paths)
+        .await
+    {
+        tracing::warn!(%err, folder = %syncthing_folder_id, "could not rescan after resolving a conflict");
+    }
 }
 
 // The only test needs symbolic links, which Windows creates only with extra rights.

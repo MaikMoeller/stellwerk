@@ -22,6 +22,7 @@ pub mod model;
 pub mod pairing;
 pub mod password_prompt;
 pub mod phones;
+pub mod presence;
 pub mod proton;
 pub mod server;
 pub mod share_paths;

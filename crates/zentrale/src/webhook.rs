@@ -17,6 +17,9 @@ use crate::store::now;
 
 /// How long one notice may take before it is given up.
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
+/// Agenten verbinden sich spätestens nach 30 s neu, nach einer Ablehnung nach 60 s; Syncthing auf
+/// einem Handy versucht es alle 20 s (lib/config/optionsconfiguration.go, `ReconnectIntervalS`).
+const FIRST_CHECK: Duration = Duration::from_secs(5 * 60);
 
 #[derive(Debug, Clone)]
 pub struct Settings {
@@ -24,6 +27,9 @@ pub struct Settings {
     pub url: reqwest::Url,
     /// A device offline for this long is reported, once until it is back.
     pub away: Duration,
+    /// Wie lange nach dem Start zum ersten Mal geprüft wird: Bis dahin haben sich die Geräte
+    /// wieder verbunden, die liefen, solange die Zentrale stand.
+    pub first_check: Duration,
     /// How often absences are checked.
     pub check_every: Duration,
 }
@@ -40,6 +46,7 @@ impl Settings {
         Ok(Self {
             url,
             away,
+            first_check: FIRST_CHECK,
             check_every: Duration::from_secs(60),
         })
     }
@@ -192,10 +199,11 @@ pub fn away_devices(
         .collect()
 }
 
-/// Every [`Settings::check_every`]: reports each device that is newly away, and forgets it once
+/// After [`Settings::first_check`], then every [`Settings::check_every`]: reports each device that is newly away, and forgets it once
 /// it is back, so the next absence is reported again. A restart reports long absences anew.
 async fn watch_away(app: App, settings: Settings) {
     let mut reported = BTreeSet::new();
+    tokio::time::sleep(settings.first_check).await;
     loop {
         match app.store().config().await {
             Ok(config) => {

@@ -1,6 +1,8 @@
 //! Devices: enrolling with a one-time code or by approval in the UI, updates on every hello,
 //! renaming, blocking; devices without an agent added by their Syncthing ID.
 
+use std::collections::BTreeSet;
+
 use sqlx::{FromRow, Sqlite, SqliteExecutor, Transaction};
 
 use super::{Result, Store, StoreError, bump, new_id, to_u64};
@@ -222,6 +224,22 @@ impl Store {
         Ok(())
     }
 
+    /// Wie [`Self::touch_device`] für alle `ids`, in einer Anweisung.
+    pub async fn touch_devices(&self, ids: &[String], now: i64) -> Result<()> {
+        if ids.is_empty() {
+            return Ok(());
+        }
+        let ids = serde_json::Value::from(ids).to_string();
+        sqlx::query(
+            "UPDATE devices SET last_seen = ? WHERE id IN (SELECT value FROM json_each(?))",
+        )
+        .bind(now)
+        .bind(ids)
+        .execute(&self.pool)
+        .await?;
+        Ok(())
+    }
+
     pub async fn set_applied(&self, id: &str, revision: u64, now: i64) -> Result<()> {
         sqlx::query("UPDATE devices SET applied_rev = ?, last_seen = ? WHERE id = ?")
             .bind(i64::try_from(revision).unwrap_or(i64::MAX))
@@ -230,6 +248,34 @@ impl Store {
             .execute(&self.pool)
             .await?;
         Ok(())
+    }
+
+    /// Ersetzt die gemeldeten Fehler des Geräts durch das, was `update` aus den bisherigen macht,
+    /// und gibt zurück, was dabei neu ist.
+    pub async fn update_apply_errors(
+        &self,
+        id: &str,
+        update: impl FnOnce(&BTreeSet<String>) -> Vec<String>,
+    ) -> Result<Vec<String>> {
+        let mut tx = self.write().await?;
+        let (before,): (String,) = sqlx::query_as("SELECT apply_errors FROM devices WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&mut *tx)
+            .await?
+            .ok_or(StoreError::NotFound("device"))?;
+        // Unlesbares gilt als keine Fehler: Dann wird höchstens einer noch einmal gemeldet.
+        let before = serde_json::from_str(&before).unwrap_or_default();
+        let after = update(&before);
+        sqlx::query("UPDATE devices SET apply_errors = ? WHERE id = ?")
+            .bind(serde_json::Value::from(after.as_slice()).to_string())
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        tx.commit().await?;
+        Ok(after
+            .into_iter()
+            .filter(|text| !before.contains(text))
+            .collect())
     }
 
     /// Renames, changes the icon or blocks/unblocks. Only blocking changes desired states.

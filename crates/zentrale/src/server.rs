@@ -17,7 +17,7 @@ use tokio::task::JoinHandle;
 use crate::app::App;
 use crate::model::Hub;
 use crate::store::Store;
-use crate::{agents, api, ca, files, headers, hub, mcp, web, webhook};
+use crate::{agents, api, ca, files, headers, hub, mcp, presence, web, webhook};
 
 /// How long [`Running::stop`] waits for open HTTP requests.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
@@ -34,6 +34,8 @@ pub struct Options {
     pub hub_address: String,
     /// How long changes are collected into one activity entry ([`hub::ACTIVITY_WINDOW`]).
     pub activity_window: Duration,
+    /// How often `last_seen` of the devices online is noted ([`presence::NOTE_EVERY`]).
+    pub presence_every: Duration,
     /// Let agents without a code wait for approval in the UI (LAN pairing).
     pub lan_pairing: bool,
     /// The private CA behind the Zentrale's HTTPS, for devices to trust ([`ca`]).
@@ -106,12 +108,14 @@ pub async fn start(options: &Options, listener: TcpListener) -> anyhow::Result<R
         options.activity_window,
     ));
 
-    let conflicts = tokio::spawn(files::watch(app.clone()));
-    let mut tasks = vec![hub_reconcile, hub_watch, conflicts];
+    let presence = tokio::spawn(presence::keep_current(app.clone(), options.presence_every));
+    let mut tasks = vec![hub_reconcile, hub_watch, presence];
     if let Some(settings) = &options.webhook {
         tasks.push(webhook::enable(&app, settings.clone())?);
         tracing::info!("webhook on");
     }
+    // Nach dem Webhook: Schon die erste Suche kann etwas zu melden haben.
+    tasks.push(tokio::spawn(files::watch(app.clone())));
 
     let addr = listener.local_addr()?;
     let (shutdown, stopped) = oneshot::channel();

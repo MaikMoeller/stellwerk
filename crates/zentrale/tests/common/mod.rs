@@ -4,17 +4,21 @@
 #![allow(dead_code)]
 
 pub mod browser;
+pub mod receiver;
 
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use stellwerk_agent::{Network, Options as AgentOptions};
+use stellwerk_engine::Client;
 use stellwerk_engine::download::ensure_syncthing;
 use stellwerk_engine::process::free_port;
+use stellwerk_zentrale::app::App;
+use stellwerk_zentrale::model::Hub;
 use stellwerk_zentrale::pairing::{CODE_LIFETIME_SECS, code_hash, new_code};
 use stellwerk_zentrale::server::{Options, Running, start};
-use stellwerk_zentrale::store::now;
+use stellwerk_zentrale::store::{Store, now};
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
 
@@ -35,12 +39,26 @@ pub async fn start_zentrale(dir: &Path) -> Running {
         hub_listen: hub.clone(),
         hub_address: hub,
         activity_window: Duration::from_secs(1),
+        presence_every: Duration::from_millis(200),
         lan_pairing: true,
         ca_cert: None,
         webhook: None,
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     start(&options, listener).await.unwrap()
+}
+
+/// Eine Zentrale ohne HTTP-Server und ohne eigenes Hub-Syncthing, mit Datenbank und Ordnern in
+/// `dir`; `hub_api` ist die Adresse der API, die sie für die des Hubs hält.
+pub async fn app_without_syncthing(dir: &Path, hub_api: &str) -> App {
+    let store = Store::open(&dir.join("stellwerk.db")).await.unwrap();
+    let hub = Hub {
+        syncthing_id: "HUB".into(),
+        address: "tcp://hub:22001".into(),
+        folders_dir: dir.join("folders").to_string_lossy().into_owned(),
+    };
+    let client = Client::new(hub_api.parse().unwrap(), "none");
+    App::new(store, hub, client).await.unwrap()
 }
 
 /// An agent running in this process, stopped with [`Agent::stop`].

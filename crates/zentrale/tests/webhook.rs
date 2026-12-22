@@ -5,12 +5,9 @@
 mod common;
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::Json;
-use axum::extract::State;
-use axum::routing::post;
+use common::receiver::{events, receiver};
 use common::{start_zentrale, wait_for};
 use serde_json::Value;
 use stellwerk_zentrale::app::App;
@@ -19,42 +16,12 @@ use stellwerk_zentrale::model::DeviceKind;
 use stellwerk_zentrale::store::{NewDevice, now};
 use stellwerk_zentrale::webhook::{self, Event, Settings};
 
-type Received = Arc<Mutex<Vec<Value>>>;
-
-/// A receiver on a free port; returns its address and what it got so far.
-async fn receiver() -> (String, Received) {
-    let received = Received::default();
-    let router = axum::Router::new()
-        .route(
-            "/hook",
-            post(
-                |State(received): State<Received>, Json(body): Json<Value>| async move {
-                    received.lock().unwrap().push(body);
-                },
-            ),
-        )
-        .with_state(received.clone());
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(async move { axum::serve(listener, router).await });
-    (format!("http://{addr}/hook"), received)
-}
-
 fn settings(url: &str, away: Duration) -> Settings {
     Settings {
+        first_check: Duration::ZERO,
         check_every: Duration::from_millis(100),
         ..Settings::new(url, away).unwrap()
     }
-}
-
-fn events(received: &Received, event: &str) -> Vec<Value> {
-    received
-        .lock()
-        .unwrap()
-        .iter()
-        .filter(|body| body["event"] == event)
-        .cloned()
-        .collect()
 }
 
 #[tokio::test]
@@ -112,6 +79,8 @@ async fn conflicts_already_there_at_the_start_are_not_reported_again() {
         "copy",
     )
     .unwrap();
+    // Im Lauf davor gefunden und gemeldet.
+    files::scan(&app).await.unwrap();
     zentrale.stop().await.unwrap();
 
     let zentrale = start_zentrale(tmp.path()).await;
@@ -185,6 +154,23 @@ async fn a_device_away_too_long_is_reported_once_per_absence() {
         (events(&received, "away").len() == 2).then_some(())
     })
     .await;
+    zentrale.stop().await.unwrap();
+}
+
+/// Gleich nach dem Start ist noch kein Agent wieder verbunden; ein Gerät, das lief, solange die
+/// Zentrale stand, ist deshalb nicht weg.
+#[tokio::test]
+async fn right_after_the_start_nobody_is_reported_as_away() {
+    let tmp = tempfile::tempdir().unwrap();
+    let zentrale = start_zentrale(tmp.path()).await;
+    let app = zentrale.app.clone();
+    let (url, received) = receiver().await;
+    let away = Duration::from_secs(3 * 24 * 3600);
+    add_laptop(&app, now() - 4 * 24 * 3600).await;
+    let _watch = webhook::enable(&app, Settings::new(&url, away).unwrap()).unwrap();
+
+    tokio::time::sleep(Duration::from_millis(1_000)).await;
+    assert_eq!(events(&received, "away"), Vec::<Value>::new());
     zentrale.stop().await.unwrap();
 }
 

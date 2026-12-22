@@ -78,7 +78,7 @@ impl Store {
 }
 
 /// Der Text, auf [`MAX_TEXT_CHARS`] Zeichen gekürzt, mit `…` am Ende, wenn etwas fehlt.
-fn shortened(text: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn shortened(text: &str) -> std::borrow::Cow<'_, str> {
     match text.char_indices().nth(MAX_TEXT_CHARS) {
         None => text.into(),
         Some((cut, _)) => format!("{}…", &text[..cut]).into(),
