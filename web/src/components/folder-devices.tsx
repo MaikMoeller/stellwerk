@@ -9,6 +9,7 @@ import { errorMessage } from "../lib/errors";
 import { deviceStatus, nowSeconds } from "../lib/format";
 import { folderSize, shareStatus, syncProgress } from "../lib/live";
 import { type CellMode, matrixDevices, storedMode } from "../lib/matrix";
+import { defaultPath } from "../lib/paths";
 import { appFolderType } from "../lib/phones";
 import { cn } from "../lib/utils";
 import { hasReason } from "../lib/why";
@@ -152,7 +153,7 @@ export function FolderDevices({
             onChange={(row) => set(device.id, row)}
             status={shareStatus(device, live, folder.id, overview.revision)}
             files={explainable(live, folder.id, device) ? folder : undefined}
-            placeholder={`~/Stellwerk/${folder.label}`}
+            placeholder={defaultPath(folder.label)}
             now={now}
           />
         ))}

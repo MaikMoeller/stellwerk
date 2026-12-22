@@ -7,7 +7,7 @@ import { overviewQuery, refresh } from "../backend/queries";
 import { errorMessage } from "../lib/errors";
 import { matrixDevices } from "../lib/matrix";
 import { saveNewFolder } from "../lib/new-folder";
-import { baseName } from "../lib/paths";
+import { baseName, defaultPath } from "../lib/paths";
 import { m } from "../paraglide/messages.js";
 import { PathField } from "./path-field";
 import { Button } from "./ui/button";
@@ -86,7 +86,7 @@ function NewFolderForm({ onDone }: { onDone: () => void }) {
                 value={path}
                 onChange={setPath}
                 onPick={pick}
-                placeholder={`~/Stellwerk/${label.trim()}`}
+                placeholder={defaultPath(label)}
               />
             )}
           </Field>

@@ -1,9 +1,22 @@
 import { defineConfig, devices } from "@playwright/test";
 
-// Against the UI in demo mode (API from fixtures): no Rust, no Syncthing. The CI job runs in
-// the official Playwright image; elsewhere PW_CHROMIUM can point at an installed Chromium and
-// PW_PORT can move the preview server off 4173 when that port is taken.
+// Most tests run against the UI in demo mode (API from fixtures): no Rust, no Syncthing. Those in
+// tests/server use the real build, whose requests and WebSocket the tests answer themselves. The CI
+// job runs in the official Playwright image; elsewhere PW_CHROMIUM can point at an installed
+// Chromium and PW_PORT can move the preview servers off 4173 and 4174 when those ports are taken.
 const port = Number(process.env.PW_PORT ?? 4173);
+
+// `bun --bun vite`: Vite on Bun, as the runner (`bunx vite` would start it on Node through the
+// binary's shebang). `--bypass-lock`: Vite otherwise allows one preview per project, and these two
+// serve different directories.
+const preview = (outDir: string, onPort: number, options: string) => ({
+  command: `bun --bun vite build ${options} --outDir ${outDir} && bun --bun vite preview --outDir ${outDir} --host 127.0.0.1 --strictPort --port ${onPort} --bypass-lock`,
+  cwd: "../web",
+  url: `http://127.0.0.1:${onPort}`,
+  reuseExistingServer: !process.env.CI,
+  timeout: 120_000,
+  stdout: "pipe" as const,
+});
 
 export default defineConfig({
   testDir: "tests",
@@ -18,15 +31,17 @@ export default defineConfig({
     colorScheme: "light",
     launchOptions: process.env.PW_CHROMIUM ? { executablePath: process.env.PW_CHROMIUM } : {},
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
-  // `bun --bun vite`: Vite on Bun, as the runner (`bunx vite` would start it on Node through the
-  // binary's shebang)
-  webServer: {
-    command: `bun --bun vite build --mode demo --outDir dist-demo && bun --bun vite preview --outDir dist-demo --host 127.0.0.1 --strictPort --port ${port}`,
-    cwd: "../web",
-    url: `http://127.0.0.1:${port}`,
-    reuseExistingServer: !process.env.CI,
-    timeout: 120_000,
-    stdout: "pipe",
-  },
+  projects: [
+    { name: "chromium", testIgnore: "**/tests/server/**", use: { ...devices["Desktop Chrome"] } },
+    {
+      name: "server",
+      testDir: "tests/server",
+      use: { ...devices["Desktop Chrome"], baseURL: `http://127.0.0.1:${port + 1}` },
+    },
+  ],
+  webServer: [
+    preview("dist-demo", port, "--mode demo"),
+    // An own directory: `dist` is what the server embeds.
+    preview("dist-server", port + 1, "--emptyOutDir"),
+  ],
 });

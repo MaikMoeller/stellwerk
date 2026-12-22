@@ -91,19 +91,28 @@ pub(super) async fn all(tx: &mut Transaction<'_, Sqlite>) -> Result<(Vec<Folder>
     Ok((folders.into_iter().map(Folder::from).collect(), shares))
 }
 
-/// Where a folder lands on a device unless the admin says otherwise; Syncthing expands `~`.
+/// Where a folder lands on a device unless the admin says otherwise; Syncthing expands `~`. A
+/// directory name on every system: Windows refuses some characters, dots and spaces at the end and
+/// the names of its devices, also with an extension. The UI shows the same path in advance
+/// (`defaultPath` in web/src/lib/paths.ts).
 pub fn default_path(label: &str) -> String {
-    let name: String = label
-        .chars()
-        .map(|c| {
-            if matches!(c, '/' | '\\' | ':') {
-                '-'
-            } else {
-                c
-            }
-        })
-        .collect();
-    format!("~/Stellwerk/{}", name.trim())
+    let forbidden = |c: char| c.is_control() || r#"/\:*?"<>|"#.contains(c);
+    let name = label.trim().replace(forbidden, "-");
+    let name = name.trim_end_matches(|c: char| c == '.' || c.is_whitespace());
+    let stem = name.split('.').next().unwrap_or_default().trim_end();
+    let stem = stem.to_uppercase();
+    let numbered = |device: &str| {
+        let number = stem.strip_prefix(device).unwrap_or_default();
+        matches!(number, "¹" | "²" | "³") || matches!(number.as_bytes(), [b'1'..=b'9'])
+    };
+    let reserved = matches!(stem.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || numbered("COM")
+        || numbered("LPT");
+    match name {
+        "" => "~/Stellwerk/folder".to_string(),
+        _ if reserved => format!("~/Stellwerk/_{name}"),
+        _ => format!("~/Stellwerk/{name}"),
+    }
 }
 
 /// A Syncthing-style folder ID such as `k3j9x-2mwqa`, unique enough per installation.

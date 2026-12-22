@@ -45,6 +45,23 @@ describe("needs", () => {
     expect(needs(overview, onlyAdded).some((n) => n.kind === "kept")).toBe(false);
   });
 
+  it("names a folder whose changes are not noticed at once, unless it has an error anyway", () => {
+    const quiet: Live = { ...live, conflicts: {}, waiting: [], hub: settled };
+    const macbook = quiet.devices.macbook;
+    const photos = macbook?.folders.photos;
+    if (!macbook || !photos) throw new Error("demo without the MacBook's photos");
+    const withPhotos = (extra: Partial<typeof photos>): Live => ({
+      ...quiet,
+      devices: { macbook: { ...macbook, folders: { photos: { ...photos, ...extra } } } },
+    });
+    const watchError = "too many open files";
+    expect(needs(overview, withPhotos({ watchError }))).toMatchObject([
+      { kind: "unwatched", device: "macbook", message: watchError },
+    ]);
+    const both = needs(overview, withPhotos({ watchError, error: "folder path missing" }));
+    expect(both.map((n) => n.kind)).toEqual(["error"]);
+  });
+
   it("adds the agents older than the Zentrale last, in one row, without unapproved ones or phones", () => {
     const last = needs({ ...overview, version: "0.2.0" }, live).at(-1);
     expect(last?.kind === "updates" && last.devices.map((d) => d.name)).toEqual(

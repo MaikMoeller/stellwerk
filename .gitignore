@@ -3,6 +3,7 @@ node_modules/
 /.syncthing-cache/
 dist/
 dist-demo/
+dist-server/
 test-results/
 playwright-report/
 web/src/paraglide/

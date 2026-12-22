@@ -181,3 +181,16 @@ test("saved rows show what the server made of them", async ({ page }) => {
   await expect(path).toHaveValue(before);
   await expect(page.getByRole("button", { name: "Verwerfen" })).toHaveCount(0);
 });
+
+test("the tabs are switched with the arrow keys and name their panel", async ({ page }) => {
+  await page.goto("/folders/projects");
+  await page.getByRole("tab", { name: "Geräte" }).focus();
+  await page.keyboard.press("ArrowRight");
+  const versions = page.getByRole("tab", { name: "Versionen" });
+  await expect(versions).toBeFocused();
+  await expect(versions).toHaveAttribute("aria-selected", "true");
+  await expect(page.getByRole("tabpanel", { name: "Versionen" })).toBeVisible();
+  await expect(page).toHaveURL(/tab=versions/);
+  await page.keyboard.press("End");
+  await expect(page.getByRole("tabpanel", { name: "Einstellungen" })).toBeVisible();
+});

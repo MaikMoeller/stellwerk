@@ -7,6 +7,7 @@ import { statusQuery } from "../backend/queries";
 import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
 import { Brand } from "./brand";
+import { PageTitle } from "./page-title";
 import { ConflictCount, linkDot, linkText, MainNav, SidebarFooter } from "./sidebar";
 
 export function Layout({ children }: { children: ReactNode }) {
@@ -99,12 +100,13 @@ export function PageHeader({
   description,
   actions,
 }: {
-  title: ReactNode;
+  title: string;
   description?: ReactNode;
   actions?: ReactNode;
 }) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-4">
+      <PageTitle title={title} />
       <div className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
         {description && <p className="text-muted-foreground">{description}</p>}

@@ -1,11 +1,14 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Folder as FolderIcon } from "lucide-react";
+import { Tabs } from "radix-ui";
+import type { Folder, Live, Overview } from "../../../api/types";
 import { overviewQuery, statusQuery } from "../../../backend/queries";
 import { ConflictList } from "../../../components/conflict-list";
 import { FolderDevices } from "../../../components/folder-devices";
 import { FolderSettings } from "../../../components/folder-settings";
 import { LoadState } from "../../../components/load-state";
+import { PageTitle } from "../../../components/page-title";
 import { Card } from "../../../components/ui/card";
 import { VersionsList } from "../../../components/versions-list";
 import { byCount } from "../../../lib/i18n";
@@ -55,6 +58,7 @@ function FolderPage() {
 
   return (
     <>
+      <PageTitle title={folder.label} />
       <nav
         aria-label={m.folder_breadcrumb()}
         className="flex items-center gap-2 text-[13px] text-muted-foreground"
@@ -79,58 +83,86 @@ function FolderPage() {
           </span>
         </div>
       </div>
-      <div
-        role="tablist"
-        aria-label={m.folder_tabs()}
-        // Scrolls sideways on a narrow phone, where the fading edge says so; the line is a
-        // shadow, so no tab hangs out of the box.
-        className="flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--line)] max-[400px]:mask-r-from-85%"
+      <Tabs.Root
+        value={tab}
+        onValueChange={(next) => setTab(next as Tab)}
+        className="flex flex-col gap-6"
       >
-        {TABS.map((t) => (
-          <button
-            key={t}
-            type="button"
-            role="tab"
-            aria-selected={tab === t}
-            onClick={() => setTab(t)}
-            // The chosen tab in view, also when the link led to one off the edge.
-            ref={
-              tab === t
-                ? (el) => el?.scrollIntoView?.({ block: "nearest", inline: "nearest" })
-                : undefined
-            }
-            className={cn(
-              "h-11 shrink-0 cursor-pointer border-b-2 px-2.5 text-sm whitespace-nowrap sm:px-3",
-              tab === t ? "border-primary font-medium" : "border-transparent text-muted-foreground",
-            )}
-          >
-            {tabLabel(t)}
-            {t === "conflicts" && conflicts.length > 0 && (
-              <span className="ml-1.5 rounded-full bg-warn px-1.5 text-xs text-warn-foreground">
-                {conflicts.length}
-              </span>
-            )}
-          </button>
-        ))}
-      </div>
-      {tab === "devices" && (
-        <FolderDevices key={folder.id} overview={overview} live={live} folder={folder} />
-      )}
-      {tab === "versions" && <VersionsList folder={folder} />}
-      {tab === "conflicts" &&
-        (!live ? (
-          <LoadState error={liveError} />
-        ) : conflicts.length === 0 ? (
-          <Card className="p-5 text-muted-foreground">{m.folder_no_conflicts()}</Card>
-        ) : (
-          <ConflictList
-            key={folder.id}
-            folderId={folder.id}
-            conflicts={conflicts}
-            devices={overview.devices}
+        <Tabs.List
+          aria-label={m.folder_tabs()}
+          // Scrolls sideways on a narrow phone, where the fading edge says so; the line is a
+          // shadow, so no tab hangs out of the box.
+          className="flex gap-1 overflow-x-auto shadow-[inset_0_-1px_0_var(--line)] max-[400px]:mask-r-from-85%"
+        >
+          {TABS.map((t) => (
+            <Tabs.Trigger
+              key={t}
+              value={t}
+              // The chosen tab in view, also when the link led to one off the edge.
+              ref={
+                tab === t
+                  ? (el) => el?.scrollIntoView?.({ block: "nearest", inline: "nearest" })
+                  : undefined
+              }
+              className={cn(
+                "h-11 shrink-0 cursor-pointer border-b-2 px-2.5 text-sm whitespace-nowrap sm:px-3",
+                tab === t
+                  ? "border-primary font-medium"
+                  : "border-transparent text-muted-foreground",
+              )}
+            >
+              {tabLabel(t)}
+              {t === "conflicts" && conflicts.length > 0 && (
+                <span className="ml-1.5 rounded-full bg-warn px-1.5 text-xs text-warn-foreground">
+                  {conflicts.length}
+                </span>
+              )}
+            </Tabs.Trigger>
+          ))}
+        </Tabs.List>
+        <Tabs.Content value={tab} className="flex flex-col gap-6">
+          <TabContent
+            tab={tab}
+            overview={overview}
+            live={live}
+            liveError={liveError}
+            folder={folder}
           />
-        ))}
-      {tab === "settings" && <FolderSettings folder={folder} />}
+        </Tabs.Content>
+      </Tabs.Root>
     </>
+  );
+}
+
+function TabContent({
+  tab,
+  overview,
+  live,
+  liveError,
+  folder,
+}: {
+  tab: Tab;
+  overview: Overview;
+  live: Live | undefined;
+  liveError: Error | null;
+  folder: Folder;
+}) {
+  if (tab === "devices") {
+    return <FolderDevices key={folder.id} overview={overview} live={live} folder={folder} />;
+  }
+  if (tab === "versions") return <VersionsList folder={folder} />;
+  if (tab === "settings") return <FolderSettings folder={folder} />;
+  if (!live) return <LoadState error={liveError} />;
+  const conflicts = live.conflicts[folder.id] ?? [];
+  if (conflicts.length === 0) {
+    return <Card className="p-5 text-muted-foreground">{m.folder_no_conflicts()}</Card>;
+  }
+  return (
+    <ConflictList
+      key={folder.id}
+      folder={folder}
+      conflicts={conflicts}
+      devices={overview.devices}
+    />
   );
 }

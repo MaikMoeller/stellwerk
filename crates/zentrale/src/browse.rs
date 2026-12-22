@@ -111,14 +111,16 @@ pub async fn ask(
 ) -> Result<Answer, BrowseError> {
     let jobs = jobs.ok_or(BrowseError::Offline)?;
     let (reply, answer) = oneshot::channel();
-    jobs.send(Job { request, reply })
+    // The queue may be full because the connection hangs, so it counts towards the timeout.
+    let answered = async {
+        let sent = jobs.send(Job { request, reply }).await;
+        sent.map_err(|_| BrowseError::Offline)?;
+        let result = answer.await.map_err(|_| BrowseError::Offline)?;
+        result.map_err(BrowseError::Failed)
+    };
+    tokio::time::timeout(timeout, answered)
         .await
-        .map_err(|_| BrowseError::Offline)?;
-    match tokio::time::timeout(timeout, answer).await {
-        Ok(Ok(result)) => result.map_err(BrowseError::Failed),
-        Ok(Err(_)) => Err(BrowseError::Offline),
-        Err(_) => Err(BrowseError::NoAnswer),
-    }
+        .unwrap_or(Err(BrowseError::NoAnswer))
 }
 
 /// The directory from a browse answer.
@@ -208,6 +210,18 @@ mod tests {
 
     fn browse(path: &str) -> Request {
         Request::Browse { path: path.into() }
+    }
+
+    /// Eine Verbindung, die nichts mehr abholt, füllt die Schlange; auch dann endet die Frage.
+    #[tokio::test]
+    async fn a_full_queue_counts_as_no_answer() {
+        let (jobs, _received) = mpsc::channel(1);
+        let (reply, _) = oneshot::channel();
+        let request = browse("/first");
+        jobs.send(Job { request, reply }).await.unwrap();
+        let asked = ask(Some(jobs), browse("/second"), QUICK);
+        let answer = tokio::time::timeout(Duration::from_secs(5), asked).await;
+        assert_eq!(answer.expect("ask should end"), Err(BrowseError::NoAnswer));
     }
 
     #[tokio::test]

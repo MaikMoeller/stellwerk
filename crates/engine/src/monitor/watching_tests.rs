@@ -17,6 +17,8 @@ struct Fake {
     asked: Arc<Mutex<Vec<String>>>,
     /// The events kept per mask, from the first request for it on (lib/api/api.go, `getEventSub`).
     kept: Arc<Mutex<BTreeMap<String, Kept>>>,
+    /// The next request that starts with this fails.
+    fails: Arc<Mutex<Option<&'static str>>>,
     /// The folder that changes while the first snapshot reads the last one.
     changes_early: Option<&'static str>,
 }
@@ -64,8 +66,14 @@ impl Fake {
             reply(asked)
         };
         let body = body.to_string();
+        let failed = self
+            .fails
+            .lock()
+            .unwrap()
+            .take_if(|f| asked.starts_with(*f));
+        let status = failed.map_or("200 OK", |_| "500 Internal Server Error");
         let answer = format!(
-            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
             body.len()
         );
         let _ = socket.write_all(answer.as_bytes()).await;
@@ -99,6 +107,14 @@ impl Fake {
                 let dropped = kept.events.len().saturating_sub(BUFFER);
                 kept.events.drain(..dropped);
             }
+        }
+    }
+
+    /// Syncthing drops an event that a subscriber does not take in time, but counts it
+    /// (lib/events/events.go, `sendEvent`).
+    fn drops_an_event(&self) {
+        for kept in self.kept.lock().unwrap().values_mut() {
+            kept.last_id += 1;
         }
     }
 
@@ -198,6 +214,28 @@ async fn events_that_fell_out_of_the_buffer_make_it_read_everything() {
         fake.happens("LocalIndexUpdated", json!({ "folder": "small" }));
     }
     fake.wait_for(BIG, 2).await;
+}
+
+#[tokio::test]
+async fn an_event_missing_between_others_makes_it_read_everything() {
+    let fake = Fake::default();
+    let (_shown, _changes) = watch_fake(&fake).await;
+    // Without an await in between, both arrive in one answer.
+    fake.happens("StateChanged", json!({ "folder": "small" }));
+    fake.drops_an_event();
+    fake.happens("StateChanged", json!({ "folder": "small" }));
+    fake.wait_for(BIG, 2).await;
+}
+
+#[tokio::test]
+async fn a_failed_read_is_made_up_for_with_the_next_event() {
+    let fake = Fake::default();
+    let (_shown, _changes) = watch_fake(&fake).await;
+    *fake.fails.lock().unwrap() = Some(BIG);
+    fake.happens("StateChanged", json!({ "folder": "big" }));
+    fake.wait_for(BIG, 2).await;
+    fake.happens("StateChanged", json!({ "folder": "small" }));
+    fake.wait_for(BIG, 3).await;
 }
 
 /// Syncthing keeps the last 1000 events of a mask; a burst must not wait for the snapshots.

@@ -1,6 +1,6 @@
 import type { Conflict, Device, Folder, Live, Overview, WaitingDevice } from "../api/types";
 import { agentOutdated } from "./devices";
-import { folderErrors } from "./live";
+import { folderErrors, unwatched } from "./live";
 import { knockAsWaiting, openInvitations } from "./phones";
 
 /** Something on the overview only the person can settle, one row each in „Braucht dich“. */
@@ -8,6 +8,7 @@ export type Need =
   | { kind: "conflict"; folder: Folder; conflict: Conflict }
   | { kind: "waiting"; device: WaitingDevice }
   | { kind: "error"; folder: Folder; deviceId: string | null; device: string; message: string }
+  | { kind: "unwatched"; folder: Folder; deviceId: string | null; device: string; message: string }
   | { kind: "kept"; folder: Folder; device: Device }
   | { kind: "invitation"; folder: Folder; device: Device }
   | { kind: "never"; device: Device }
@@ -43,7 +44,7 @@ function invitations(overview: Overview, live: Live | undefined) {
 
 /**
  * Conflicts first (a choice is open), then devices waiting for approval (agents in the LAN and
- * phones that knocked at the hub), errors, local changes on devices that only receive, open
+ * phones that knocked at the hub), errors, folders whose changes are noticed late, local changes on devices that only receive, open
  * invitations on phones, devices whose agent never signed in, and last the agents older than
  * the Zentrale, together. A device that is only offline is not here: nothing to settle, the
  * status line names it.
@@ -66,6 +67,13 @@ export function needs(overview: Overview, live: Live | undefined): Need[] {
       ...error,
     })),
   );
+  const late = overview.folders.flatMap((folder) =>
+    unwatched(overview, live, folder.id).map((found) => ({
+      kind: "unwatched" as const,
+      folder,
+      ...found,
+    })),
+  );
   // Created, but its agent never signed in: it waits for the install on the device.
   const never = overview.devices
     .filter((d) => d.approved && d.managed && !d.online && d.lastSeen === null)
@@ -77,6 +85,7 @@ export function needs(overview: Overview, live: Live | undefined): Need[] {
     ...conflicts,
     ...waiting,
     ...errors,
+    ...late,
     ...kept(overview, live),
     ...invitations(overview, live),
     ...never,
@@ -93,6 +102,8 @@ export function needKey(need: Need): string {
       return `waiting-${need.device.fingerprint}`;
     case "error":
       return `error-${need.folder.id}-${need.deviceId ?? "hub"}`;
+    case "unwatched":
+      return `unwatched-${need.folder.id}-${need.deviceId ?? "hub"}`;
     case "kept":
       return `kept-${need.folder.id}-${need.device.id}`;
     case "invitation":

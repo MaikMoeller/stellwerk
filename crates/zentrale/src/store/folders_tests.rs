@@ -16,6 +16,34 @@ fn default_paths_keep_the_name_but_no_separators() {
     assert_eq!(default_path("a/b:c"), "~/Stellwerk/a-b-c");
 }
 
+/// Dieselben Fälle prüft web/src/lib/paths.test.ts: Die Oberfläche zeigt den Pfad vorab an.
+#[test]
+fn default_paths_work_on_windows_and_stay_below_stellwerk() {
+    for (label, name) in [
+        ("Was? \"Alles\" <neu> | *", "Was- -Alles- -neu- - -"),
+        ("Tab\there", "Tab-here"),
+        ("Usw...", "Usw"),
+        ("v1. ", "v1"),
+        (".config", ".config"),
+        ("CON", "_CON"),
+        ("aux.txt", "_aux.txt"),
+        ("lpt1", "_lpt1"),
+        ("com¹", "_com¹"),
+        ("con .txt", "_con .txt"),
+        ("Console", "Console"),
+        ("\u{feff}Fotos", "\u{feff}Fotos"),
+        ("\u{85}Fotos", "Fotos"),
+        ("..", "folder"),
+        (" . ", "folder"),
+    ] {
+        assert_eq!(
+            default_path(label),
+            format!("~/Stellwerk/{name}"),
+            "{label:?}"
+        );
+    }
+}
+
 #[test]
 fn folder_ids_look_like_syncthings() {
     let id = syncthing_folder_id();

@@ -1,4 +1,4 @@
-import type { Conflict, Device } from "../api/types";
+import type { Conflict, Device, Folder } from "../api/types";
 import { ConflictCard } from "./conflict-card";
 import { More, usePaged } from "./paged";
 
@@ -7,11 +7,11 @@ const PAGE = 10;
 
 /** Die Konflikte eines Ordners. */
 export function ConflictList({
-  folderId,
+  folder,
   conflicts,
   devices,
 }: {
-  folderId: string;
+  folder: Folder;
   conflicts: readonly Conflict[];
   devices: readonly Device[];
 }) {
@@ -19,12 +19,7 @@ export function ConflictList({
   return (
     <>
       {conflicts.slice(0, shown).map((conflict) => (
-        <ConflictCard
-          key={conflict.path}
-          folderId={folderId}
-          conflict={conflict}
-          devices={devices}
-        />
+        <ConflictCard key={conflict.path} folder={folder} conflict={conflict} devices={devices} />
       ))}
       <More next={next} more={more} />
     </>

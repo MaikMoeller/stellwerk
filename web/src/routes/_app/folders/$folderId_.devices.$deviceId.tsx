@@ -2,6 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { overviewQuery, statusQuery } from "../../../backend/queries";
 import { LoadState } from "../../../components/load-state";
+import { PageTitle } from "../../../components/page-title";
 import { SyncFiles } from "../../../components/sync-files/sync-files";
 import { m } from "../../../paraglide/messages.js";
 
@@ -28,12 +29,15 @@ function SyncFilesPage() {
     );
   }
   return (
-    <SyncFiles
-      key={`${folderId}/${deviceId}`}
-      folder={folder}
-      device={device}
-      devices={overview.devices}
-      live={live}
-    />
+    <>
+      <PageTitle title={`${folder.label} · ${device.name}`} />
+      <SyncFiles
+        key={`${folderId}/${deviceId}`}
+        folder={folder}
+        device={device}
+        devices={overview.devices}
+        live={live}
+      />
+    </>
   );
 }

@@ -2,6 +2,7 @@ target/
 **/node_modules/
 **/dist/
 **/dist-demo/
+**/dist-server/
 .syncthing-cache/
 web/src/paraglide/
 web/project.inlang/cache/

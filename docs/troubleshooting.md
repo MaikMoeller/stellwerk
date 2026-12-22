@@ -62,6 +62,25 @@ log then says `Syncthing is still starting` every minute. Let it finish: if you 
 it is working on starts over. Until then the web UI doesn't answer, or `stellwerk-agent status` says
 that the agent is not running.
 
+**“notices changes only at the next scan”**{ #unwatched }
+Syncthing cannot watch the folder and finds changes only when it scans it, once an hour. The message
+says why:
+
+- `Please increase inotify limits`: Linux allows only so many watched directories and watchers. Raise
+  both on the machine named in the message; for the server in a container that is the host:
+
+    ```sh
+    printf 'fs.inotify.max_user_watches=524288\nfs.inotify.max_user_instances=512\n' \
+      | sudo tee /etc/sysctl.d/90-stellwerk.conf
+    sudo sysctl --system
+    ```
+
+- `permission denied`: a single directory that the agent cannot read stops the watching of the whole
+  folder. Make it readable, or exclude it with an ignore pattern.
+
+The message can stay for a while after that: Syncthing tries again by itself, after a minute at first
+and at the latest after about an hour.
+
 **On Linux the agent stops when I log out.**
 That is how systemd user services work. `loginctl enable-linger $USER` keeps it running.
 

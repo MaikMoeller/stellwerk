@@ -36,3 +36,14 @@ test("a phone never scrolls sideways", async ({ page }) => {
     expect(scroll, path).toBeLessThanOrEqual(inner);
   }
 });
+
+test("every page has its own title", async ({ page }) => {
+  await page.goto("/");
+  await expect(page).toHaveTitle("Übersicht – Stellwerk");
+  await page.getByRole("navigation").getByRole("link", { name: "Ordner" }).click();
+  await expect(page).toHaveTitle("Ordner – Stellwerk");
+  await page.getByRole("link", { name: /Photos/ }).click();
+  await expect(page).toHaveTitle("Photos – Stellwerk");
+  await page.goto("/login");
+  await expect(page).toHaveTitle("Stellwerk");
+});

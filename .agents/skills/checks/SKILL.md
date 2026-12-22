@@ -19,7 +19,7 @@ cargo clippy --all-targets -- -D warnings
 cargo test                   # lädt das festgelegte Syncthing einmal nach .syncthing-cache/ (die CI: cargo nextest run)
 bun run --filter web check   # Biome, tsc --noEmit, Vitest, vite build
 bun checks                   # Dateigröße, Texte der Oberfläche, keine Ringe zwischen Modulen, kein `let` (checks.json, firsttris/workflows)
-bun run e2e                  # Playwright (bun --bun playwright test) auf dem Demo-Build
+bun run e2e                  # Playwright (bun --bun playwright test) auf dem Demo-Build, tests/server auf dem normalen
 zensical build --strict      # wenn docs/ oder mkdocs.yml geändert sind
 ```
 

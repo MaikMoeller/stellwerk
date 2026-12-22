@@ -330,14 +330,15 @@ quiet for 25 seconds.
 `src/api/types.ts` checks every response with Zod. `bun run dev:demo` starts the UI with fixtures
 (`src/demo/`) without a server. The Playwright tests in `e2e/` and the screenshots
 (`bun run screenshots` or **Actions → Update screenshots**) use the same demo mode, so they need
-neither Rust nor Syncthing.
+neither Rust nor Syncthing. What the demo cannot show, such as a lost connection or a failing
+server, is tested in `e2e/tests/server/` with the real build; the tests answer its requests.
 
 ## Live status and activity { #live-status-und-aktivitat }
 
 The engine's monitor (`crates/engine/src/monitor.rs`) long-polls Syncthing's `/rest/events` and
 reads `/rest/db/status` afresh for the folders the events name, at most once per second. An event
 that names no folder, such as a changed configuration or connection, makes it read every folder, and
-so do events missing from Syncthing's buffer and about 30 seconds without a full read: counting is costly for Syncthing in a folder with many files.
+so do events that Syncthing dropped and about 30 seconds without a full read: counting is costly for Syncthing in a folder with many files.
 
 - Each agent sends the result as `status` over its WebSocket.
 - The server watches the hub the same way, also reads who is connected and who knocked
@@ -348,6 +349,8 @@ so do events missing from Syncthing's buffer and about 30 seconds without a full
   device itself can tell them apart, so its `status` also contains `need_items` and
   `local_changes`, and the UI shows “In sync, 1,903 local changes” instead of “Receiving”. Older
   agents leave both out; the UI then keeps the hub's numbers.
+- When Syncthing cannot watch a folder (`watchError`, e.g. the limit of inotify), the status says so
+  as `watch_error`, and the overview lists it under “Needs you”: changes then wait for the next scan.
 - Changes arriving at the hub (`RemoteChangeDetected`, with the short ID of the device that made
   them) come through a request of their own, so a large sync does not push them out of Syncthing's
   buffer of 1,000 events. They are counted per device and folder over 30 seconds and written to the

@@ -49,6 +49,8 @@ pub struct FolderView {
     pub errors: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub watch_error: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -110,6 +112,7 @@ fn folder_view(status: &FolderStatus) -> FolderView {
         local_changes_on_hub: status.local_changes_on_hub,
         errors: status.errors,
         error: status.error.clone(),
+        watch_error: status.watch_error.clone(),
     }
 }
 
@@ -346,5 +349,13 @@ mod tests {
                 ("pc".to_string(), "docs".to_string(), 1)
             ]
         );
+    }
+
+    #[test]
+    fn the_view_passes_on_why_a_folder_is_not_watched() {
+        let mut found = status("st-photos", SyncState::Idle);
+        found.watch_error = Some("permission denied".into());
+        let json = serde_json::to_value(folder_view(&found)).unwrap();
+        assert_eq!(json["watchError"], "permission denied");
     }
 }

@@ -91,6 +91,21 @@ export function folderErrors(overview: Overview, live: Live | undefined, folderI
   return found;
 }
 
+/** Where Syncthing cannot watch a folder and finds changes late; an error there says more. */
+export function unwatched(overview: Overview, live: Live | undefined, folderId: string) {
+  const online = holders(overview, folderId).filter((device) => device.online);
+  return [
+    { deviceId: null, device: m.server(), status: live?.hub.folders[folderId] },
+    ...online.map((device) => ({
+      deviceId: device.id,
+      device: device.name,
+      status: live?.devices[device.id]?.folders[folderId],
+    })),
+  ].flatMap(({ deviceId, device, status }) =>
+    status?.watchError && !status.error ? [{ deviceId, device, message: status.watchError }] : [],
+  );
+}
+
 /**
  * Changes a device made itself in a folder it only receives that the others lack: they stay
  * until someone decides (files only the device has count for nothing).

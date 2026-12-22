@@ -15,7 +15,7 @@ too.
 | `crates/agent` | `stellwerk-agent`: pairing, the connection to the server, the background service, `status`, the tray icon on Linux; `src/bin/background.rs` is the Windows program without a console |
 | `crates/zentrale` | `stellwerk`: the Stellwerk server — axum server, SQLite store with migrations, derivation of the desired state, hub, live status, pairing, mDNS, the embedded UI |
 | `web/` | the web UI: React (built with the TanStack Redact runtime), TanStack Router and Query, Tailwind, Paraglide; colours and fonts from [`@firsttris/design`](https://github.com/firsttris/design) (see [The look](#the-look)); `src/demo/` contains the demo data |
-| `e2e/` | Playwright tests and the screenshots, against the UI in demo mode |
+| `e2e/` | Playwright tests and the screenshots, against the UI in demo mode; `tests/server/` against the normal build |
 | `docker/Dockerfile` | the server's image |
 | `installer/windows/` | the NSIS script of the Windows installer |
 | `scripts/` | the smoke tests for service and installer that CI runs on real systems |
@@ -96,7 +96,7 @@ behind the bar at the top. The login card has the same head (`components/brand.t
 | `cargo test` | each crate's unit tests and the integration tests in `crates/*/tests` against real Syncthing instances (the pinned version is downloaded once to `.syncthing-cache/`); on Linux also the tray icon on a private session bus (`crates/agent/tests/tray.rs`, needs `dbus-daemon`, skipped without it outside CI) |
 | `bun run --filter web check` | Biome, `tsc --noEmit`, Vitest, `vite build` |
 | `bun checks` | files over 400 lines, the UI texts, import cycles between modules (the folders of `web/src`), `let` outside tests and that `e2e/tests/accessibility.spec.ts` opens every page of the router, with the [checks from firsttris/workflows](https://github.com/firsttris/workflows#checks) and `checks.json`; older large files, texts and `let` are listed in `.checks/` and may only shrink. `bun checks pr` gives hints on the branch, such as a function that is new or has grown past 80 lines |
-| `bun run e2e` | Playwright against the demo build, runner and Vite on Bun (`bun --bun playwright test`), with axe on every page in light and dark and every page at 375 px without sideways scrolling; `PW_CHROMIUM=/path/to/chrome` outside the Playwright image, `PW_PORT` if 4173 is taken |
+| `bun run e2e` | Playwright against the demo build and, in `tests/server/`, the normal build with a stand-in for the server; runner and Vite on Bun (`bun --bun playwright test`), with axe on every page in light and dark and every page at 375 px without sideways scrolling; `PW_CHROMIUM=/path/to/chrome` outside the Playwright image, `PW_PORT` if 4173 or 4174 is taken (it uses that port and the next) |
 | `zensical build --strict` | the docs, with broken links as errors |
 
 The integration tests are the roadmap's milestones:

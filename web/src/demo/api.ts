@@ -9,6 +9,7 @@ import {
   type Share,
 } from "../api/types";
 import { nowSeconds } from "../lib/format";
+import { defaultPath } from "../lib/paths";
 import {
   type DemoState,
   demoConflictContent,
@@ -238,7 +239,7 @@ export function demoApi(seed: DemoState = demoState(nowSeconds())): Api {
         );
         shares = shares.filter((s) => s !== current);
         if (change.mode) {
-          const path = change.path?.trim() || current?.path || `~/Stellwerk/${folder.label}`;
+          const path = change.path?.trim() || current?.path || defaultPath(folder.label);
           shares = [...shares, { ...change, mode: change.mode, path }];
         }
       }

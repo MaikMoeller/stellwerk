@@ -10,6 +10,7 @@ import { lastSeen, StateBadge, statusLine } from "../../../components/device-car
 import { DeviceIcon } from "../../../components/device-icon";
 import { LoadState } from "../../../components/load-state";
 import { ModeIcon } from "../../../components/matrix-cell";
+import { PageTitle } from "../../../components/page-title";
 import { Card } from "../../../components/ui/card";
 import { deviceMeta, deviceState } from "../../../lib/device-state";
 import { nowSeconds } from "../../../lib/format";
@@ -39,6 +40,7 @@ function DevicePage() {
   const now = nowSeconds();
   return (
     <>
+      <PageTitle title={device.name} />
       <nav
         aria-label={m.folder_breadcrumb()}
         className="flex items-center gap-2 text-[13px] text-muted-foreground"

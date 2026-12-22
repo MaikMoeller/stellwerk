@@ -81,6 +81,7 @@ fn live_with_size(folder: &str, bytes: u64) -> LiveView {
             local_changes_on_hub: None,
             errors: 0,
             error: None,
+            watch_error: None,
         },
     );
     live

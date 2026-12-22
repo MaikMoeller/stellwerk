@@ -130,7 +130,7 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun checks
 
-  # The UI in demo mode in the official Playwright image of the version in the lockfile
+  # The UI, mostly in demo mode, in the official Playwright image of the version in the lockfile
   e2e-image:
     needs: changes
     if: ${{ needs.changes.outputs.web == 'true' }}

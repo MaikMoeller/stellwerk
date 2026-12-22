@@ -103,6 +103,8 @@ and the browser remembers that. With nothing open, it says **Nothing to do.**
   ([Waiting devices](#waiting-devices)).
 - **Error in … on …**: Syncthing reports files it could not sync on a device, e.g. because a path
   is not writable.
+- **… notices changes only at the next scan**: Syncthing cannot watch the folder there
+  ([What helps](troubleshooting.md#unwatched)).
 - **… has changes of its own and does not pass them on**: a device set to Receive only changed or
   deleted files itself. **Show** opens the files with what you can do
   ([Files that are not in sync](#why-not-100)).
@@ -399,8 +401,9 @@ copy is shown in full.
 | **Keep this version** (right, the copy) | the copy gets the file's name; the current file goes into the versions |
 | **Keep both** | the copy is renamed next to the file to `name.<device>.ext`, e.g. `config.workbench.ts` |
 
-The change happens on the server and is synced from there to every device. Nothing is lost: a
-discarded side can be restored in the **Versions** tab.
+The change happens on the server and is synced from there to every device. A discarded
+side can be restored in the **Versions** tab. If the folder keeps no versions, it stays in the
+directory `.stversions` on the server, as the text under the conflict says.
 
 ## API tokens { #api-tokens }
 

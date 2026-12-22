@@ -1,7 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleCheck, Copy, Link2 } from "lucide-react";
-import { type ReactNode, useEffect, useRef, useState } from "react";
-import type { Device, Enrollment } from "../api/types";
+import { Tabs } from "radix-ui";
+import { useEffect, useRef, useState } from "react";
+import type { Device } from "../api/types";
 import { api } from "../backend";
 import { overviewQuery, refresh } from "../backend/queries";
 import { copyToClipboard } from "../lib/clipboard";
@@ -9,7 +10,7 @@ import { errorMessage } from "../lib/errors";
 import { osLabel } from "../lib/format";
 import { byCount } from "../lib/i18n";
 import { type Os, pairCommand } from "../lib/pairing";
-import { cn } from "../lib/utils";
+import { defaultPath } from "../lib/paths";
 import { m } from "../paraglide/messages.js";
 import { PathField } from "./path-field";
 import { PhonePairing } from "./phone-pairing";
@@ -44,6 +45,7 @@ export function PairDialog({ variant = "outline" }: { variant?: "outline" | "def
 function PairDialogContent({ onDone }: { onDone: () => void }) {
   const [tab, setTab] = useState<Tab>("linux");
   const [phone, setPhone] = useState<Device | undefined>();
+  const agent = useAgentPairing();
   return (
     <DialogContent
       title={m.pair_device()}
@@ -51,42 +53,46 @@ function PairDialogContent({ onDone }: { onDone: () => void }) {
     >
       {phone ? (
         <PhoneSetup device={phone} onDone={onDone} />
-      ) : tab === "android" ? (
-        <>
-          <Tabs tab={tab} onTab={setTab} />
-          <PhonePairing onAdded={setPhone} />
-        </>
+      ) : agent.device && tab !== "android" ? (
+        <NewDevice device={agent.device} onDone={onDone} />
       ) : (
-        <AgentPairing os={tab} tabs={<Tabs tab={tab} onTab={setTab} />} onDone={onDone} />
+        <Tabs.Root
+          value={tab}
+          onValueChange={(next) => setTab(next as Tab)}
+          className="flex flex-col gap-5"
+        >
+          <OsTabs />
+          <Tabs.Content value={tab} className="flex flex-col gap-5">
+            {tab === "android" ? (
+              <PhonePairing onAdded={setPhone} />
+            ) : (
+              <Waiting os={tab} pairing={agent} onCancel={onDone} />
+            )}
+          </Tabs.Content>
+        </Tabs.Root>
       )}
     </DialogContent>
   );
 }
 
-function Tabs({ tab, onTab }: { tab: Tab; onTab: (tab: Tab) => void }) {
+function OsTabs() {
   return (
-    <div role="tablist" aria-label={m.pair_os()} className="flex gap-1 rounded-lg bg-muted p-1">
+    <Tabs.List aria-label={m.pair_os()} className="flex gap-1 rounded-lg bg-muted p-1">
       {TABS.map((t) => (
-        <button
+        <Tabs.Trigger
           key={t}
-          type="button"
-          role="tab"
-          aria-selected={t === tab}
-          onClick={() => onTab(t)}
-          className={cn(
-            "h-9 flex-1 cursor-pointer rounded-md px-2 text-sm",
-            t === tab ? "bg-background font-medium shadow-sm" : "text-subtle-foreground",
-          )}
+          value={t}
+          className="h-9 flex-1 cursor-pointer rounded-md px-2 text-sm text-subtle-foreground data-[state=active]:bg-background data-[state=active]:font-medium data-[state=active]:text-foreground data-[state=active]:shadow-sm"
         >
           {tabLabel(t)}
-        </button>
+        </Tabs.Trigger>
       ))}
-    </div>
+    </Tabs.List>
   );
 }
 
-/** A code for the agent, the command for `os`, then the new device's folders. */
-function AgentPairing({ os, tabs, onDone }: { os: Os; tabs: ReactNode; onDone: () => void }) {
+/** A code for an agent, and the device once it signed in with it. */
+function useAgentPairing() {
   // A query, not an effect: one code per opened dialog, also under StrictMode; dropped on close.
   const enrollment = useQuery({
     queryKey: ["new-enrollment"],
@@ -104,22 +110,13 @@ function AgentPairing({ os, tabs, onDone }: { os: Os; tabs: ReactNode; onDone: (
     enabled: code !== undefined && !expired,
     refetchInterval: (query) => (query.state.data?.device ? false : 2_000),
   });
-  const device = status.data?.device;
-
-  if (device) return <NewDevice device={device} onDone={onDone} />;
-  return (
-    <>
-      {tabs}
-      <Waiting
-        os={os}
-        enrollment={enrollment.data}
-        expired={expired}
-        onNewCode={() => void enrollment.refetch()}
-        error={enrollment.error ? errorMessage(enrollment.error) : undefined}
-        onCancel={onDone}
-      />
-    </>
-  );
+  return {
+    device: status.data?.device,
+    enrollment: enrollment.data,
+    expired,
+    onNewCode: () => void enrollment.refetch(),
+    error: enrollment.error ? errorMessage(enrollment.error) : undefined,
+  };
 }
 
 /** True once `expiresAt` (seconds) has passed; the server keeps answering for a dead code. */
@@ -134,19 +131,14 @@ function useExpired(expiresAt: number | undefined): boolean {
   return expired;
 }
 
+/** The command for `os`, until a device signs in. */
 function Waiting({
   os,
-  enrollment,
-  expired,
-  onNewCode,
-  error,
+  pairing: { enrollment, expired, onNewCode, error },
   onCancel,
 }: {
   os: Os;
-  enrollment: Enrollment | undefined;
-  expired: boolean;
-  onNewCode: () => void;
-  error: string | undefined;
+  pairing: ReturnType<typeof useAgentPairing>;
   onCancel: () => void;
 }) {
   const [copied, setCopied] = useState<"copied" | "selected" | undefined>();
@@ -206,7 +198,11 @@ function Waiting({
           </a>
           {error && <span className="text-sm text-danger">{error}</span>}
         </div>
-        {expired ? (
+        {error ? (
+          <Button variant="outline" size="sm" className="self-start" onClick={onNewCode}>
+            {m.pair_new_code()}
+          </Button>
+        ) : expired ? (
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-dashed border-border-strong p-3">
             <div className="flex flex-col">
               <span className="font-medium">{m.pair_expired()}</span>
@@ -314,7 +310,7 @@ function NewDevice({ device, onDone }: { device: Device; onDone: () => void }) {
                       device: name.trim() || device.name,
                     })}
                     value={picked.get(folder.id) ?? ""}
-                    placeholder={`~/Stellwerk/${folder.label}`}
+                    placeholder={defaultPath(folder.label)}
                     onChange={(path) => setPath(folder.id, path)}
                   />
                 </div>

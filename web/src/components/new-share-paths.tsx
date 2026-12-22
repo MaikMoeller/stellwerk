@@ -1,5 +1,6 @@
 import type { Device, Folder } from "../api/types";
 import { cellKey, type Draft, type DraftPaths } from "../lib/matrix";
+import { defaultPath } from "../lib/paths";
 import { m } from "../paraglide/messages.js";
 import { PathField } from "./path-field";
 
@@ -42,7 +43,7 @@ export function NewSharePaths({
               device={device}
               label={label}
               value={paths[key] ?? ""}
-              placeholder={`~/Stellwerk/${folder.label}`}
+              placeholder={defaultPath(folder.label)}
               disabled={sending?.has(key)}
               onChange={(path) => onChange(key, path)}
             />

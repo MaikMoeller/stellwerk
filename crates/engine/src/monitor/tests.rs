@@ -83,3 +83,21 @@ fn only_remote_changes_are_picked_from_events() {
     assert_eq!(changes[0].modified_by, "ABCDEFG");
     assert!(!changes[0].deleted && changes[1].deleted);
 }
+
+/// Gelingt das Beobachten nicht, etwa am Limit für inotify, liest Syncthing nur stündlich ein.
+#[test]
+fn a_folder_syncthing_cannot_watch_says_why() {
+    let read = |json: &str| folder_status("f", &serde_json::from_str(json).unwrap());
+    let status = read(r#"{"state": "idle", "watchError": "Please increase inotify limits"}"#);
+    assert_eq!(
+        status.watch_error.as_deref(),
+        Some("Please increase inotify limits")
+    );
+    assert_eq!(status.error, None);
+    assert_eq!(
+        read(r#"{"state": "idle", "watchError": ""}"#).watch_error,
+        None
+    );
+    let vanished = r#"{"watchError": "lstat /d/tmp92: no such file or directory"}"#;
+    assert_eq!(read(vanished).watch_error, None);
+}

@@ -47,6 +47,10 @@ pub struct FolderStatus {
     /// Why the folder as a whole stopped, if it did (e.g. path missing).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Why Syncthing cannot watch the folder, if so (e.g. the limit of inotify): it then finds
+    /// changes only when it scans. `None` from older agents.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub watch_error: Option<String>,
 }
 
 /// How much of a folder another device has, as this device sees it from that device's index.

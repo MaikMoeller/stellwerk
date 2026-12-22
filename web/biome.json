@@ -5,6 +5,7 @@
       "**",
       "!dist",
       "!dist-demo",
+      "!dist-server",
       "!src/routeTree.gen.ts",
       "!src/paraglide",
       "!project.inlang"

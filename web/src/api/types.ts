@@ -135,6 +135,8 @@ export const folderViewSchema = z.object({
   localChangesOnHub: z.number().optional(),
   errors: z.number(),
   error: z.string().optional(),
+  /** Why Syncthing finds changes only when it scans; missing from older agents. */
+  watchError: z.string().optional(),
 });
 export type FolderView = z.infer<typeof folderViewSchema>;
 

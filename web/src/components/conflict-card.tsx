@@ -1,7 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { TriangleAlert } from "lucide-react";
 import { useMemo } from "react";
-import type { Conflict, Device, FileContent, Keep } from "../api/types";
+import type { Conflict, Device, FileContent, Folder, Keep } from "../api/types";
 import { api } from "../backend";
 import { eventsQuery, statusQuery } from "../backend/queries";
 import { conflictLines, type DiffLine } from "../lib/diff";
@@ -59,15 +59,16 @@ function Side({
 
 /** One conflict: both versions side by side, with a line diff for text. */
 export function ConflictCard({
-  folderId,
+  folder,
   conflict,
   devices,
 }: {
-  folderId: string;
+  folder: Folder;
   conflict: Conflict;
   devices: readonly Device[];
 }) {
   const queryClient = useQueryClient();
+  const folderId = folder.id;
   const content = useQuery({
     queryKey: ["conflict", folderId, conflict.path],
     queryFn: () => api.conflictContent(folderId, conflict.path),
@@ -123,7 +124,9 @@ export function ConflictCard({
         <span className="text-[13px] text-muted-foreground">
           {m.conflict_both_before()}{" "}
           <span className="font-mono">{bothName(conflict.original, device)}</span>
-          {m.conflict_both_after()}
+          {folder.versioning.type === "none"
+            ? m.conflict_both_after_unversioned()
+            : m.conflict_both_after()}
         </span>
         <Button onClick={() => resolve.mutate("both")} disabled={resolve.isPending}>
           {m.conflict_keep_both()}

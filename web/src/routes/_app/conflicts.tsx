@@ -36,7 +36,7 @@ function Conflicts() {
               </Link>
             </h2>
             <ConflictList
-              folderId={folder.id}
+              folder={folder}
               conflicts={live?.conflicts[folder.id] ?? []}
               devices={overview.devices}
             />
