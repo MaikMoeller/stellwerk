@@ -387,7 +387,7 @@
   "picker_title": "Folder on {device}",
   "picker_up": "Up one level",
   "proton_template_apply": "Use template",
-  "proton_template_hint": "Proton prefix found: {prefixes}. It only fits the device that created it (settings, drivers, shader cache). The template ignores it and syncs only the save games in it.",
+  "proton_template_hint": "Proton prefix found: {prefixes}. It only fits the device that created it (settings, drivers, shader cache). The template ignores it, save games included: Spielstand transfers those.",
   "proton_template_title": "Template: game (Proton)",
   "remove": "Remove …",
   "save": "Save",

@@ -30,12 +30,7 @@ describe("ProtonTemplate", () => {
     show(["*.log"], onApply);
     expect(await screen.findByText(/Proton-Prefix gefunden: prefix\//)).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Vorlage übernehmen" }));
-    expect(onApply).toHaveBeenCalledWith([
-      "!/prefix/drive_c/users/*/AppData/Local/*/Saved/SaveGames",
-      "!/prefix/drive_c/users/*/Saved Games",
-      "/prefix",
-      "*.log",
-    ]);
+    expect(onApply).toHaveBeenCalledWith(["/prefix", "*.log"]);
     expect(api.protonPrefixes).toHaveBeenCalledWith("games");
   });
 

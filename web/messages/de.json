@@ -387,7 +387,7 @@
   "picker_title": "Ordner auf {device}",
   "picker_up": "Eine Ebene höher",
   "proton_template_apply": "Vorlage übernehmen",
-  "proton_template_hint": "Proton-Prefix gefunden: {prefixes}. Er passt nur zu dem Gerät, das ihn angelegt hat (Einstellungen, Treiber, Shader-Cache). Die Vorlage ignoriert ihn und synchronisiert nur die Spielstände darin.",
+  "proton_template_hint": "Proton-Prefix gefunden: {prefixes}. Er passt nur zu dem Gerät, das ihn angelegt hat (Einstellungen, Treiber, Shader-Cache). Die Vorlage ignoriert ihn samt Spielständen: Die überträgt Spielstand.",
   "proton_template_title": "Vorlage: Spiel (Proton)",
   "remove": "Entfernen …",
   "save": "Speichern",

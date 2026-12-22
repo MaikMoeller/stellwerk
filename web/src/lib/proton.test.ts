@@ -2,12 +2,8 @@ import { describe, expect, it } from "vitest";
 import { prefixesToIgnore, protonPatterns, withProtonTemplate } from "./proton";
 
 describe("protonPatterns", () => {
-  it("keeps the save games and ignores the rest of the prefix", () => {
-    expect(protonPatterns("prefix")).toEqual([
-      "!/prefix/drive_c/users/*/AppData/Local/*/Saved/SaveGames",
-      "!/prefix/drive_c/users/*/Saved Games",
-      "/prefix",
-    ]);
+  it("ignores the whole prefix, save games included: Spielstand transfers those", () => {
+    expect(protonPatterns("prefix")).toEqual(["/prefix"]);
   });
 });
 
@@ -26,12 +22,7 @@ describe("prefixesToIgnore", () => {
 
 describe("withProtonTemplate", () => {
   it("puts the template before the patterns already there", () => {
-    expect(withProtonTemplate(["*.log"], ["prefix"])).toEqual([
-      "!/prefix/drive_c/users/*/AppData/Local/*/Saved/SaveGames",
-      "!/prefix/drive_c/users/*/Saved Games",
-      "/prefix",
-      "*.log",
-    ]);
+    expect(withProtonTemplate(["*.log"], ["prefix"])).toEqual(["/prefix", "*.log"]);
   });
 
   it("moves a line of the template that is already there instead of repeating it", () => {
