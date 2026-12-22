@@ -101,3 +101,27 @@
     outline-offset: var(--focus-offset);
   }
 }
+
+/* The matrix scrolls only its devices, so its scrollbar starts where they do and not under the
+   fixed folder column. Setting the standard scrollbar-width would switch ::-webkit-scrollbar off,
+   so only Firefox, which lacks the latter, gets it. */
+@utility scrollbar-devices {
+  &::-webkit-scrollbar {
+    height: 12px;
+  }
+  &::-webkit-scrollbar-track {
+    margin-left: var(--fixed-column);
+  }
+  &::-webkit-scrollbar-thumb {
+    border: 3px solid transparent;
+    border-radius: 6px;
+    background: var(--control-line) content-box;
+  }
+  &::-webkit-scrollbar-thumb:hover {
+    background-color: var(--muted);
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    scrollbar-width: thin;
+    scrollbar-color: var(--control-line) transparent;
+  }
+}

@@ -1,5 +1,6 @@
 import { Link } from "@tanstack/react-router";
 import { Database } from "lucide-react";
+import type { CSSProperties } from "react";
 import type { Device, Folder, Live, Overview } from "../api/types";
 import { deviceStatus, nowSeconds } from "../lib/format";
 import { folderBadge, folderSubline } from "../lib/live";
@@ -9,6 +10,11 @@ import { m } from "../paraglide/messages.js";
 import { DeviceIcon, StatusDot } from "./device-icon";
 import { MatrixCell } from "./matrix-cell";
 import { Badge } from "./ui/card";
+
+/** Pixels: the least width of the folder column, and the width of every other one. With these the
+    server and six devices fit into the page (at most 1200 px wide). */
+const FOLDER_WIDTH = 220;
+const DEVICE_WIDTH = 138;
 
 /** The matrix as a table, from a small tablet on. */
 export function MatrixTable({
@@ -25,15 +31,25 @@ export function MatrixTable({
   onCycle: (folderId: string, deviceId: string) => void;
 }) {
   // The folder column stays while the devices scroll sideways, as on a phone held sideways;
-  // the shadow on its edge says there is more.
+  // the shadow on its edge says there is more. The fixed layout keeps every device equally wide,
+  // whatever its name; the folder column takes the rest.
   return (
-    <div className="hidden overflow-x-auto sm:block">
-      <table className="w-full min-w-fit border-collapse text-left" aria-label={m.matrix_label()}>
+    <div
+      className="scrollbar-devices hidden overflow-x-auto sm:block"
+      style={
+        { "--fixed-column": `${FOLDER_WIDTH}px`, scrollPaddingLeft: FOLDER_WIDTH } as CSSProperties
+      }
+    >
+      <table
+        className="w-full table-fixed border-collapse text-left"
+        style={{ minWidth: FOLDER_WIDTH + DEVICE_WIDTH * (devices.length + 1) }}
+        aria-label={m.matrix_label()}
+      >
         <colgroup>
-          <col className="min-w-[220px]" />
-          <col className="w-[136px] min-w-[136px]" />
+          <col />
+          <col style={{ width: DEVICE_WIDTH }} />
           {devices.map((device) => (
-            <col key={device.id} className="w-[136px] min-w-[136px]" />
+            <col key={device.id} style={{ width: DEVICE_WIDTH }} />
           ))}
         </colgroup>
         <MatrixHead devices={devices} />
@@ -87,7 +103,9 @@ function MatrixHead({ devices }: { devices: readonly Device[] }) {
           <th key={device.id} scope="col" className="border-l border-muted px-2.5 py-3 font-normal">
             <div className="flex items-center gap-1.5 font-medium">
               <DeviceIcon kind={device.kind} />
-              <span className="truncate font-mono text-[13px]">{device.name}</span>
+              <span className="truncate font-mono text-[13px]" title={device.name}>
+                {device.name}
+              </span>
             </div>
             <div className="flex items-center gap-1.5 text-xs whitespace-nowrap text-muted-foreground">
               <StatusDot online={device.online} />
@@ -127,7 +145,7 @@ function FolderRow({
             <Link
               to="/folders/$folderId"
               params={{ folderId: folder.id }}
-              className="font-medium hover:underline"
+              className="min-w-0 font-medium wrap-anywhere hover:underline"
             >
               {folder.label}
             </Link>

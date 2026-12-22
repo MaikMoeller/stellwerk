@@ -33,3 +33,15 @@ for (const path of PAGES) {
     });
   }
 }
+
+for (const colorScheme of ["light", "dark"] as const) {
+  test(`the unfolded "Needs you" in ${colorScheme} has no accessibility violations`, async ({
+    page,
+  }) => {
+    await page.emulateMedia({ colorScheme });
+    await page.goto("/");
+    await page.getByRole("button", { name: /^Braucht dich/ }).click();
+    await expect(page.getByRole("link", { name: "Lösen" })).toBeVisible();
+    expect(await violations(page)).toEqual([]);
+  });
+}

@@ -6,7 +6,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/readme-dark.png">
-  <img src="docs/readme.png" alt="Stellwerk overview: what needs attention, and a matrix of folders and devices showing which device sends, receives or doesn't have each Syncthing folder">
+  <img src="docs/readme.png" alt="Stellwerk overview: how many things need attention, and a matrix of folders and devices showing which device sends, receives or doesn't have each Syncthing folder">
 </picture>
 
 Project folders, templates and plans in the office and on the laptop at the construction site. You decide once who

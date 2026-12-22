@@ -54,6 +54,7 @@ test("a typed device ID is checked before the phone is added", async ({ page }) 
 
 test("an open invitation shows on the folder and needs someone", async ({ page }) => {
   await page.goto("/");
+  await page.getByRole("button", { name: /^Braucht dich/ }).click();
   const attention = page.getByRole("region", { name: "Braucht dich" });
   await expect(
     attention.getByText("Galaxy S25 wartet auf Freigabe", { exact: false }),

@@ -92,7 +92,8 @@ empty, the path is `~/Stellwerk/<folder name>`. You can change it later on the f
 ### Needs you { #braucht-aufmerksamkeit }
 
 Only what you have to settle, most important first, one row each with a button to the place where
-you deal with it. With nothing open, the card says **Nothing to do.**
+you deal with it. The card starts folded and shows how many there are; click it to unfold the rows,
+and the browser remembers that. With nothing open, it says **Nothing to do.**
 
 - **… was changed on two devices at the same time**: a conflict ([Conflicts](#conflicts)).
 - **… is waiting for approval**: a device in the LAN wants to pair without a code

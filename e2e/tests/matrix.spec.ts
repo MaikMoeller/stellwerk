@@ -65,6 +65,79 @@ test("the hub column cannot be switched off", async ({ page }) => {
   await expect(projects.getByRole("button", { name: /auf Server/ })).toHaveCount(0);
 });
 
+test("every device column is equally wide, a long name is cut and in the title", async ({
+  page,
+}) => {
+  await page.goto("/devices");
+  await page.getByRole("button", { name: "living-room-pc freigeben" }).click();
+  await page.getByRole("link", { name: "Übersicht" }).click();
+  const table = page.getByRole("table", { name: "Freigabe-Matrix" });
+  const name = table.getByTitle("living-room-pc", { exact: true });
+  await expect(name).toBeVisible();
+  expect(await name.evaluate((el) => el.scrollWidth > el.clientWidth)).toBe(true);
+
+  const [, ...columns] = await table.getByRole("columnheader").all();
+  const boxes = await Promise.all(columns.map((column) => column.boundingBox()));
+  expect(boxes.length).toBeGreaterThan(2);
+  expect(new Set(boxes.map((box) => Math.round(box?.width ?? 0))).size).toBe(1);
+});
+
+test("with more devices than fit, the folder column keeps its width and the matrix scrolls", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 1000, height: 900 });
+  await page.goto("/");
+  const table = page.getByRole("table", { name: "Freigabe-Matrix" });
+  const folders = await table.getByRole("columnheader").first().boundingBox();
+  expect(Math.round(folders?.width ?? 0)).toBe(220);
+  const hidden = await table.evaluate(({ parentElement: box }) =>
+    box ? box.scrollWidth - box.clientWidth : 0,
+  );
+  expect(hidden).toBeGreaterThan(0);
+});
+
+test("the matrix has no scrollbar while its columns fit", async ({ page }) => {
+  page.on("dialog", (dialog) => dialog.accept());
+  await page.setViewportSize({ width: 1600, height: 1000 });
+  await page.goto("/devices");
+  // Without the phone the last column is steamdeck, whose progress label leads to its files.
+  await page.getByRole("button", { name: "Aktionen für pixel-9" }).click();
+  await page.getByRole("menuitem", { name: "Entfernen …" }).click();
+  await page.getByRole("link", { name: "Übersicht" }).click();
+  const table = page.getByRole("table", { name: "Freigabe-Matrix" });
+  await expect(table.getByRole("columnheader").last()).toContainText("steamdeck");
+  const hidden = await table.evaluate(({ parentElement: box }) =>
+    box ? box.scrollWidth - box.clientWidth : null,
+  );
+  expect(hidden).toBe(0);
+});
+
+test("the server and six devices fit on a wide screen without scrolling", async ({ page }) => {
+  await page.setViewportSize({ width: 1520, height: 1000 });
+  await page.goto("/");
+  const table = page.getByRole("table", { name: "Freigabe-Matrix" });
+  // The folder column, the server and six devices
+  await expect(table.getByRole("columnheader")).toHaveCount(8);
+  const hidden = await table.evaluate(({ parentElement: box }) =>
+    box ? box.scrollWidth - box.clientWidth : null,
+  );
+  expect(hidden).toBe(0);
+});
+
+test("what needs you is folded with its count, and stays open once opened", async ({ page }) => {
+  await page.goto("/");
+  const card = page.getByRole("region", { name: "Braucht dich" });
+  const toggle = card.getByRole("button", { name: /^Braucht dich \d+$/ });
+  await expect(toggle).toHaveAttribute("aria-expanded", "false");
+  await expect(card.getByRole("listitem")).toHaveCount(0);
+
+  await toggle.click();
+  const count = Number((await toggle.textContent())?.match(/\d+/)?.[0]);
+  await expect(card.getByRole("listitem")).toHaveCount(count);
+  await page.reload();
+  await expect(toggle).toHaveAttribute("aria-expanded", "true");
+});
+
 test("a new folder appears as a row", async ({ page }) => {
   await page.goto("/");
   await page.getByRole("button", { name: "Neuer Ordner" }).click();
@@ -79,6 +152,7 @@ test("folders and devices show what is happening right now", async ({ page }) =>
   await expect(photos.getByText("Läuft · 72 %")).toBeVisible();
   await expect(photos.getByText("61.004 Dateien · 412 GB")).toBeVisible();
   await expect(page.getByRole("row", { name: /Documents/ }).getByText("Fehler")).toBeVisible();
+  await page.getByRole("button", { name: /^Braucht dich/ }).click();
   await expect(page.getByText("Fehler in Documents auf laptop")).toBeVisible();
   await expect(page.getByText("office-pc seit 3 Tagen offline", { exact: true })).toBeVisible();
   await expect(page.getByText("workbench hat 18 Dateien in Projects geändert")).toBeVisible();

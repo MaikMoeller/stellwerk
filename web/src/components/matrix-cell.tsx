@@ -79,8 +79,9 @@ export function MatrixCell({
             title={m.files_open({ folder: folder.label, device: device.name })}
             className={cn(
               BADGE,
-              // A finger needs more than the small label: the hit area reaches past it.
-              "after:absolute after:-inset-x-1 after:-inset-y-3 hover:bg-info",
+              // A finger needs more than the small label: the hit area reaches past it, but not past
+              // the cell, or the last column gives the table a scrollbar.
+              "after:absolute after:-inset-y-3 after:-right-0.5 after:-left-1 hover:bg-info",
               state.keeps &&
                 "border-warn-border bg-warn text-warn-foreground hover:bg-warn/70 dark:text-warn-foreground",
             )}

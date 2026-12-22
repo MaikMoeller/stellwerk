@@ -1,6 +1,7 @@
 import { Link } from "@tanstack/react-router";
 import {
   Check,
+  ChevronRight,
   CircleDot,
   MonitorUp,
   Radar,
@@ -8,12 +9,14 @@ import {
   TriangleAlert,
   Unplug,
 } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useState } from "react";
 import type { Device } from "../api/types";
 import { type Need, needKey } from "../lib/needs";
+import { loadNeedsOpen, saveNeedsOpen } from "../lib/needs-open";
+import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
 import { Button } from "./ui/button";
-import { Card } from "./ui/card";
+import { Badge, Card } from "./ui/card";
 
 /** The warning colour sits on the button only; the row itself stays calm. */
 const actionClass = "border-warn-border bg-warn text-warn-foreground hover:bg-warn/70";
@@ -148,12 +151,40 @@ export function NeedsCard({ needs, zentrale }: { needs: Need[]; zentrale: string
       </Card>
     );
   }
+  return <OpenNeeds needs={needs} zentrale={zentrale} />;
+}
+
+/** The heading with the count folds the rows in and out; the browser remembers which. */
+function OpenNeeds({ needs, zentrale }: { needs: Need[]; zentrale: string }) {
+  const [open, setOpen] = useState(() => loadNeedsOpen(localStorage));
+  const toggle = () => {
+    setOpen(!open);
+    saveNeedsOpen(localStorage, !open);
+  };
   return (
-    <Card aria-labelledby="needs-title" className="flex flex-col px-5 pt-4 pb-1">
-      <h2 id="needs-title" className="text-base font-semibold">
-        {m.needs_title()}
+    <Card aria-labelledby="needs-title" className="flex flex-col">
+      <h2 className="text-base font-semibold">
+        <button
+          type="button"
+          aria-expanded={open}
+          aria-controls="needs-list"
+          onClick={toggle}
+          className="flex w-full cursor-pointer items-center gap-2 rounded-xl px-5 py-3 text-left hover:bg-subtle"
+        >
+          <span id="needs-title">{m.needs_title()}</span>
+          <Badge tone="warn" className="tabular-nums">
+            {needs.length}
+          </Badge>
+          <ChevronRight
+            className={cn(
+              "ml-auto size-4 shrink-0 text-muted-foreground transition-transform motion-reduce:transition-none",
+              open && "rotate-90",
+            )}
+            aria-hidden="true"
+          />
+        </button>
       </h2>
-      <ul>
+      <ul id="needs-list" hidden={!open} className="px-5 pb-1">
         {needs.map((need) => (
           <NeedRow key={needKey(need)} need={need} zentrale={zentrale} />
         ))}

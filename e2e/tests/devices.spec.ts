@@ -113,6 +113,7 @@ test("a card opens the device with its folders", async ({ page }) => {
 
 test("a device waiting in the LAN is approved with its fingerprint", async ({ page }) => {
   await page.goto("/");
+  await page.getByRole("button", { name: /^Braucht dich/ }).click();
   const attention = page.getByRole("region", { name: "Braucht dich" });
   await expect(attention.getByText("living-room-pc wartet auf Freigabe")).toBeVisible();
   await expect(attention.getByText("9C41-07AB-E2D5-3F18")).toBeVisible();
