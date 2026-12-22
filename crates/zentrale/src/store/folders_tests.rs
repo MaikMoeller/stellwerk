@@ -183,3 +183,56 @@ async fn deleting_a_folder_removes_its_shares() {
         Err(StoreError::NotFound(_))
     ));
 }
+
+fn at(folder: &str, device: &str, path: &str) -> ShareChange {
+    ShareChange {
+        path: Some(path.into()),
+        ..change(folder, device, Some(FolderMode::SendReceive))
+    }
+}
+
+#[tokio::test]
+async fn two_folders_never_share_a_directory_on_a_device() {
+    let (store, _dir) = test_store().await;
+    let laptop = test_device(&store, "KEY").await;
+    let pc = test_device(&store, "OTHER").await;
+    let first = store.create_folder("Fotos", 1).await.unwrap();
+    let second = store.create_folder("Fotos", 2).await.unwrap();
+    let both = Some(FolderMode::SendReceive);
+    store
+        .apply_shares(&[change(&first.id, &laptop.id, both)])
+        .await
+        .unwrap();
+    let start = store.revision().await.unwrap();
+
+    // The same default path, and one inside the other: refused as a whole, without a revision.
+    for refused in [
+        change(&second.id, &laptop.id, both),
+        at(&second.id, &laptop.id, "~/Stellwerk/Fotos/2024/"),
+        at(&second.id, &laptop.id, "~/Stellwerk"),
+    ] {
+        let draft = [change(&second.id, &pc.id, both), refused];
+        let err = store.apply_shares(&draft).await.unwrap_err();
+        assert!(matches!(&err, StoreError::Invalid(_)), "{err}");
+        assert!(err.to_string().contains("laptop"), "{err}");
+    }
+    assert_eq!(store.revision().await.unwrap(), start);
+    assert_eq!(store.config().await.unwrap().shares.len(), 1);
+
+    // Another device or another directory is fine, and so is taking over a path given up in
+    // the same draft, whatever the order.
+    store
+        .apply_shares(&[
+            change(&second.id, &pc.id, both),
+            at(&second.id, &laptop.id, "~/Stellwerk/Fotos-2024"),
+        ])
+        .await
+        .unwrap();
+    store
+        .apply_shares(&[
+            at(&second.id, &laptop.id, "~/Stellwerk/Fotos"),
+            at(&first.id, &laptop.id, "~/Stellwerk/Fotos-2024"),
+        ])
+        .await
+        .unwrap();
+}

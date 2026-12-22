@@ -145,6 +145,11 @@ fn a_plan_refuses_what_cannot_be_applied() {
         change("games", "LAPTOP", Wanted::Off, None),
     ];
     assert!(refused(&twice).contains("twice"));
+    let same_directory = [
+        change("Games", "laptop", Wanted::SendOnly, Some("~/Spiele")),
+        change("Serien", "laptop", Wanted::SendOnly, Some("~/Spiele/")),
+    ];
+    assert!(refused(&same_directory).contains("share a directory on laptop"));
 }
 
 #[test]
@@ -259,4 +264,19 @@ fn folders_show_what_failed_on_a_device_and_the_conflicts_on_the_server() {
     let nas = &summary[0].shares[0];
     assert_eq!(nas.failed_files, Some(3));
     assert_eq!(nas.error.as_deref(), Some("folder path missing"));
+}
+
+#[test]
+fn a_plan_refuses_the_path_of_a_stored_share_unless_it_is_given_up() {
+    let config = config();
+    let games = change(
+        "Games",
+        "NAS",
+        Wanted::SendReceive,
+        Some("/mnt/media/Serien/Games"),
+    );
+    let refused = plan(&config, &online(), std::slice::from_ref(&games)).unwrap_err();
+    assert!(refused.contains("share a directory on NAS"), "{refused}");
+    let off = change("Serien", "NAS", Wanted::Off, None);
+    assert!(plan(&config, &online(), &[games, off]).is_ok());
 }

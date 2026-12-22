@@ -9,7 +9,8 @@ use stellwerk_protocol::FolderMode;
 use stellwerk_protocol::status::SyncState;
 
 use crate::live::LiveView;
-use crate::model::{Config, Device, Folder};
+use crate::model::{Config, Device, Folder, Share};
+use crate::share_paths::collision;
 use crate::store::{ShareChange, default_path};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -241,7 +242,33 @@ pub fn plan(
             ));
         }
     }
-    Ok(planned)
+    match collision(
+        &config.devices,
+        &config.folders,
+        &config.shares,
+        &shares_after(config, &planned),
+    ) {
+        Some(reason) => Err(reason),
+        None => Ok(planned),
+    }
+}
+
+/// The shares once the draft is applied.
+fn shares_after(config: &Config, planned: &[PlannedChange]) -> Vec<Share> {
+    let untouched = config.shares.iter().filter(|share| {
+        !planned
+            .iter()
+            .any(|p| p.change.folder_id == share.folder_id && p.change.device_id == share.device_id)
+    });
+    let drafted = planned.iter().filter_map(|p| {
+        p.after.as_ref().map(|after| Share {
+            folder_id: p.change.folder_id.clone(),
+            device_id: p.change.device_id.clone(),
+            mode: after.mode,
+            path: after.path.clone(),
+        })
+    });
+    untouched.cloned().chain(drafted).collect()
 }
 
 fn plan_one(

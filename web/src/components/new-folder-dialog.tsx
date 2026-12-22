@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { type FormEvent, useState } from "react";
-import type { Device } from "../api/types";
+import type { Folder } from "../api/types";
 import { api } from "../backend";
 import { overviewQuery, refresh } from "../backend/queries";
 import { errorMessage } from "../lib/errors";
 import { matrixDevices } from "../lib/matrix";
+import { saveNewFolder } from "../lib/new-folder";
 import { baseName } from "../lib/paths";
 import { m } from "../paraglide/messages.js";
 import { PathField } from "./path-field";
@@ -13,23 +14,6 @@ import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "./ui/dialog";
 import { Field, Input } from "./ui/input";
 import { Select } from "./ui/select";
-
-type NewFolder = { label: string; device?: Device; path: string };
-
-/** The folder on the server, and with a device chosen, on that device at once ("both"). */
-async function createFolder({ label, device, path }: NewFolder) {
-  const folder = await api.createFolder(label);
-  if (device) {
-    await api.applyShares([
-      {
-        folderId: folder.id,
-        deviceId: device.id,
-        mode: "sendReceive",
-        path: path.trim() || undefined,
-      },
-    ]);
-  }
-}
 
 export function NewFolderDialog() {
   const [open, setOpen] = useState(false);
@@ -54,9 +38,12 @@ function NewFolderForm({ onDone }: { onDone: () => void }) {
   const [deviceId, setDeviceId] = useState(() => devices.find((d) => d.online)?.id ?? "");
   const [path, setPath] = useState("");
   const device = devices.find((d) => d.id === deviceId);
+  // The server has the folder, but refused its path: the next try goes on with it.
+  const [created, setCreated] = useState<Folder>();
   const queryClient = useQueryClient();
   const create = useMutation({
-    mutationFn: createFolder,
+    mutationFn: () => saveNewFolder(api, { label, device, path }, created, setCreated),
+    onError: () => refresh(queryClient),
     onSuccess: async () => {
       await refresh(queryClient);
       onDone();
@@ -69,7 +56,7 @@ function NewFolderForm({ onDone }: { onDone: () => void }) {
   };
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    if (label.trim()) create.mutate({ label, device, path });
+    if (label.trim()) create.mutate();
   };
 
   return (

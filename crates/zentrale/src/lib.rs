@@ -24,6 +24,7 @@ pub mod password_prompt;
 pub mod phones;
 pub mod proton;
 pub mod server;
+pub mod share_paths;
 pub mod store;
 pub mod versions;
 pub mod waiting;

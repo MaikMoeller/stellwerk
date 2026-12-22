@@ -174,7 +174,7 @@ and a request with a token gets `403` there. A new password revokes every token.
 | `DELETE /api/folders/{id}` | remove a folder; with `?hubCopy=delete` also its copy on the hub, once the hub has dropped it (at most 30 s, otherwise it stays a leftover) | |
 | `GET /api/leftovers` | directories in the hub's folder directory that no folder uses, with their size | R |
 | `DELETE /api/leftovers/{name}` | delete one, with everything in it | |
-| `POST /api/shares` | apply a draft of modes and paths as one revision | M |
+| `POST /api/shares` | apply a draft of modes and paths as one revision; `400` when two folders would share a directory on a device (`share_paths.rs`) | M |
 | `PATCH`/`DELETE /api/devices/{id}` | rename, block, unblock, remove a device | |
 | `GET /api/devices/{id}/browse?path=` | the folder picker: a directory on a device that is online, asked of its agent (409 offline or without an agent, 504 no answer) | R |
 | `GET /api/devices/{id}/search?q=&path=` | directories on a device that is online whose name matches `q`, below `path` (empty: the home directory); asked of its agent like `browse` | R |

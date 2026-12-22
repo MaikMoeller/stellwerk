@@ -88,6 +88,9 @@ One row per folder, one column per device, plus the **Server** column to the lef
 A cell that brings a folder to a device for the first time asks below the draft **Where does it go
 on the device?**: pick the folder there with the folder button or type a path. If the field stays
 empty, the path is `~/Stellwerk/<folder name>`. You can change it later on the folder page.
+Every folder needs a directory of its own on a device: the server refuses a path that another folder
+already uses there, or that lies inside or above it, because files and deletions would spill from
+one folder into the other. Two folders with the same name need different paths.
 
 ### Needs you { #braucht-aufmerksamkeit }
 

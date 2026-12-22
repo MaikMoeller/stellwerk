@@ -9,6 +9,7 @@ use stellwerk_protocol::{FolderMode, Versioning};
 
 use super::{Result, Store, StoreError, bump, new_id};
 use crate::model::{DEFAULT_HUB_VERSIONING, Folder, Share, mode_from_str, mode_to_str};
+use crate::share_paths::collision;
 
 /// One cell of the matrix as the UI sends it: `mode: None` is "off". `path` is only needed
 /// to change it; a new share without one gets [`default_path`].
@@ -207,9 +208,11 @@ impl Store {
     }
 
     /// Applies a draft from the matrix as one new revision; nothing changes when the draft
-    /// changes nothing. Returns the revision after it.
+    /// changes nothing. Refused as a whole when two folders would share a directory on a device
+    /// ([`collision`]). Returns the revision after it.
     pub async fn apply_shares(&self, changes: &[ShareChange]) -> Result<u64> {
         let mut tx = self.write().await?;
+        let (_, before) = all(&mut tx).await?;
         let mut seen = HashSet::new();
         let mut changed = false;
         for change in changes {
@@ -222,6 +225,12 @@ impl Store {
             changed |= apply_share(&mut tx, change).await?;
         }
         let revision = if changed {
+            // Only the finished draft counts: two folders may swap their paths in it.
+            let (folders, after) = all(&mut tx).await?;
+            let devices = super::devices::all(&mut *tx).await?;
+            if let Some(reason) = collision(&devices, &folders, &before, &after) {
+                return Err(StoreError::Invalid(reason));
+            }
             bump(&mut tx).await?
         } else {
             super::revision(&mut tx).await?

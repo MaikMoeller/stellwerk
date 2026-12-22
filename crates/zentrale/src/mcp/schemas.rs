@@ -109,7 +109,9 @@ pub fn draft_input() -> Value {
                         "path": {
                             "type": "string",
                             "description": "Where the folder is on the device. Left out: the \
-                                            current path, or ~/Stellwerk/<folder> for a new one.",
+                                            current path, or ~/Stellwerk/<folder> for a new one. \
+                                            Never the directory of another folder on that \
+                                            device, nor inside or above it.",
                         },
                     },
                     "required": ["folder", "device", "mode"],
