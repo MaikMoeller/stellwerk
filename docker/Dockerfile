@@ -51,7 +51,9 @@ ENV STELLWERK_DATA=/data \
     STELLWERK_SYNCTHING=/opt/syncthing/syncthing
 VOLUME /data
 EXPOSE 8080 22001
-# Without a shell: the binary asks its own /api/health (database and hub Syncthing) at STELLWERK_LISTEN
-HEALTHCHECK --interval=30s --timeout=30s --start-period=60s \
+# Without a shell: the binary asks its own /api/health (database and hub Syncthing) at STELLWERK_LISTEN.
+# The start period outlasts the 30 minutes a Syncthing gets to migrate its database (engine::process);
+# the first success ends it early
+HEALTHCHECK --interval=30s --timeout=30s --start-period=31m \
   CMD ["/usr/local/bin/stellwerk", "healthcheck"]
 ENTRYPOINT ["/usr/local/bin/stellwerk"]

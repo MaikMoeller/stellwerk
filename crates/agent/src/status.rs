@@ -77,6 +77,10 @@ impl Feed {
         });
     }
 
+    pub fn link(&self) -> Link {
+        self.0.borrow().link.clone()
+    }
+
     pub fn subscribe(&self) -> watch::Receiver<Status> {
         self.0.subscribe()
     }

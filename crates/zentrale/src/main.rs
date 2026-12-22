@@ -127,7 +127,17 @@ async fn serve(data_dir: PathBuf, serve: Serve) -> anyhow::Result<()> {
             .transpose()?,
     };
     let listener = tokio::net::TcpListener::bind(serve.listen).await?;
-    let mut running = start(&options, listener).await?;
+    let shutdown = shutdown_signal();
+    tokio::pin!(shutdown);
+    // Nach einem Update kann das Hub-Syncthing lange starten. Fallengelassen, beendet der Start das
+    // Syncthing, das er gestartet hat.
+    let mut running = tokio::select! {
+        started = start(&options, listener) => started?,
+        () = &mut shutdown => {
+            tracing::info!("stopped while starting");
+            return Ok(());
+        }
+    };
     let announced = serve
         .lan_pairing
         .then(|| announce(serve.listen.port(), serve.public_url.as_deref()))
@@ -142,7 +152,7 @@ async fn serve(data_dir: PathBuf, serve: Serve) -> anyhow::Result<()> {
         tracing::warn!("no admin password yet: run `stellwerk set-password` to log in");
     }
     let hub_exit = tokio::select! {
-        () = shutdown_signal() => None,
+        () = &mut shutdown => None,
         how = running.hub_exited() => Some(how),
     };
     if let Some(daemon) = announced {

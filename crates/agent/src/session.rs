@@ -9,18 +9,19 @@ use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use stellwerk_engine::monitor::Snapshot;
 use stellwerk_engine::{Client, files, out_of_sync};
+use stellwerk_protocol::DeviceId;
 use stellwerk_protocol::messages::{
-    AgentMessage, Applied, ApplyError, Directory, Hello, Matches, ServerMessage, Status,
+    AgentMessage, Directory, Hello, Matches, ServerMessage, Status,
 };
 use stellwerk_protocol::out_of_sync::{FolderFiles, MAX_FILES, Reverted};
-use stellwerk_protocol::{DesiredState, DeviceId};
 use tokio::sync::watch;
 use tokio::time::{Instant, MissedTickBehavior};
 use tokio_tungstenite::tungstenite::Message;
 
+use crate::applying::Applying;
 use crate::config::{self, AgentConfig};
 use crate::status::{self, Feed, Link};
-use crate::{identity, local_ignores, update};
+use crate::{identity, update};
 
 /// What the agent tells the Zentrale about itself besides its key.
 #[derive(Debug, Clone)]
@@ -40,6 +41,14 @@ pub enum End {
     Updated,
 }
 
+/// Wie eine Sitzung endete.
+#[derive(Debug)]
+pub struct Ended {
+    /// Die Zentrale hatte den Agenten eingelassen.
+    pub welcomed: bool,
+    pub how: anyhow::Result<End>,
+}
+
 /// How the agent notices a connection that died without a word (suspend, NAT timeout, Wi-Fi
 /// roaming), which TCP alone notices only after hours: it pings `every` so often, and a
 /// connection without any frame from the Zentrale for `silence` counts as lost.
@@ -47,7 +56,8 @@ pub enum End {
 pub struct Heartbeat {
     pub every: Duration,
     pub silence: Duration,
-    /// How often the exclusion lists of other programs are read again (see [`local_ignores`]).
+    /// How often the exclusion lists of other programs are read again (see
+    /// [`crate::local_ignores`]), and the first pause before a failed apply is tried again.
     pub lists: Duration,
 }
 
@@ -57,16 +67,8 @@ pub const HEARTBEAT: Heartbeat = Heartbeat {
     lists: Duration::from_secs(10),
 };
 
-/// The longest pause between attempts to apply a changed list that keeps failing: every attempt
-/// writes to `agent.log` and adds an event in the Zentrale, so it must not stay at 10 s.
-const LISTS_RETRY_MAX: Duration = Duration::from_secs(3600);
-
 /// Runs one connection until it closes. `status` is the monitor's latest snapshot, sent on
 /// connecting and on change; `feed` erfährt, was das Tray-Icon zeigt.
-#[expect(
-    clippy::too_many_lines,
-    reason = "von vor der Regel; wird in einem eigenen Pull Request geteilt"
-)]
 pub async fn run(
     data_dir: &Path,
     config: &mut AgentConfig,
@@ -75,13 +77,60 @@ pub async fn run(
     status: &mut watch::Receiver<Snapshot>,
     feed: &Feed,
     heartbeat: Heartbeat,
+) -> Ended {
+    let mut applying = Applying::new(syncthing.clone(), data_dir, heartbeat.lists);
+    let how = follow(
+        data_dir,
+        config,
+        &mut applying,
+        report,
+        status,
+        feed,
+        heartbeat,
+    )
+    .await;
+    let welcomed = feed.link() == Link::Connected;
+    // Vor dem Warten: Tray und Statusdatei sollen die Trennung gleich zeigen.
+    feed.update(|shown| shown.link = link_after(how.as_ref().ok()));
+    applying.settle(heartbeat.silence).await;
+    Ended { welcomed, how }
+}
+
+/// Die Verbindung nach einer Sitzung, die so `ended` (`None`: gescheitert). Nach einer Abweisung
+/// bleibt der Grund stehen, bis der nächste Versuch durchkommt.
+fn link_after(ended: Option<&End>) -> Link {
+    match ended {
+        Some(End::Rejected(reason)) => Link::Rejected {
+            reason: reason.clone(),
+        },
+        Some(End::Closed | End::Updated) | None => Link::Offline,
+    }
+}
+
+#[expect(
+    clippy::too_many_lines,
+    reason = "von vor der Regel; wird in einem eigenen Pull Request geteilt"
+)]
+async fn follow(
+    data_dir: &Path,
+    config: &mut AgentConfig,
+    applying: &mut Applying,
+    report: &Report,
+    status: &mut watch::Receiver<Snapshot>,
+    feed: &Feed,
+    heartbeat: Heartbeat,
 ) -> anyhow::Result<End> {
     let url = config::ws_url(&config.server)?;
     let connector = crate::ca::connector(config.ca.as_deref())?;
-    let (socket, _) =
-        tokio_tungstenite::connect_async_tls_with_config(url.as_str(), None, false, connector)
-            .await
-            .with_context(|| format!("connecting to {url}"))?;
+    let connecting =
+        tokio_tungstenite::connect_async_tls_with_config(url.as_str(), None, false, connector);
+    let (socket, _) = tokio::time::timeout(heartbeat.silence, connecting)
+        .await
+        .map_err(|_| {
+            let seconds = heartbeat.silence.as_secs();
+            anyhow::anyhow!("connecting to {url}: no answer for {seconds} s")
+        })?
+        .with_context(|| format!("connecting to {url}"))?;
     let (mut sink, mut stream) = socket.split();
 
     let challenge = tokio::time::timeout(heartbeat.silence, receive(&mut stream))
@@ -103,13 +152,6 @@ pub async fn run(
     // search of up to 10 s holds up neither the desired state nor the folder picker.
     let (answer_tx, mut answers) = tokio::sync::mpsc::unbounded_channel();
     let mut updating = false;
-    // The last desired state and the exclusion lists it was applied with: a changed list is
-    // applied without waiting for the next state from the Zentrale.
-    let lists_dir = local_ignores::dir(data_dir);
-    let mut last: Option<DesiredState> = None;
-    let mut lists_seen = String::new();
-    let mut lists_pause = heartbeat.lists;
-    let mut lists_retry = Instant::now();
     let mut lists_tick =
         tokio::time::interval_at(Instant::now() + heartbeat.lists, heartbeat.lists);
     lists_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -137,16 +179,8 @@ pub async fn run(
                         status.mark_changed();
                     }
                     ServerMessage::DesiredState(state) => {
-                        lists_seen = local_ignores::read_lists(&lists_dir);
-                        lists_pause = heartbeat.lists;
-                        lists_retry = Instant::now();
-                        let applied = apply(syncthing, &with_lists(&state, &lists_seen)).await;
-                        feed.update(|shown| {
-                            shown.labels = status::labels(&state);
-                            shown.errors = applied.errors.clone();
-                        });
-                        last = Some(state);
-                        send(&mut sink, &AgentMessage::Applied(applied)).await?;
+                        feed.update(|shown| shown.labels = status::labels(&state));
+                        applying.desire(state);
                     }
                     ServerMessage::Waiting { fingerprint } => {
                         tracing::info!(%fingerprint, "waiting for approval in the Zentrale's UI; check that it shows this fingerprint");
@@ -181,14 +215,14 @@ pub async fn run(
                         send(&mut sink, &AgentMessage::Updated { id, result }).await?;
                     }
                     ServerMessage::OutOfSync { id, folder, paths, limit } => {
-                        let (answer, syncthing) = (answer_tx.clone(), syncthing.clone());
+                        let (answer, syncthing) = (answer_tx.clone(), applying.syncthing().clone());
                         tokio::spawn(async move {
                             let result = out_of_sync(&syncthing, &folder, &paths, limit).await;
                             let _ = answer.send(AgentMessage::OutOfSyncFiles { id, result });
                         });
                     }
                     ServerMessage::Revert { id, folder } => {
-                        let (answer, syncthing) = (answer_tx.clone(), syncthing.clone());
+                        let (answer, syncthing) = (answer_tx.clone(), applying.syncthing().clone());
                         tokio::spawn(async move {
                             let result = revert(&syncthing, &folder).await;
                             let _ = answer.send(AgentMessage::Reverted { id, result });
@@ -210,21 +244,11 @@ pub async fn run(
                 }
             }
             _ = ping.tick() => sink.send(Message::Ping(Default::default())).await?,
-            _ = lists_tick.tick(), if last.is_some() => {
-                let lists = local_ignores::read_lists(&lists_dir);
-                if lists != lists_seen && Instant::now() >= lists_retry && let Some(state) = &last {
-                    tracing::info!("exclusion lists changed; applying them");
-                    let applied = apply(syncthing, &with_lists(state, &lists)).await;
-                    feed.update(|shown| shown.errors = applied.errors.clone());
-                    // Failed, the lists count as unseen: the Zentrale sends no state again.
-                    if applied.errors.is_empty() {
-                        lists_seen = lists;
-                        lists_pause = heartbeat.lists;
-                    } else {
-                        lists_retry = Instant::now() + lists_pause;
-                        lists_pause = (lists_pause * 2).min(LISTS_RETRY_MAX);
-                    }
-                    send(&mut sink, &AgentMessage::Applied(applied)).await?;
+            _ = lists_tick.tick() => applying.check(),
+            finished = applying.finished() => {
+                feed.update(|shown| shown.errors.clone_from(&finished.applied.errors));
+                if finished.report {
+                    send(&mut sink, &AgentMessage::Applied(finished.applied)).await?;
                 }
             }
             changed = status.changed(), if welcomed => {
@@ -237,16 +261,6 @@ pub async fn run(
             }
         }
     }
-}
-
-/// The desired state with the exclusions of other programs on this device added.
-fn with_lists(state: &DesiredState, lists: &str) -> DesiredState {
-    local_ignores::merge_with(
-        state,
-        &local_ignores::paths(lists),
-        dirs::home_dir().as_deref(),
-        local_ignores::real,
-    )
 }
 
 /// The hello for this connection's nonce, signed with the device's key.
@@ -319,33 +333,6 @@ async fn revert(syncthing: &Client, folder: &str) -> Result<Reverted, String> {
     out_of_sync::revert(syncthing, folder, &root, files::now(), files::utc)
         .await
         .map_err(|err| err.to_string())
-}
-
-/// Reconciles the local Syncthing; whatever fails becomes an error in the report.
-async fn apply(syncthing: &Client, state: &DesiredState) -> Applied {
-    let errors = match stellwerk_engine::reconcile(syncthing, state).await {
-        Ok(outcome) => outcome
-            .failures
-            .iter()
-            .map(|failure| ApplyError {
-                folder: failure.call.folder().map(str::to_string),
-                message: failure.error.to_string(),
-            })
-            .collect(),
-        Err(err) => vec![ApplyError {
-            folder: None,
-            message: err.to_string(),
-        }],
-    };
-    tracing::info!(
-        revision = state.revision,
-        errors = errors.len(),
-        "applied desired state"
-    );
-    Applied {
-        revision: state.revision,
-        errors,
-    }
 }
 
 type Socket =

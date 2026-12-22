@@ -15,8 +15,8 @@ use stellwerk_engine::pin::SYNCTHING_VERSION;
 use stellwerk_engine::process::{Instance, SpawnOptions, free_port, start};
 
 use crate::config::{self, AgentConfig};
-use crate::session::{self, End, Report};
-use crate::status::{Feed, Link};
+use crate::session::{self, End, Ended, Report};
+use crate::status::Feed;
 use crate::status_file;
 
 /// Where the agent's Syncthing accepts sync connections.
@@ -53,7 +53,13 @@ const REJECTED_PAUSE: Duration = Duration::from_secs(60);
 pub async fn run(options: Options, shutdown: impl Future<Output = ()>) -> anyhow::Result<()> {
     let data_dir = &options.data_dir;
     let mut config = config::load(data_dir)?;
-    let mut syncthing = start_syncthing(&options).await?;
+    tokio::pin!(shutdown);
+    // Der erste Start lädt Syncthing, einer nach einem Update passt die Datenbank an: Beides kann
+    // dauern. Fallengelassen, beendet der Start das Syncthing, das er gestartet hat.
+    let mut syncthing = tokio::select! {
+        started = start_syncthing(&options) => started?,
+        () = &mut shutdown => return Ok(()),
+    };
     let client = syncthing.client().clone();
     let report = Report {
         name: options.name.clone().unwrap_or_else(host_name),
@@ -103,7 +109,7 @@ pub async fn run(options: Options, shutdown: impl Future<Output = ()>) -> anyhow
             updated = true;
             None
         }
-        () = shutdown => None,
+        () = &mut shutdown => None,
         status = syncthing.exited() => Some(status),
     };
     // Warten, bis die Aufgaben beendet sind: Sonst schriebe eine die Statusdatei nach dem
@@ -177,7 +183,7 @@ async fn follow_zentrale(
     let mut pause = MIN_PAUSE;
     let mut last_problem: Option<String> = None;
     loop {
-        let result = session::run(
+        let Ended { welcomed, how } = session::run(
             session.data_dir,
             config,
             session.client,
@@ -187,13 +193,14 @@ async fn follow_zentrale(
             session::HEARTBEAT,
         )
         .await;
-        if matches!(result, Ok(End::Updated)) {
+        if matches!(how, Ok(End::Updated)) {
             return;
         }
-        session
-            .feed
-            .update(|shown| shown.link = link_after(result.as_ref().ok()));
-        let problem = match &result {
+        // Kam die Sitzung zustande, ist der Ausfall davor vorbei: Die Pausen beginnen von vorn.
+        if welcomed {
+            pause = MIN_PAUSE;
+        }
+        let problem = match &how {
             Ok(End::Closed | End::Updated) => None,
             Ok(End::Rejected(reason)) => {
                 Some(format!("the Zentrale turned the agent away: {reason}"))
@@ -210,7 +217,7 @@ async fn follow_zentrale(
             }
         }
         last_problem = problem;
-        let (wait, next) = backoff(result.as_ref().ok(), pause);
+        let (wait, next) = backoff(how.as_ref().ok(), pause);
         pause = next;
         tokio::time::sleep(wait).await;
     }
@@ -218,23 +225,13 @@ async fn follow_zentrale(
 
 /// How long to wait before connecting again after a session that `ended` (`None`: failed), and
 /// the pause for the failure after that: 1 s, doubling up to 30 s while connecting fails; a
-/// minute after being turned away. A session that ended without an error starts over at 1 s.
+/// minute after being turned away. A session that ended without an error starts over at 1 s, and
+/// so does one that was welcomed before it failed ([`follow_zentrale`]).
 fn backoff(ended: Option<&End>, pause: Duration) -> (Duration, Duration) {
     match ended {
         Some(End::Closed | End::Updated) => (MIN_PAUSE, MIN_PAUSE),
         Some(End::Rejected(_)) => (REJECTED_PAUSE, MIN_PAUSE),
         None => (pause, (pause * 2).min(MAX_PAUSE)),
-    }
-}
-
-/// Die Verbindung nach einer Sitzung, die so `ended` (`None`: gescheitert). Nach einer Abweisung
-/// bleibt der Grund stehen, bis der nächste Versuch durchkommt.
-fn link_after(ended: Option<&End>) -> Link {
-    match ended {
-        Some(End::Rejected(reason)) => Link::Rejected {
-            reason: reason.clone(),
-        },
-        Some(End::Closed | End::Updated) | None => Link::Offline,
     }
 }
 
@@ -245,108 +242,5 @@ fn host_name() -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn waits_after_failures(count: usize) -> Vec<u64> {
-        let mut pause = MIN_PAUSE;
-        (0..count)
-            .map(|_| {
-                let (wait, next) = backoff(None, pause);
-                pause = next;
-                wait.as_secs()
-            })
-            .collect()
-    }
-
-    #[test]
-    fn failures_wait_one_second_then_double_up_to_thirty() {
-        assert_eq!(waits_after_failures(7), [1, 2, 4, 8, 16, 30, 30]);
-    }
-
-    #[test]
-    fn the_link_after_a_session_says_why_it_ended() {
-        let rejected = End::Rejected("unknown device".into());
-        assert_eq!(
-            link_after(Some(&rejected)),
-            Link::Rejected {
-                reason: "unknown device".into()
-            }
-        );
-        assert_eq!(link_after(Some(&End::Closed)), Link::Offline);
-        assert_eq!(link_after(None), Link::Offline);
-    }
-
-    /// Eine Abweisung erreicht das Tray-Icon, mit ihrem Grund, während der Agent eine Minute
-    /// wartet.
-    #[tokio::test]
-    async fn a_rejection_reaches_the_tray_while_the_agent_waits() {
-        use futures_util::SinkExt;
-        use stellwerk_protocol::messages::ServerMessage;
-        use tokio_tungstenite::tungstenite::Message;
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let server = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move {
-            while let Ok((tcp, _)) = listener.accept().await {
-                let mut socket = tokio_tungstenite::accept_async(tcp).await.unwrap();
-                let rejected = ServerMessage::Rejected {
-                    reason: "this device is blocked".into(),
-                };
-                let text = serde_json::to_string(&rejected).unwrap();
-                socket.send(Message::text(text)).await.unwrap();
-            }
-        });
-        let dir = tempfile::tempdir().unwrap();
-        let mut config = AgentConfig {
-            server,
-            secret_key: crate::identity::new_secret(),
-            enrollment_code: None,
-            ca: None,
-        };
-        let client = Client::new("http://127.0.0.1:9".parse().unwrap(), "unused");
-        let report = Report {
-            name: "laptop".into(),
-            os: "linux".into(),
-            syncthing_id: "AAAA".into(),
-            syncthing_version: "v2".into(),
-        };
-        let feed = Feed::default();
-        let mut shown = feed.subscribe();
-        let (_snapshots, mut status) = watch::channel(Snapshot::default());
-        let session = Session {
-            data_dir: dir.path(),
-            client: &client,
-            report: &report,
-            feed: &feed,
-        };
-        let rejected = Link::Rejected {
-            reason: "this device is blocked".into(),
-        };
-        tokio::select! {
-            () = follow_zentrale(session, &mut config, &mut status) => panic!("ended without an update"),
-            seen = shown.wait_for(|status| status.link == rejected) => assert!(seen.is_ok()),
-            () = tokio::time::sleep(Duration::from_secs(10)) => panic!("the tray never heard of the rejection"),
-        }
-    }
-
-    #[test]
-    fn only_zero_turns_the_tray_off() {
-        assert!(tray_wanted(None));
-        assert!(tray_wanted(Some("1")));
-        assert!(!tray_wanted(Some("0")));
-    }
-
-    #[test]
-    fn a_rejection_or_a_closed_session_starts_over() {
-        let rejected = End::Rejected("no".into());
-        assert_eq!(
-            backoff(Some(&rejected), MAX_PAUSE),
-            (REJECTED_PAUSE, MIN_PAUSE)
-        );
-        assert_eq!(
-            backoff(Some(&End::Closed), MAX_PAUSE),
-            (MIN_PAUSE, MIN_PAUSE)
-        );
-    }
-}
+#[path = "run_tests.rs"]
+mod tests;

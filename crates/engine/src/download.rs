@@ -2,6 +2,7 @@
 
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 
@@ -11,6 +12,10 @@ use crate::pin::{ArchiveKind, Asset, asset_for};
 /// Files taken out of the archive: the binary and Syncthing's license (MPL-2.0), which goes
 /// along wherever the binary goes.
 const LICENSE: &str = "LICENSE.txt";
+
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
+/// So lange darf ein Download ohne ein einziges Byte dauern.
+const STALL_TIMEOUT: Duration = Duration::from_secs(60);
 
 /// Path of the pinned Syncthing binary for this platform, downloaded and checked on first use.
 pub async fn ensure_syncthing(cache_dir: &Path) -> Result<PathBuf> {
@@ -27,11 +32,7 @@ pub async fn ensure_syncthing(cache_dir: &Path) -> Result<PathBuf> {
     }
 
     tracing::info!(url = asset.url(), "downloading Syncthing");
-    let archive = reqwest::get(asset.url())
-        .await?
-        .error_for_status()?
-        .bytes()
-        .await?;
+    let archive = fetch(&asset.url(), STALL_TIMEOUT).await?;
     check_sha256(&asset.file_name(), &archive, asset.sha256)?;
 
     let files = tokio::task::spawn_blocking(move || extract(&asset, &archive))
@@ -42,6 +43,17 @@ pub async fn ensure_syncthing(cache_dir: &Path) -> Result<PathBuf> {
         write_atomically(&dir.join(name), &contents, name == asset.binary)?;
     }
     Ok(binary)
+}
+
+/// Lädt `url`. Begrenzt ist nur, wie lange die Leitung schweigen darf (`stall`): Eine Grenze für den
+/// ganzen Download träfe langsame Leitungen, ohne eine hielte eine tote den Start für immer auf.
+async fn fetch(url: &str, stall: Duration) -> Result<Vec<u8>> {
+    let client = reqwest::Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .read_timeout(stall)
+        .build()?;
+    let response = client.get(url).send().await?.error_for_status()?;
+    Ok(response.bytes().await?.to_vec())
 }
 
 /// Fails unless `data` has the expected SHA-256 (lower-case hex).
@@ -176,6 +188,49 @@ mod tests {
             check_sha256("x", b"x", empty),
             Err(Error::Checksum { .. })
         ));
+    }
+
+    /// So lange darf die Leitung hier schweigen. Mit echter Uhr: Eine angehaltene springt zur
+    /// nächsten Frist, während noch Daten unterwegs sind.
+    const STALL: Duration = Duration::from_secs(1);
+
+    /// Ein Server, der `chunks` Stücke zu je einem Byte im Abstand von 0,2 s schickt und danach
+    /// schweigt; angekündigt sind zehn.
+    async fn slow_server(chunks: usize) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket.read(&mut [0; 1024]).await.unwrap();
+            let head = "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n";
+            socket.write_all(head.as_bytes()).await.unwrap();
+            for _ in 0..chunks {
+                tokio::time::sleep(STALL / 5).await;
+                socket.write_all(b"x").await.unwrap();
+            }
+            std::future::pending::<()>().await;
+        });
+        url
+    }
+
+    #[tokio::test]
+    async fn a_download_that_stalls_ends_with_an_error() {
+        for chunks in [0, 3] {
+            let url = slow_server(chunks).await;
+            let ended = tokio::time::timeout(STALL * 20, fetch(&url, STALL)).await;
+            assert!(
+                matches!(ended, Ok(Err(_))),
+                "after {chunks} bytes: {ended:?}"
+            );
+        }
+    }
+
+    /// Zusammen doppelt so lange, wie die Leitung schweigen darf: langsam, aber es geht voran.
+    #[tokio::test]
+    async fn a_slow_download_gets_through() {
+        let url = slow_server(10).await;
+        assert_eq!(fetch(&url, STALL).await.unwrap(), b"xxxxxxxxxx");
     }
 
     #[cfg(unix)]

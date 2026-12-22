@@ -7,7 +7,7 @@ use reqwest::{Method, RequestBuilder, Url};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Error, Result};
+use crate::error::{Error, Result, repeatable};
 use crate::monitor::{CompletionReply, Event, FolderSummary};
 use crate::out_of_sync::{FileErrors, FileInfo, FileReply, LocalChanged, Need};
 use crate::syncthing_config::{Actual, Config, DeviceConfig, FolderConfig};
@@ -70,9 +70,10 @@ impl Client {
         }
     }
 
-    /// `GET /rest/system/ping`
+    /// `GET /rest/system/ping`. Nur JSON zählt: Während einer Migration der Datenbank beantwortet
+    /// Syncthing jeden Pfad mit 200 und einem Text (cmd/syncthing/main.go, `migratingAPI`).
     pub async fn ping(&self) -> Result<()> {
-        self.send(Method::GET, &["rest", "system", "ping"], |r| r)
+        self.get_json::<BTreeMap<String, String>>(&["rest", "system", "ping"])
             .await
             .map(drop)
     }
@@ -362,7 +363,7 @@ impl Client {
             method,
             path: url.path().to_string(),
             status,
-            body: response.text().await.unwrap_or_default(),
+            body: repeatable(&response.text().await.unwrap_or_default()),
         })
     }
 
@@ -378,23 +379,4 @@ impl Client {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn folder_ids_are_one_encoded_path_segment() {
-        let client = Client::new("http://127.0.0.1:41384".parse().unwrap(), "key");
-        let url = client.url(&["rest", "config", "folders", "a b/c"]);
-        assert_eq!(
-            url.as_str(),
-            "http://127.0.0.1:41384/rest/config/folders/a%20b%2Fc"
-        );
-    }
-
-    #[test]
-    fn debug_output_leaves_the_key_out() {
-        let client = Client::new("http://127.0.0.1:41384".parse().unwrap(), "s3cr3t");
-        let shown = format!("{client:?}");
-        assert!(shown.contains("127.0.0.1:41384") && !shown.contains("s3cr3t"));
-    }
-}
+mod tests;

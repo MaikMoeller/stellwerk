@@ -2,6 +2,8 @@ use tokio::net::TcpListener;
 use tokio_tungstenite::WebSocketStream;
 
 use super::*;
+use crate::local_ignores;
+use stellwerk_protocol::DesiredState;
 
 const QUICK: Heartbeat = Heartbeat {
     every: Duration::from_millis(100),
@@ -81,6 +83,7 @@ async fn session_feeding(
         heartbeat,
     )
     .await
+    .how
 }
 
 #[tokio::test]
@@ -91,6 +94,20 @@ async fn a_silent_zentrale_counts_as_lost() {
         drop(socket);
     })
     .await;
+    let ended = tokio::time::timeout(Duration::from_secs(5), session(url)).await;
+    assert!(ended.expect("the session noticed the silence").is_err());
+}
+
+/// Takes the connection and never answers the WebSocket handshake, like a proxy whose Zentrale
+/// hangs.
+#[tokio::test]
+async fn a_zentrale_that_never_answers_the_handshake_counts_as_lost() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let _silent = tokio::spawn(async move {
+        let _open = listener.accept().await.unwrap();
+        std::future::pending::<()>().await;
+    });
     let ended = tokio::time::timeout(Duration::from_secs(5), session(url)).await;
     assert!(ended.expect("the session noticed the silence").is_err());
 }
@@ -255,35 +272,6 @@ async fn a_list_that_could_not_be_applied_is_tried_again() {
     assert!(after > before, "no new attempt after {before} connections");
 }
 
-/// On Fedora Atomic systems such as Bazzite `/home` is a link to `/var/home`: the same
-/// folder has two spellings, and the program writing the list may use the other one.
-#[cfg(unix)]
-#[test]
-fn a_path_through_a_link_still_lies_in_its_folder() {
-    let tmp = tempfile::tempdir().unwrap();
-    let real = tmp.path().join("var").join("home");
-    let games = real.join("t").join("Games");
-    std::fs::create_dir_all(&games).unwrap();
-    std::fs::write(games.join("x.sav"), "save").unwrap();
-    let link = tmp.path().join("home");
-    std::os::unix::fs::symlink(&real, &link).unwrap();
-    let state = DesiredState {
-        folders: vec![stellwerk_protocol::Folder {
-            id: "games".into(),
-            label: "Games".into(),
-            path: games.to_str().unwrap().into(),
-            mode: stellwerk_protocol::FolderMode::SendReceive,
-            shared_with: vec![],
-            versioning: stellwerk_protocol::Versioning::None,
-            ignore_patterns: vec![],
-        }],
-        ..DesiredState::default()
-    };
-    let list = format!("{}\n", link.join("t").join("Games").join("x.sav").display());
-    let merged = with_lists(&state, &list);
-    assert_eq!(merged.folders[0].ignore_patterns, vec!["/x.sav"]);
-}
-
 #[tokio::test]
 async fn a_running_search_does_not_hold_up_a_browse_request() {
     // Enough directories that walking them all takes far longer than listing one.
@@ -328,6 +316,22 @@ async fn a_running_search_does_not_hold_up_a_browse_request() {
     running.abort();
     assert_eq!(first, 2, "the listing should not wait for the search");
 }
+
+#[test]
+fn the_link_after_a_session_says_why_it_ended() {
+    let rejected = End::Rejected("unknown device".into());
+    assert_eq!(
+        link_after(Some(&rejected)),
+        Link::Rejected {
+            reason: "unknown device".into()
+        }
+    );
+    assert_eq!(link_after(Some(&End::Closed)), Link::Offline);
+    assert_eq!(link_after(None), Link::Offline);
+}
+
+#[path = "session_retry_tests.rs"]
+mod retry;
 
 #[path = "session_tray_tests.rs"]
 mod tray;

@@ -5,7 +5,7 @@ use crate::reconcile::PlanError;
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("HTTP request failed: {0}")]
-    Http(#[from] reqwest::Error),
+    Http(#[source] reqwest::Error),
 
     #[error("Syncthing answered {method} {path} with {status}: {body}")]
     Api {
@@ -49,7 +49,60 @@ pub enum Error {
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
+impl From<reqwest::Error> for Error {
+    /// Ohne den Port in der Adresse: Er ist bei jedem Start von Syncthing ein anderer.
+    fn from(mut err: reqwest::Error) -> Self {
+        if let Some(url) = err.url_mut() {
+            let _ = url.set_port(None);
+        }
+        Self::Http(err)
+    }
+}
+
+/// Der Anfang der zufälligen Dateinamen, über die Syncthing Dateien ersetzt, auf jedem System
+/// derselbe (lib/osutil/atomic.go, `TempPrefix`); darauf folgen Ziffern (lib/osutil/tempfile.go).
+const TEMP_PREFIX: &str = ".syncthing.tmp.";
+
+/// Ein Fehlertext von Syncthing, der bei jedem Versuch gleich lautet: Agent und Zentrale erkennen
+/// am Text, ob ein Fehler neu ist.
+pub(crate) fn repeatable(text: &str) -> String {
+    let mut parts = text.split(TEMP_PREFIX);
+    let first = parts.next().unwrap_or_default().to_string();
+    parts.fold(first, |done, part| {
+        let rest = part.trim_start_matches(|c: char| c.is_ascii_digit());
+        let random = if rest.len() < part.len() { "*" } else { "" };
+        done + TEMP_PREFIX + random + rest
+    })
+}
+
 pub(crate) fn io_at(path: impl Into<PathBuf>) -> impl FnOnce(std::io::Error) -> Error {
     let path = path.into();
     move |source| Error::Io { path, source }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::repeatable;
+    use crate::client::Client;
+    use crate::process::free_port;
+
+    #[test]
+    fn random_file_names_become_the_same_text() {
+        let text = "rename /d/.syncthing.tmp.193525621 /d/.stignore: file exists";
+        let expected = "rename /d/.syncthing.tmp.* /d/.stignore: file exists";
+        assert_eq!(repeatable(text), expected);
+        let named = "open /d/.syncthing.tmp.notes/2026: no such file";
+        assert_eq!(repeatable(named), named);
+        assert_eq!(repeatable("folder 7 is missing"), "folder 7 is missing");
+    }
+
+    /// Der Port der API ist bei jedem Start ein anderer; der Fehler ist derselbe.
+    #[tokio::test]
+    async fn a_failed_connection_does_not_name_the_port() {
+        let port = free_port().unwrap();
+        let client = Client::new(format!("http://127.0.0.1:{port}").parse().unwrap(), "key");
+        let text = client.config().await.unwrap_err().to_string();
+        assert!(text.contains("/rest/config"), "{text}");
+        assert!(!text.contains(&port.to_string()), "{text}");
+    }
 }
