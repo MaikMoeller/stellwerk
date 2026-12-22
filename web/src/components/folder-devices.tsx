@@ -3,7 +3,8 @@ import { Link } from "@tanstack/react-router";
 import { Database } from "lucide-react";
 import type { Device, Folder, Live, Overview, ShareChange } from "../api/types";
 import { api } from "../backend";
-import { refresh } from "../backend/queries";
+import { overviewQuery, refresh } from "../backend/queries";
+import { onlyEdits, withoutSent } from "../lib/drafts";
 import { errorMessage } from "../lib/errors";
 import { deviceStatus, nowSeconds } from "../lib/format";
 import { folderSize, shareStatus, syncProgress } from "../lib/live";
@@ -13,7 +14,7 @@ import { cn } from "../lib/utils";
 import { hasReason } from "../lib/why";
 import { m } from "../paraglide/messages.js";
 import { StatusDot } from "./device-icon";
-import { type RowEdit, useDrafts } from "./drafts";
+import { type FolderEdits, type RowEdit, useDrafts } from "./drafts";
 import { PathField } from "./path-field";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
@@ -28,6 +29,23 @@ const options = (): { value: CellMode; label: string }[] => [
 ];
 
 type Row = { mode: CellMode; path: string };
+
+const storedRow = (overview: Overview, folderId: string, deviceId: string): Row => ({
+  mode: storedMode(overview, folderId, deviceId),
+  path: overview.shares.find((s) => s.folderId === folderId && s.deviceId === deviceId)?.path ?? "",
+});
+
+/** Every device's edit after `change`; devices without one left are dropped. */
+const mapEdits = (edits: FolderEdits, change: (edit: RowEdit, deviceId: string) => RowEdit) =>
+  Object.fromEntries(
+    Object.entries(edits)
+      .map(([deviceId, edit]) => [deviceId, change(edit, deviceId)] as const)
+      .filter(([, edit]) => Object.keys(edit).length > 0),
+  );
+
+/** The fields of a row that change something ([`onlyEdits`]). */
+const editedFields = (edit: RowEdit, stored: Row, sending?: RowEdit): RowEdit =>
+  onlyEdits<string | undefined>(edit, (field) => stored[field as keyof Row], sending);
 
 /**
  * Device, mode, path, status: the same columns for the header and every row once the card is
@@ -48,18 +66,24 @@ export function FolderDevices({
 }) {
   const devices = matrixDevices(overview);
   const now = nowSeconds();
-  const stored = (deviceId: string): Row => ({
-    mode: storedMode(overview, folder.id, deviceId),
-    path:
-      overview.shares.find((s) => s.folderId === folder.id && s.deviceId === deviceId)?.path ?? "",
-  });
+  const stored = (deviceId: string): Row => storedRow(overview, folder.id, deviceId);
   // Only what was edited here; the rest follows the stored state, also when another tab or the
   // matrix changes it meanwhile.
   const [drafts, setDrafts] = useDrafts();
   const edits = drafts.folders[folder.id] ?? {};
   const shown = (deviceId: string): Row => ({ ...stored(deviceId), ...edits[deviceId] });
-  const setEdits = (next: Record<string, RowEdit>) =>
-    setDrafts((current) => ({ ...current, folders: { ...current.folders, [folder.id]: next } }));
+  const changeEdits = (change: (now: FolderEdits) => FolderEdits) =>
+    setDrafts((current) => ({
+      ...current,
+      folders: { ...current.folders, [folder.id]: change(current.folders[folder.id] ?? {}) },
+    }));
+  const sending = drafts.sending.folders[folder.id];
+  const setSending = (sent: FolderEdits | undefined) =>
+    setDrafts((current) => {
+      const { [folder.id]: _, ...others } = current.sending.folders;
+      const folders = sent ? { ...others, [folder.id]: sent } : others;
+      return { ...current, sending: { ...current.sending, folders } };
+    });
   const queryClient = useQueryClient();
 
   const changes: ShareChange[] = devices.flatMap((d) => {
@@ -78,23 +102,32 @@ export function FolderDevices({
     ];
   });
   const save = useMutation({
-    mutationFn: () => api.applyShares(changes),
-    onSuccess: async () => {
+    mutationFn: (sent: { changes: ShareChange[]; edits: FolderEdits }) =>
+      api.applyShares(sent.changes),
+    onMutate: (sent) => setSending(sent.edits),
+    onSuccess: async (_revision, sent) => {
       await refresh(queryClient);
-      setEdits({});
+      changeEdits((now) =>
+        mapEdits(now, (edit, id) => withoutSent<string | undefined>(edit, sent.edits[id] ?? {})),
+      );
     },
+    onError: () => {
+      const latest = queryClient.getQueryData(overviewQuery.queryKey) ?? overview;
+      changeEdits((now) =>
+        mapEdits(now, (edit, id) => editedFields(edit, storedRow(latest, folder.id, id))),
+      );
+    },
+    onSettled: () => setSending(undefined),
   });
-  const set = (deviceId: string, patch: RowEdit) => {
-    const before = stored(deviceId);
-    const { mode, path } = { ...shown(deviceId), ...patch };
-    setEdits({
-      ...edits,
-      [deviceId]: {
-        ...(mode !== before.mode && { mode }),
-        ...(path !== before.path && { path }),
-      },
-    });
-  };
+  const set = (deviceId: string, patch: RowEdit) =>
+    changeEdits((now) => ({
+      ...now,
+      [deviceId]: editedFields(
+        { ...now[deviceId], ...patch },
+        stored(deviceId),
+        sending?.[deviceId],
+      ),
+    }));
 
   return (
     <Card aria-label={m.folder_devices_label()} className="@container overflow-hidden">
@@ -132,14 +165,14 @@ export function FolderDevices({
         <div className="flex items-center gap-3">
           {save.error && <span className="text-danger">{errorMessage(save.error)}</span>}
           {changes.length > 0 && (
-            <Button variant="outline" size="sm" onClick={() => setEdits({})}>
+            <Button variant="outline" size="sm" onClick={() => changeEdits(() => ({}))}>
               {m.matrix_discard()}
             </Button>
           )}
           <Button
             size="sm"
-            disabled={changes.length === 0 || save.isPending}
-            onClick={() => save.mutate()}
+            disabled={changes.length === 0 || sending !== undefined}
+            onClick={() => save.mutate({ changes, edits })}
           >
             {m.save()}
           </Button>

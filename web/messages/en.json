@@ -219,6 +219,7 @@
   "leftovers_delete_confirm": "Delete “{name}” with {size} from the server for good?",
   "leftovers_hint": "Directories on the server that no folder uses any more, for example from removed folders. Deleting frees the space and cannot be undone.",
   "leftovers_title": "Leftovers on the server",
+  "loading": "Loading …",
   "local_changes_one": "1 local change",
   "local_changes_other": "{count} local changes",
   "login_error_no_password": "No password set yet.",

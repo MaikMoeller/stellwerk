@@ -2,9 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { useMemo, useRef, useState } from "react";
 import type { Folder } from "../api/types";
 import { api } from "../backend";
-import { errorMessage } from "../lib/errors";
 import { filterVersions, versionTree } from "../lib/version-tree";
 import { m } from "../paraglide/messages.js";
+import { LoadState } from "./load-state";
 import { Card } from "./ui/card";
 import { Entries, type TreeState } from "./versions/version-tree";
 import {
@@ -80,7 +80,7 @@ export function VersionsList({ folder }: { folder: Folder }) {
           {done}
         </p>
       )}
-      {versions.error && <p className="text-sm text-danger">{errorMessage(versions.error)}</p>}
+      {!versions.data && <LoadState error={versions.error} />}
       {versions.data && shown.length === 0 && (
         <p className="text-muted-foreground">
           {filtering ? m.versions_none_search() : m.versions_none()}

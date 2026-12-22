@@ -1,6 +1,6 @@
-import { type ErrorComponentProps, Link } from "@tanstack/react-router";
+import { type ErrorComponentProps, Link, useRouter } from "@tanstack/react-router";
 import { TriangleAlert } from "lucide-react";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect } from "react";
 import { errorMessage } from "../lib/errors";
 import { m } from "../paraglide/messages.js";
 import { Button } from "./ui/button";
@@ -19,8 +19,18 @@ function Notice({ title, children }: { title: string; children: ReactNode }) {
   );
 }
 
-/** A page that failed to load, e.g. because the Zentrale is not reachable. */
+const RETRY_MS = 5_000;
+
+/**
+ * A page that failed to load, e.g. because the Zentrale is not reachable. Tries again by itself,
+ * so it is back once the server is.
+ */
 export function RouteError({ error }: ErrorComponentProps) {
+  const router = useRouter();
+  useEffect(() => {
+    const timer = setInterval(() => void router.invalidate(), RETRY_MS);
+    return () => clearInterval(timer);
+  }, [router]);
   return (
     <Notice title={m.error_page_title()}>
       <p className="text-sm text-danger">

@@ -35,10 +35,17 @@ fn live_view(app: &App, config: &Config) -> LiveView {
     }
 }
 
-/// One push to the UI: the live state, plus what tells it to reload the overview.
+/// How long the socket may stay quiet: a browser does not see WebSocket pings, so it takes a link
+/// that says nothing for longer (`SILENCE_MS` in `web/src/backend/live.ts`) for dead.
+const ALIVE_EVERY: Duration = Duration::from_secs(20);
+
+/// One push to the UI.
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 enum UiMessage {
+    /// Nothing changed, but the connection works.
+    Alive,
+    /// The live state, plus what tells it to reload the overview.
     #[serde(rename_all = "camelCase")]
     Update {
         revision: u64,
@@ -82,6 +89,12 @@ async fn session(app: App, admin: Admin, mut socket: WebSocket) {
                     return;
                 }
             }
+            () = tokio::time::sleep(ALIVE_EVERY) => {
+                let alive = to_text(&UiMessage::Alive);
+                if socket.send(Message::Text(alive.into())).await.is_err() {
+                    return;
+                }
+            }
             incoming = socket.recv() => match incoming {
                 Some(Ok(Message::Close(_)) | Err(_)) | None => return,
                 Some(Ok(_)) => {}
@@ -97,7 +110,11 @@ async fn update(app: &App) -> ApiResult<String> {
         online: app.online_everywhere(&config).into_keys().collect(),
         status: live_view(app, &config),
     };
-    Ok(serde_json::to_string(&message).expect("UI messages serialize"))
+    Ok(to_text(&message))
+}
+
+fn to_text(message: &UiMessage) -> String {
+    serde_json::to_string(message).expect("UI messages serialize")
 }
 
 #[cfg(test)]
@@ -105,6 +122,11 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_quiet_link_says_it_is_alive() {
+        assert_eq!(to_text(&UiMessage::Alive), r#"{"type":"alive"}"#);
+    }
 
     /// The contract with `web/src/api/types.ts`.
     #[test]

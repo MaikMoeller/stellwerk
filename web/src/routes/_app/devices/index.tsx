@@ -7,6 +7,7 @@ import { overviewQuery, statusQuery } from "../../../backend/queries";
 import { DeviceCard, HubCard } from "../../../components/device-card";
 import { DeviceList } from "../../../components/device-list";
 import { PageHeader } from "../../../components/layout";
+import { LoadState } from "../../../components/load-state";
 import { PairDialog } from "../../../components/pair-dialog";
 import { UpdateAll } from "../../../components/update-all";
 import { WaitingDevices } from "../../../components/waiting-devices";
@@ -26,7 +27,7 @@ const segment = (active: boolean) =>
   );
 
 function Devices() {
-  const { data: overview } = useQuery(overviewQuery);
+  const { data: overview, error } = useQuery(overviewQuery);
   const { data: live } = useQuery(statusQuery);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<DeviceFilter>("all");
@@ -65,15 +66,19 @@ function Devices() {
           </>
         }
       />
-      <Toolbar
-        search={search}
-        onSearch={setSearch}
-        filter={filter}
-        onFilter={setFilter}
-        counts={counts}
-        view={view}
-        onView={choose}
-      />
+      {overview ? (
+        <Toolbar
+          search={search}
+          onSearch={setSearch}
+          filter={filter}
+          onFilter={setFilter}
+          counts={counts}
+          view={view}
+          onView={choose}
+        />
+      ) : (
+        <LoadState error={error} />
+      )}
       <WaitingDevices waiting={live?.waiting ?? []} phones={live?.pending ?? []} />
       {overview &&
         (view === "cards" ? (

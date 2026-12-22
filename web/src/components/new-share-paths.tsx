@@ -1,5 +1,5 @@
 import type { Device, Folder } from "../api/types";
-import { cellKey, type DraftPaths } from "../lib/matrix";
+import { cellKey, type Draft, type DraftPaths } from "../lib/matrix";
 import { m } from "../paraglide/messages.js";
 import { PathField } from "./path-field";
 
@@ -9,12 +9,15 @@ export function NewSharePaths({
   folders,
   devices,
   paths,
+  sending,
   onChange,
 }: {
   shares: readonly { folderId: string; deviceId: string }[];
   folders: readonly Folder[];
   devices: readonly Device[];
   paths: DraftPaths;
+  /** Cells under way to the server: their paths are fixed, a share gets its path only once here. */
+  sending: Draft | undefined;
   onChange: (key: string, path: string) => void;
 }) {
   return (
@@ -40,6 +43,7 @@ export function NewSharePaths({
               label={label}
               value={paths[key] ?? ""}
               placeholder={`~/Stellwerk/${folder.label}`}
+              disabled={sending?.has(key)}
               onChange={(path) => onChange(key, path)}
             />
           </div>

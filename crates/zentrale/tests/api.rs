@@ -2,10 +2,13 @@
 
 mod common;
 
+use std::time::Duration;
+
 use axum::Router;
 use axum::body::{Body, to_bytes};
 use axum::http::{Request, StatusCode, header};
 use common::browser::{Browser, PASSWORD, logged_in};
+use futures_util::StreamExt;
 use serde_json::{Value, json};
 use stellwerk_protocol::FolderMode;
 use stellwerk_zentrale::app::App;
@@ -13,6 +16,7 @@ use stellwerk_zentrale::auth::hash_password;
 use stellwerk_zentrale::model::{DeviceKind, Hub};
 use stellwerk_zentrale::server::router;
 use stellwerk_zentrale::store::{NewDevice, ShareChange, Store, now};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tower::ServiceExt;
 
 async fn app() -> (Router, App, tempfile::TempDir) {
@@ -889,4 +893,30 @@ async fn only_the_admin_in_the_browser_accepts_or_dismisses_a_phone() {
         );
     }
     assert!(app.store().config().await.unwrap().devices.is_empty());
+}
+
+#[tokio::test]
+async fn a_quiet_live_socket_says_it_is_alive() {
+    let (router, app, _dir) = app().await;
+    let browser = logged_in(&router, &app).await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    tokio::spawn(axum::serve(listener, router.clone()).into_future());
+    let mut request = format!("ws://{address}/api/ws")
+        .into_client_request()
+        .unwrap();
+    let cookie = browser.cookie.clone().unwrap().parse().unwrap();
+    request.headers_mut().insert(header::COOKIE, cookie);
+    let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+    let first = socket.next().await.unwrap().unwrap();
+    assert!(first.to_text().unwrap().contains(r#""type":"update""#));
+
+    // From here nothing but the timers runs, so the 20 s pass at once.
+    tokio::time::pause();
+    let next = tokio::time::timeout(Duration::from_secs(21), socket.next())
+        .await
+        .expect("a message within 20 s")
+        .unwrap()
+        .unwrap();
+    assert_eq!(next.to_text().unwrap(), r#"{"type":"alive"}"#);
 }

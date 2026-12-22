@@ -1,11 +1,12 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Camera, CircleCheck } from "lucide-react";
 import { useState } from "react";
-import type { Device, Mode, ShareChange } from "../api/types";
+import type { Device, Folder, Mode, ShareChange } from "../api/types";
 import { api } from "../backend";
 import { overviewQuery, refresh } from "../backend/queries";
 import { errorMessage } from "../lib/errors";
 import { byCount } from "../lib/i18n";
+import { namedFolder } from "../lib/new-folder";
 import { appFolderType } from "../lib/phones";
 import { m } from "../paraglide/messages.js";
 import { Button } from "./ui/button";
@@ -40,6 +41,8 @@ function PhoneFolders({
   const queryClient = useQueryClient();
   const [name, setName] = useState(device.name);
   const [camera, setCamera] = useState(true);
+  // Created in a try whose sharing then failed: the next one goes on with it.
+  const [created, setCreated] = useState<Folder>();
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const label = name.trim() || device.name;
   const count = picked.size + (camera ? 1 : 0);
@@ -48,7 +51,7 @@ function PhoneFolders({
     mutationFn: async (): Promise<Invited[]> => {
       if (label !== device.name) await api.updateDevice(device.id, { name: label });
       const cameraFolder = camera
-        ? await api.createFolder(m.phone_camera_folder({ device: label }))
+        ? await namedFolder(api, m.phone_camera_folder({ device: label }), created, setCreated)
         : undefined;
       const share = (folderId: string, mode: Mode): ShareChange => ({
         folderId,

@@ -1,5 +1,6 @@
 import type { Device, Mode, Overview, ShareChange } from "../api/types";
 import { m } from "../paraglide/messages.js";
+import { onlyEdits } from "./drafts";
 
 // The folder × device matrix as data: what is stored, what the draft changes, what "Apply"
 // sends. Pure functions, tested without React.
@@ -41,6 +42,12 @@ export type Draft = ReadonlyMap<string, CellMode>;
 
 export const cellKey = (folderId: string, deviceId: string) => `${folderId}\u0000${deviceId}`;
 
+/** The folder and device of a [`cellKey`]. */
+function cellIds(key: string): [folderId: string, deviceId: string] {
+  const [folderId = "", deviceId = ""] = key.split("\u0000");
+  return [folderId, deviceId];
+}
+
 export function storedMode(overview: Overview, folderId: string, deviceId: string): CellMode {
   const share = overview.shares.find((s) => s.folderId === folderId && s.deviceId === deviceId);
   return share?.mode ?? "off";
@@ -60,19 +67,24 @@ export function nextMode(mode: CellMode): CellMode {
   return CYCLE[(index + 1) % CYCLE.length] ?? "off";
 }
 
-/** Sets a cell in the draft; a cell back at its stored mode leaves the draft. */
+/** The cells that still change something: not those back at their stored mode ([`onlyEdits`]). */
+export function editedCells(overview: Overview, draft: Draft, sending: Draft = new Map()): Draft {
+  const stored = (key: string) => storedMode(overview, ...cellIds(key));
+  return new Map(
+    Object.entries(onlyEdits(Object.fromEntries(draft), stored, Object.fromEntries(sending))),
+  );
+}
+
+/** Sets a cell in the draft, while `sending` may be on its way to the server. */
 export function setCell(
   overview: Overview,
   draft: Draft,
   folderId: string,
   deviceId: string,
   mode: CellMode,
+  sending?: Draft,
 ): Draft {
-  const next = new Map(draft);
-  const key = cellKey(folderId, deviceId);
-  if (mode === storedMode(overview, folderId, deviceId)) next.delete(key);
-  else next.set(key, mode);
-  return next;
+  return editedCells(overview, new Map(draft).set(cellKey(folderId, deviceId), mode), sending);
 }
 
 export function cycleCell(
@@ -80,9 +92,10 @@ export function cycleCell(
   draft: Draft,
   folderId: string,
   deviceId: string,
+  sending?: Draft,
 ): Draft {
-  const mode = cellMode(overview, draft, folderId, deviceId);
-  return setCell(overview, draft, folderId, deviceId, nextMode(mode));
+  const mode = nextMode(cellMode(overview, draft, folderId, deviceId));
+  return setCell(overview, draft, folderId, deviceId, mode, sending);
 }
 
 /** Paths typed or picked for new shares, by [`cellKey`]. */
@@ -96,7 +109,7 @@ export function draftChanges(
   paths: DraftPaths = {},
 ): ShareChange[] {
   return [...draft].flatMap(([key, mode]): ShareChange[] => {
-    const [folderId = "", deviceId = ""] = key.split("\u0000");
+    const [folderId, deviceId] = cellIds(key);
     const known =
       overview.folders.some((f) => f.id === folderId) &&
       overview.devices.some((d) => d.id === deviceId);

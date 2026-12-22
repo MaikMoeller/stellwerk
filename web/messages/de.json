@@ -219,6 +219,7 @@
   "leftovers_delete_confirm": "„{name}“ mit {size} endgültig vom Server löschen?",
   "leftovers_hint": "Verzeichnisse auf dem Server, die kein Ordner mehr nutzt, etwa von entfernten Ordnern. Löschen gibt den Platz frei und lässt sich nicht rückgängig machen.",
   "leftovers_title": "Reste auf dem Server",
+  "loading": "Lädt …",
   "local_changes_one": "1 lokale Änderung",
   "local_changes_other": "{count} lokale Änderungen",
   "login_error_no_password": "Noch kein Passwort gesetzt.",

@@ -190,7 +190,7 @@ and a request with a token gets `403` there. A new password revokes every token.
 | `GET /api/folders/{id}/proton-prefixes` | Proton prefixes in the folder on the hub, for the ignore template ([User guide](user-guide.md#settings-rename-ignore-patterns-remove)) | R |
 | `GET /api/events` | activity log | R |
 | `GET /api/status` | live status of devices and hub | R |
-| `GET /api/ws` | WebSocket with one `update` per change: revision, devices online, live status | |
+| `GET /api/ws` | WebSocket with one `update` per change: revision, devices online, live status; `alive` after 20 s without one | |
 | `GET`/`POST /api/tokens`, `DELETE /api/tokens/{id}` | list, create (the token appears in the response this one time), revoke API tokens | |
 | `POST /mcp` | the MCP server (see below) | R/M |
 
@@ -321,7 +321,10 @@ with `data-theme="light"` or `"dark"` on `<html>` and remembers the choice in lo
 without it, the system decides. Tailwind's `dark:` variant follows the same choice.
 `/api/overview` returns the server's `version` for the sidebar.
 
-Live updates come via `/api/ws` (see above); polling every 30 seconds is only the fallback.
+Live updates come via `/api/ws` (see above); polling every 30 seconds is only the fallback. After 50
+seconds without a message the UI takes the link for dead, says so and connects again; when
+the browser is online again or its tab is shown, it does so at once if the link is down or has been
+quiet for 25 seconds.
 `src/api/types.ts` checks every response with Zod. `bun run dev:demo` starts the UI with fixtures
 (`src/demo/`) without a server. The Playwright tests in `e2e/` and the screenshots
 (`bun run screenshots` or **Actions → Update screenshots**) use the same demo mode, so they need

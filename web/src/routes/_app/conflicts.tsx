@@ -3,6 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { overviewQuery, statusQuery } from "../../backend/queries";
 import { ConflictCard } from "../../components/conflict-card";
 import { PageHeader } from "../../components/layout";
+import { LoadState } from "../../components/load-state";
 import { Card } from "../../components/ui/card";
 import { m } from "../../paraglide/messages.js";
 
@@ -10,13 +11,15 @@ export const Route = createFileRoute("/_app/conflicts")({ component: Conflicts }
 
 /** Every conflict in every folder, found on the server. */
 function Conflicts() {
-  const { data: overview } = useQuery(overviewQuery);
-  const { data: live } = useQuery(statusQuery);
+  const { data: overview, error: overviewError } = useQuery(overviewQuery);
+  const { data: live, error: liveError } = useQuery(statusQuery);
+  const loaded = overview && live;
   const folders = (overview?.folders ?? []).filter((f) => (live?.conflicts[f.id]?.length ?? 0) > 0);
   return (
     <>
       <PageHeader title={m.conflicts_title()} description={m.conflicts_description()} />
-      {live && folders.length === 0 && (
+      {!loaded && <LoadState error={overviewError ?? liveError} />}
+      {loaded && folders.length === 0 && (
         <Card className="p-5 text-muted-foreground">{m.conflicts_none()}</Card>
       )}
       {overview &&

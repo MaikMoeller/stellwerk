@@ -5,6 +5,7 @@ import { overviewQuery, statusQuery } from "../../../backend/queries";
 import { ConflictCard } from "../../../components/conflict-card";
 import { FolderDevices } from "../../../components/folder-devices";
 import { FolderSettings } from "../../../components/folder-settings";
+import { LoadState } from "../../../components/load-state";
 import { Card } from "../../../components/ui/card";
 import { VersionsList } from "../../../components/versions-list";
 import { byCount } from "../../../lib/i18n";
@@ -31,14 +32,14 @@ export const Route = createFileRoute("/_app/folders/$folderId")({
 
 function FolderPage() {
   const { folderId } = Route.useParams();
-  const { data: overview } = useQuery(overviewQuery);
-  const { data: live } = useQuery(statusQuery);
+  const { data: overview, error } = useQuery(overviewQuery);
+  const { data: live, error: liveError } = useQuery(statusQuery);
   const { tab = "devices" } = Route.useSearch();
   const navigate = useNavigate({ from: Route.fullPath });
   const setTab = (next: Tab) => navigate({ search: { tab: next }, replace: true });
   const folder = overview?.folders.find((f) => f.id === folderId);
 
-  if (!overview) return null;
+  if (!overview) return <LoadState error={error} />;
   if (!folder) {
     return (
       <p className="text-muted-foreground">
@@ -117,7 +118,9 @@ function FolderPage() {
       )}
       {tab === "versions" && <VersionsList folder={folder} />}
       {tab === "conflicts" &&
-        (conflicts.length === 0 ? (
+        (!live ? (
+          <LoadState error={liveError} />
+        ) : conflicts.length === 0 ? (
           <Card className="p-5 text-muted-foreground">{m.folder_no_conflicts()}</Card>
         ) : (
           conflicts.map((conflict) => (
