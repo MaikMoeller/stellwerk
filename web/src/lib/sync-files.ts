@@ -101,14 +101,28 @@ export function dirSign(files: readonly SyncFile[], side: Side): SignCount | und
   return sign && { sign, count: files.filter((f) => f[side] === sign).length };
 }
 
-/** Die Dateien eines Verzeichnisses, die ein Hinsehen brauchen, vor denen, die nur noch kommen. */
-export const pressingFirst = (files: readonly SyncFile[]) => [
-  ...files.filter(pressing),
-  ...files.filter((f) => !pressing(f)),
-];
-
 /** Ob ein Verzeichnis anfangs offen ist: Darin steckt mehr als das, was nur noch kommt. */
 export const startsOpen = (dir: PathDir<SyncFile>) => filesIn(dir).some(pressing);
+
+/** Der Inhalt eines Verzeichnisses; was ein Hinsehen braucht, vor dem, was nur noch kommt. */
+export function pressingFirst({ dirs, files }: Pick<PathDir<SyncFile>, "dirs" | "files">) {
+  const [open, calm] = [dirs.filter(startsOpen), dirs.filter((dir) => !startsOpen(dir))];
+  return {
+    dirs: [...open, ...calm],
+    files: [...files.filter(pressing), ...files.filter((f) => !pressing(f))],
+  };
+}
+
+/** Bis zu so vielen Dateien klappen Verzeichnisse von selbst auf; mehr liest niemand am Stück. */
+const OPEN_UP_TO = 200;
+
+/** Welche Verzeichnisse von `tree` anfangs offen sind: in einer Suche alle, sonst [`startsOpen`]. */
+export function openAtFirst(tree: PathDir<SyncFile>, search: string) {
+  const files = filesIn(tree);
+  const shown = search === "" ? files.filter(pressing) : files;
+  if (shown.length > OPEN_UP_TO) return () => false;
+  return search === "" ? startsOpen : () => true;
+}
 
 /** Die Dateien, deren Pfad jedes Wort der Suche enthält. */
 export function searchFiles(files: readonly SyncFile[], search: string): SyncFile[] {

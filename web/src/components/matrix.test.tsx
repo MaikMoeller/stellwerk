@@ -30,6 +30,19 @@ function slowApi({ fails = false } = {}) {
   return { demo, applyShares, answer: () => act(async () => waiting.shift()?.()) };
 }
 
+type Screen = "phone" | "tablet";
+
+/** Shows the page on this screen; the returned function changes it, as turning a phone does. */
+function onScreen(first: Screen) {
+  const media = Object.assign(new EventTarget(), { matches: first === "tablet" });
+  vi.spyOn(window, "matchMedia").mockReturnValue(media as unknown as MediaQueryList);
+  return (next: Screen) =>
+    act(() => {
+      media.matches = next === "tablet";
+      media.dispatchEvent(new Event("change"));
+    });
+}
+
 function Page({ folder }: { folder?: string | undefined }) {
   const { data: overview } = useQuery(overviewQuery);
   const [away, setAway] = useState(false);
@@ -265,12 +278,27 @@ it("follows a path changed elsewhere after its own was set back and saving faile
 
 it("keeps a mode picked back on a phone while its change was being applied", async () => {
   const { answer } = slowApi();
+  onScreen("phone");
   show();
-  await userEvent.click(await cell(/^Photos auf laptop: Aus/));
+  const pick = async (mode: RegExp) => {
+    await userEvent.click(await screen.findByRole("combobox", { name: /Photos.*laptop/ }));
+    await userEvent.click(await screen.findByRole("option", { name: mode }));
+  };
+  await pick(/^Beides/);
   await click("Anwenden");
-  await userEvent.click(screen.getByRole("combobox", { name: /Photos.*laptop/ }));
-  await userEvent.click(await screen.findByRole("option", { name: /^Aus/ }));
+  await pick(/^Aus/);
   await answer();
   await screen.findByText("1 ungespeicherte Änderung.");
-  await cell(/^Photos auf laptop: Aus/);
+  expect(screen.getByRole("combobox", { name: /Photos.*laptop/ }).textContent).toBe("Aus");
+});
+
+it("draws only what fits the screen, and changes with it", async () => {
+  slowApi();
+  const turn = onScreen("phone");
+  show();
+  await screen.findByRole("combobox", { name: /Photos.*laptop/ });
+  expect(screen.queryByRole("table")).toBeNull();
+  turn("tablet");
+  await screen.findByRole("table");
+  expect(screen.queryByRole("combobox")).toBeNull();
 });

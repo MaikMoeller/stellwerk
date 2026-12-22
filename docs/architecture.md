@@ -292,7 +292,8 @@ tokens for light and dark, shadcn-style components on Radix, icons from lucide. 
 the React runtime for [TanStack Redact](https://github.com/TanStack/redact) (a Vite plugin; the
 code still imports from `react`), which renders synchronously and makes the initial JavaScript
 about a third smaller; Vitest stays on React, the E2E tests run against the build with Redact. The
-server's release build embeds `web/dist`; paths outside `/api` fall back to `index.html`.
+server's release build embeds `web/dist`; paths outside `/api` fall back to `index.html`. Text
+files go out as gzip to browsers that take it; answers of the API are not compressed.
 
 - **Overview**: devices online, folders, revision; the matrix of folders × devices. Clicks collect
   in a draft (“3 unsaved changes.”), and **Apply** sends it as one revision. The server's column
@@ -334,8 +335,9 @@ neither Rust nor Syncthing.
 ## Live status and activity { #live-status-und-aktivitat }
 
 The engine's monitor (`crates/engine/src/monitor.rs`) long-polls Syncthing's `/rest/events` and
-reads `/rest/db/status` for each folder as soon as something has happened, at most once per
-second.
+reads `/rest/db/status` afresh for the folders the events name, at most once per second. An event
+that names no folder, such as a changed configuration or connection, makes it read every folder, and
+so do events missing from Syncthing's buffer and about 30 seconds without a full read: counting is costly for Syncthing in a folder with many files.
 
 - Each agent sends the result as `status` over its WebSocket.
 - The server watches the hub the same way, also reads who is connected and who knocked
@@ -347,8 +349,9 @@ second.
   `local_changes`, and the UI shows “In sync, 1,903 local changes” instead of “Receiving”. Older
   agents leave both out; the UI then keeps the hub's numbers.
 - Changes arriving at the hub (`RemoteChangeDetected`, with the short ID of the device that made
-  them) are counted per device and folder over 30 seconds and written to the activity log
-  (“Laptop changed 18 files in Projects”), as are pairings, connections and disconnections.
+  them) come through a request of their own, so a large sync does not push them out of Syncthing's
+  buffer of 1,000 events. They are counted per device and folder over 30 seconds and written to the
+  activity log (“Laptop changed 18 files in Projects”), as are pairings, connections and disconnections.
 - The activity log stays bounded, so neither time nor a paired device fills the disk: a text is
   cut to 1,000 characters, at most 20 of a device's current errors are listed one by one plus one
   line with the number of the others, and every 100th entry removes everything older than a year or

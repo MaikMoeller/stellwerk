@@ -35,7 +35,7 @@ export function MatrixTable({
   // whatever its name; the folder column takes the rest.
   return (
     <div
-      className="scrollbar-devices hidden overflow-x-auto sm:block"
+      className="scrollbar-devices overflow-x-auto"
       style={
         { "--fixed-column": `${FOLDER_WIDTH}px`, scrollPaddingLeft: FOLDER_WIDTH } as CSSProperties
       }

@@ -41,6 +41,31 @@ const show = () =>
 describe("VersionsList", () => {
   beforeEach(() => vi.clearAllMocks());
 
+  it("shows a large directory in parts", async () => {
+    const names = Array.from({ length: 250 }, (_, i) => `f${String(i).padStart(3, "0")}.txt`);
+    api.versions.mockResolvedValue(names.map(file));
+    show();
+    await screen.findByText("f000.txt");
+    expect(screen.getAllByText(/^f\d+\.txt$/)).toHaveLength(100);
+    await userEvent.click(screen.getByRole("button", { name: "Weitere 100 anzeigen" }));
+    await userEvent.click(screen.getByRole("button", { name: "Weitere 50 anzeigen" }));
+    expect(screen.getAllByText(/^f\d+\.txt$/)).toHaveLength(250);
+    expect(screen.queryByRole("button", { name: /^Weitere/ })).toBeNull();
+  });
+
+  it("keeps directories closed while a search finds very many files", async () => {
+    const paths = Array.from({ length: 300 }, (_, i) => `d${i % 30}/f${i}.txt`);
+    api.versions.mockResolvedValue([...paths, "d0/one.txt"].map(file));
+    show();
+    const search = await screen.findByRole("searchbox");
+    await userEvent.type(search, "txt");
+    expect(await screen.findAllByText(/^d\d+$/)).toHaveLength(30);
+    expect(screen.queryByText("one.txt")).toBeNull();
+    await userEvent.clear(search);
+    await userEvent.type(search, "one");
+    await screen.findByText("one.txt");
+  });
+
   it("reloads the list after a restore that only partly worked", async () => {
     api.versions.mockResolvedValue([file("a.txt"), file("b.txt")]);
     api.restoreVersions.mockRejectedValue(

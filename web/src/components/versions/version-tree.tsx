@@ -7,6 +7,7 @@ import { filesIn } from "../../lib/path-tree";
 import { cn } from "../../lib/utils";
 import type { VersionDir } from "../../lib/version-tree";
 import { m } from "../../paraglide/messages.js";
+import { More, usePaged } from "../paged";
 import { Button } from "../ui/button";
 import { RestoreDialog } from "./restore-dialog";
 import { VersionPreview } from "./version-preview";
@@ -207,6 +208,9 @@ function DirRow({ dir, state }: { dir: VersionDir; state: TreeState }) {
   );
 }
 
+/** So viele Verzeichnisse und so viele Dateien zeigt ein Verzeichnis auf einmal. */
+const PAGE = 100;
+
 /** Die Verzeichnisse und Dateien eines Verzeichnisses, eingerückt unter ihm. */
 export function Entries({
   dir,
@@ -217,14 +221,20 @@ export function Entries({
   state: TreeState;
   root?: boolean;
 }) {
+  const { shown, next, more } = usePaged(PAGE, dir.dirs, dir.files);
   return (
     <ul className={cn(!root && "ml-4 border-l border-border pl-2")}>
-      {dir.dirs.map((d) => (
+      {dir.dirs.slice(0, shown).map((d) => (
         <DirRow key={d.path} dir={d} state={state} />
       ))}
-      {dir.files.map((f) => (
+      {dir.files.slice(0, shown).map((f) => (
         <FileRow key={f.path} file={f} state={state} />
       ))}
+      {next > 0 && (
+        <li className="pl-2">
+          <More next={next} more={more} />
+        </li>
+      )}
     </ul>
   );
 }

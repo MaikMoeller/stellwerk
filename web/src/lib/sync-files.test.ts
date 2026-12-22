@@ -4,6 +4,7 @@ import { demoWhy } from "../demo/why";
 import { filesIn, pathTree } from "./path-tree";
 import {
   dirSign,
+  openAtFirst,
   pressingFirst,
   type SyncFile,
   searchFiles,
@@ -171,7 +172,11 @@ describe("the tree", () => {
       answer({ items: [item("a", "waiting"), item("b", "waiting"), item("z", "failed")] }),
       [],
     );
-    expect(pressingFirst(mixed).map((f) => f.path)).toEqual(["z", "a", "b"]);
+    expect(pressingFirst({ dirs: [], files: mixed }).files.map((f) => f.path)).toEqual([
+      "z",
+      "a",
+      "b",
+    ]);
   });
 
   it("is searched by every word in the path, without case", () => {
@@ -180,5 +185,28 @@ describe("the tree", () => {
     ]);
     expect(searchFiles(files, "nothing here")).toEqual([]);
     expect(searchFiles(files, "")).toHaveLength(files.length);
+  });
+});
+
+describe("openAtFirst", () => {
+  const many = (count: number, reason: Reason) =>
+    pathTree(
+      syncFiles(
+        answer({ items: Array.from({ length: count }, (_, i) => item(`a/f${i}.txt`, reason)) }),
+        [],
+      ),
+    );
+  const isOpen = (tree: ReturnType<typeof many>, search: string) =>
+    tree.dirs.map(openAtFirst(tree, search));
+
+  it("opens what needs a look, unless that is very much", () => {
+    expect(isOpen(many(200, "localOnly"), "")).toEqual([true]);
+    expect(isOpen(many(201, "localOnly"), "")).toEqual([false]);
+    expect(isOpen(many(1, "waiting"), "")).toEqual([false]);
+  });
+
+  it("opens every hit of a search, unless they are very many", () => {
+    expect(isOpen(many(200, "waiting"), "txt")).toEqual([true]);
+    expect(isOpen(many(201, "waiting"), "txt")).toEqual([false]);
   });
 });

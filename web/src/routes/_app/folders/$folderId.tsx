@@ -2,7 +2,7 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
 import { Folder as FolderIcon } from "lucide-react";
 import { overviewQuery, statusQuery } from "../../../backend/queries";
-import { ConflictCard } from "../../../components/conflict-card";
+import { ConflictList } from "../../../components/conflict-list";
 import { FolderDevices } from "../../../components/folder-devices";
 import { FolderSettings } from "../../../components/folder-settings";
 import { LoadState } from "../../../components/load-state";
@@ -123,14 +123,12 @@ function FolderPage() {
         ) : conflicts.length === 0 ? (
           <Card className="p-5 text-muted-foreground">{m.folder_no_conflicts()}</Card>
         ) : (
-          conflicts.map((conflict) => (
-            <ConflictCard
-              key={conflict.path}
-              folderId={folder.id}
-              conflict={conflict}
-              devices={overview.devices}
-            />
-          ))
+          <ConflictList
+            key={folder.id}
+            folderId={folder.id}
+            conflicts={conflicts}
+            devices={overview.devices}
+          />
         ))}
       {tab === "settings" && <FolderSettings folder={folder} />}
     </>

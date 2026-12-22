@@ -17,6 +17,8 @@ import {
 
 /** Bis zu so vielen Dateien sind alle Verzeichnisse offen; darüber klappt man sie selbst auf. */
 const OPEN_DIRS_UP_TO = 20;
+/** Dasselbe für die Treffer einer Suche. */
+const OPEN_HITS_UP_TO = 200;
 /** Bis zu so vielen Treffern einer Suche zeigt jede Datei gleich ihre Versionen. */
 const OPEN_FILES_UP_TO = 5;
 
@@ -47,7 +49,7 @@ export function VersionsList({ folder }: { folder: Folder }) {
   const tree = useMemo(() => versionTree(shown), [shown]);
   const filtering = search.trim() !== "" || onlyDeleted;
   const rows = useOpenRows(
-    filtering || shown.length <= OPEN_DIRS_UP_TO,
+    shown.length <= (filtering ? OPEN_HITS_UP_TO : OPEN_DIRS_UP_TO),
     filtering && shown.length <= OPEN_FILES_UP_TO,
   );
   const state: TreeState = { folderId: folder.id, ...selection, ...rows, restore };

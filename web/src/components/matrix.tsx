@@ -20,6 +20,7 @@ import { NewSharePaths } from "./new-share-paths";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { useMatrixDraft } from "./use-matrix-draft";
+import { useWide } from "./use-wide";
 
 export function Legend() {
   return (
@@ -60,6 +61,7 @@ function appliedText(count: number, waiting: number): string {
 /** Folders × devices. Clicks collect in a draft; "Anwenden" sends it as one revision. */
 export function Matrix({ overview, live }: { overview: Overview; live: Live | undefined }) {
   const [toast, setToast] = useState("");
+  const wide = useWide();
   const draft = useMatrixDraft(overview, setToast);
   const { cells, paths, sending } = draft;
   const devices = matrixDevices(overview);
@@ -123,25 +125,16 @@ export function Matrix({ overview, live }: { overview: Overview; live: Live | un
 
       {overview.folders.length === 0 ? (
         <p className="px-5 py-10 text-center text-muted-foreground">{m.matrix_no_folders()}</p>
+      ) : wide ? (
+        <MatrixTable
+          overview={overview}
+          live={live}
+          devices={devices}
+          draft={cells}
+          onCycle={cycle}
+        />
       ) : (
-        <>
-          <div className="sm:hidden">
-            <MatrixCards
-              overview={overview}
-              live={live}
-              devices={devices}
-              draft={cells}
-              onSet={set}
-            />
-          </div>
-          <MatrixTable
-            overview={overview}
-            live={live}
-            devices={devices}
-            draft={cells}
-            onCycle={cycle}
-          />
-        </>
+        <MatrixCards overview={overview} live={live} devices={devices} draft={cells} onSet={set} />
       )}
       {/* Room for the bar fixed at the bottom on a phone, so it covers nothing. */}
       {changes.length > 0 && <div className="h-32 sm:hidden" />}

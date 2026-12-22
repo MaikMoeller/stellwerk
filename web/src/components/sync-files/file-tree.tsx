@@ -1,21 +1,24 @@
 import { ChevronRight, File, Folder as FolderIcon } from "lucide-react";
-import { Fragment, type ReactNode, useState } from "react";
+import { Fragment, type ReactNode, useMemo, useState } from "react";
 import { formatBytes, formatCount } from "../../lib/live";
 import { filesIn, type PathDir } from "../../lib/path-tree";
-import { dirSign, pressingFirst, type SyncFile, startsOpen } from "../../lib/sync-files";
+import { dirSign, openAtFirst, pressingFirst, type SyncFile } from "../../lib/sync-files";
 import { cn } from "../../lib/utils";
 import { fileName } from "../../lib/why";
 import { m } from "../../paraglide/messages.js";
+import { More, usePaged } from "../paged";
 import type { TreeContext } from "./context";
 import { FileDetails } from "./file-details";
 import { SignCell } from "./sign";
 
 type Open = {
   isOpen: (key: string, standard: boolean) => boolean;
+  /** Ob ein Verzeichnis offen ist, solange es niemand auf- oder zuklappt. */
+  startsOpen: (dir: PathDir<SyncFile>) => boolean;
   toggle: (key: string, open: boolean) => void;
 };
 
-/** So viele Dateien zeigt ein Verzeichnis auf einmal. */
+/** So viele Verzeichnisse und so viele Dateien zeigt ein Verzeichnis auf einmal. */
 const PAGE = 100;
 
 /** Einrückung je Ebene, auf dem Handy enger. */
@@ -128,7 +131,7 @@ type RowsProps = { dir: PathDir<SyncFile>; depth: number; rows: Open; context: T
 function DirRow({ dir, depth, rows, context, search }: RowsProps & { search: string }) {
   // Je Suche eigene Schlüssel: Was vorher zugeklappt wurde, verdeckt sonst die Treffer darin.
   const key = `dir:${search}:${dir.path}`;
-  const open = rows.isOpen(key, search !== "" || startsOpen(dir));
+  const open = rows.isOpen(key, rows.startsOpen(dir));
   const inside = filesIn(dir);
   const [server, device] = [dirSign(inside, "server"), dirSign(inside, "device")];
   return (
@@ -152,30 +155,22 @@ function DirRow({ dir, depth, rows, context, search }: RowsProps & { search: str
   );
 }
 
-/** Die Verzeichnisse, dann die Dateien eines Verzeichnisses, die auffälligen zuerst. */
+/** Die Verzeichnisse, dann die Dateien eines Verzeichnisses, je die auffälligen zuerst. */
 function DirContent({ dir, depth, rows, context, search }: RowsProps & { search: string }) {
-  const [shown, setShown] = useState(PAGE);
-  const rest = dir.files.length - shown;
+  const { shown, next, more } = usePaged(PAGE, dir.dirs, dir.files);
+  const { dirs, files } = useMemo(() => pressingFirst(dir), [dir]);
   return (
     <>
-      {dir.dirs.map((d) => (
+      {dirs.slice(0, shown).map((d) => (
         <DirRow key={d.path} dir={d} depth={depth} rows={rows} context={context} search={search} />
       ))}
-      {pressingFirst(dir.files)
-        .slice(0, shown)
-        .map((file) => (
-          <FileRow key={file.path} file={file} depth={depth} rows={rows} context={context} />
-        ))}
-      {rest > 0 && (
+      {files.slice(0, shown).map((file) => (
+        <FileRow key={file.path} file={file} depth={depth} rows={rows} context={context} />
+      ))}
+      {next > 0 && (
         <tr className="border-t border-muted">
           <td colSpan={3} className={INDENT} style={indent(depth)}>
-            <button
-              type="button"
-              onClick={() => setShown(shown + PAGE)}
-              className="min-h-9 cursor-pointer text-xs font-medium underline underline-offset-2 pointer-coarse:min-h-11"
-            >
-              {m.files_more({ count: formatCount(Math.min(rest, PAGE)) })}
-            </button>
+            <More next={next} more={more} />
           </td>
         </tr>
       )}
@@ -194,7 +189,9 @@ export function FileTree({
   search: string;
 }) {
   const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const startsOpen = useMemo(() => openAtFirst(tree, search), [tree, search]);
   const rows: Open = {
+    startsOpen,
     isOpen: (key, standard) => chosen.get(key) ?? standard,
     toggle: (key, open) => setChosen(new Map(chosen).set(key, open)),
   };

@@ -7,6 +7,10 @@ overwriteGetLocale(() => "de");
 
 afterEach(cleanup);
 
+// jsdom knows no media queries: every test sees a wide screen, unless it says otherwise.
+window.matchMedia ??= (media: string) =>
+  Object.assign(new EventTarget(), { media, matches: true }) as MediaQueryList;
+
 // jsdom lacks what Radix Select calls while its list is open (ui/select.tsx).
 Element.prototype.scrollIntoView ??= () => undefined;
 Element.prototype.hasPointerCapture ??= () => false;

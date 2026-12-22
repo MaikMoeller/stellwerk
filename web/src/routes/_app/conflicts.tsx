@@ -1,7 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { overviewQuery, statusQuery } from "../../backend/queries";
-import { ConflictCard } from "../../components/conflict-card";
+import { ConflictList } from "../../components/conflict-list";
 import { PageHeader } from "../../components/layout";
 import { LoadState } from "../../components/load-state";
 import { Card } from "../../components/ui/card";
@@ -35,14 +35,11 @@ function Conflicts() {
                 {folder.label}
               </Link>
             </h2>
-            {live?.conflicts[folder.id]?.map((conflict) => (
-              <ConflictCard
-                key={conflict.path}
-                folderId={folder.id}
-                conflict={conflict}
-                devices={overview.devices}
-              />
-            ))}
+            <ConflictList
+              folderId={folder.id}
+              conflicts={live?.conflicts[folder.id] ?? []}
+              devices={overview.devices}
+            />
           </section>
         ))}
     </>
