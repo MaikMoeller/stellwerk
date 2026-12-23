@@ -74,7 +74,7 @@ test("cards say first what needs someone and sort problems first", async ({ page
     /^Offline seit 3 Tagen.*office-pc/,
     /^Online.*Server/,
   ]);
-  // The one action of a card leads to the files with the problem.
+  // The card leads to the files with the problem.
   await cards
     .filter({ hasText: "steamdeck" })
     .getByRole("link", { name: "PAW Patrol World ansehen" })

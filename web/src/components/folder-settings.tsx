@@ -7,7 +7,7 @@ import { errorMessage } from "../lib/errors";
 import { m } from "../paraglide/messages.js";
 import { FolderRemove } from "./folder-remove";
 import { FolderVersioning } from "./folder-versioning";
-import { ProtonTemplate } from "./proton-template";
+import { IgnoreTemplates } from "./ignore-templates";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
 import { Field, Input } from "./ui/input";
@@ -60,7 +60,7 @@ export function FolderSettings({ folder }: { folder: Folder }) {
       <FolderVersioning folder={folder} />
       <Card className="flex flex-col gap-3 p-5">
         <h2 className="text-base font-semibold">{m.settings_ignore()}</h2>
-        <ProtonTemplate
+        <IgnoreTemplates
           folderId={folder.id}
           lines={ignoreLines}
           onApply={(lines) => setIgnores(lines.join("\n"))}

@@ -4,7 +4,13 @@ import { Database } from "lucide-react";
 import type { Device, Live, Overview } from "../api/types";
 import { api } from "../backend";
 import { refresh } from "../backend/queries";
-import { type DeviceState, deviceSystem, folderIssues, issueText } from "../lib/device-state";
+import {
+  type DeviceState,
+  deviceSystem,
+  type FolderIssue,
+  folderIssues,
+  issueText,
+} from "../lib/device-state";
 import { agentOutdated } from "../lib/devices";
 import { ago } from "../lib/format";
 import { byCount } from "../lib/i18n";
@@ -135,11 +141,70 @@ export function AgentVersion({ overview, device }: { overview: Overview; device:
 }
 
 /**
- * The one thing to do, if any: unblock, look at the folder with a problem, or update. On a phone
- * the problem can be an open invitation: its folder says which type to pick in the app. Above
- * the card's link, so a tap does this and does not open the device.
+ * What there is to do, if anything: unblock, or else look at the folder with a problem and update
+ * the agent. Neither hides the other. Above the card's link, so a tap does this and does not open
+ * the device.
  */
-export function MainAction({
+function CardActions({
+  overview,
+  live,
+  device,
+}: {
+  overview: Overview;
+  live: Live | undefined;
+  device: Device;
+}) {
+  if (!device.approved) return <UnblockAction device={device} />;
+  const issue = folderIssues(overview, live, device)[0];
+  return (
+    <div className="relative z-10 flex flex-wrap items-center gap-2 self-start empty:hidden">
+      {issue && <LookAction issue={issue} device={device} />}
+      <UpdateAction overview={overview} live={live} device={device} />
+    </div>
+  );
+}
+
+function UnblockAction({ device }: { device: Device }) {
+  const queryClient = useQueryClient();
+  const unblock = useMutation({
+    mutationFn: () => api.updateDevice(device.id, { approved: true }),
+    onSuccess: () => refresh(queryClient),
+  });
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      className="relative z-10 self-start"
+      onClick={() => unblock.mutate()}
+      disabled={unblock.isPending}
+    >
+      {m.devices_unblock()}
+    </Button>
+  );
+}
+
+/** On a phone the problem can be an open invitation: its folder says which type to pick in the app. */
+function LookAction({ issue, device }: { issue: FolderIssue; device: Device }) {
+  const text = m.device_action_look({ folder: issue.label });
+  return (
+    <Button asChild variant="outline" size="sm">
+      {issue.kind === "own" ? (
+        <Link
+          to="/folders/$folderId/devices/$deviceId"
+          params={{ folderId: issue.folderId, deviceId: device.id }}
+        >
+          {text}
+        </Link>
+      ) : (
+        <Link to="/folders/$folderId" params={{ folderId: issue.folderId }}>
+          {text}
+        </Link>
+      )}
+    </Button>
+  );
+}
+
+function UpdateAction({
   overview,
   live,
   device,
@@ -149,47 +214,10 @@ export function MainAction({
   device: Device;
 }) {
   const update = useAgentUpdate(overview, live, device);
-  const queryClient = useQueryClient();
-  const unblock = useMutation({
-    mutationFn: () => api.updateDevice(device.id, { approved: true }),
-    onSuccess: () => refresh(queryClient),
-  });
-  const issue = folderIssues(overview, live, device)[0];
-  if (!device.approved) {
-    return (
-      <Button
-        variant="outline"
-        size="sm"
-        className="relative z-10 self-start"
-        onClick={() => unblock.mutate()}
-        disabled={unblock.isPending}
-      >
-        {m.devices_unblock()}
-      </Button>
-    );
-  }
-  if (issue) {
-    return (
-      <Button asChild variant="outline" size="sm" className="relative z-10 self-start">
-        {issue.kind === "own" ? (
-          <Link
-            to="/folders/$folderId/devices/$deviceId"
-            params={{ folderId: issue.folderId, deviceId: device.id }}
-          >
-            {m.device_action_look({ folder: issue.label })}
-          </Link>
-        ) : (
-          <Link to="/folders/$folderId" params={{ folderId: issue.folderId }}>
-            {m.device_action_look({ folder: issue.label })}
-          </Link>
-        )}
-      </Button>
-    );
-  }
   if (!update.due || !device.online) return null;
   if (!update.canUpdate) {
     return (
-      <Button asChild variant="outline" size="sm" className="relative z-10 self-start">
+      <Button asChild variant="outline" size="sm">
         <Link to="/devices/$deviceId" params={{ deviceId: device.id }}>
           {m.device_action_update_how()}
         </Link>
@@ -197,14 +225,14 @@ export function MainAction({
     );
   }
   return (
-    <div className="relative z-10 flex flex-wrap items-center gap-2">
+    <>
       <Button variant="outline" size="sm" onClick={update.start} disabled={update.disabled}>
         {m.update_button()}
       </Button>
       <span className="text-xs text-muted-foreground" role="status">
         {update.status()}
       </span>
-    </div>
+    </>
   );
 }
 
@@ -254,7 +282,7 @@ export function DeviceCard({
           <span>{deviceSystem(device)}</span>
           <AgentVersion overview={overview} device={device} />
         </div>
-        <MainAction overview={overview} live={live} device={device} />
+        <CardActions overview={overview} live={live} device={device} />
       </div>
     </Card>
   );

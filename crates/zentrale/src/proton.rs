@@ -1,7 +1,7 @@
 //! Proton-Prefixe in einem Ordner auf dem Hub finden. Ein Prefix ist die Windows-Umgebung, die
 //! Proton (Wine) je Gerät für ein Spiel anlegt: Registry, Treiber-Links, Shader-Cache und die
 //! Einstellungen des Spiels. Er passt nur zu dem Gerät, das ihn angelegt hat; die Oberfläche
-//! schlägt deshalb vor, ihn zu ignorieren und nur die Spielstände darin zu synchronisieren.
+//! schlägt deshalb vor, ihn zu ignorieren.
 
 use std::path::Path;
 

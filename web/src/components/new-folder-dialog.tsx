@@ -5,10 +5,12 @@ import type { Folder } from "../api/types";
 import { api } from "../backend";
 import { overviewQuery, refresh } from "../backend/queries";
 import { errorMessage } from "../lib/errors";
+import type { TemplateId } from "../lib/ignore-templates";
 import { matrixDevices } from "../lib/matrix";
 import { saveNewFolder } from "../lib/new-folder";
 import { baseName, defaultPath } from "../lib/paths";
 import { m } from "../paraglide/messages.js";
+import { patternsOf, TemplateChoices } from "./ignore-templates";
 import { PathField } from "./path-field";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "./ui/dialog";
@@ -37,12 +39,15 @@ function NewFolderForm({ onDone }: { onDone: () => void }) {
   // The first online device: the folder usually starts where its files are.
   const [deviceId, setDeviceId] = useState(() => devices.find((d) => d.online)?.id ?? "");
   const [path, setPath] = useState("");
+  const [templates, setTemplates] = useState<TemplateId[]>([]);
+  const ignorePatterns = patternsOf(templates);
   const device = devices.find((d) => d.id === deviceId);
   // The server has the folder, but refused its path: the next try goes on with it.
   const [created, setCreated] = useState<Folder>();
   const queryClient = useQueryClient();
   const create = useMutation({
-    mutationFn: () => saveNewFolder(api, { label, device, path }, created, setCreated),
+    mutationFn: () =>
+      saveNewFolder(api, { label, device, path, ignorePatterns }, created, setCreated),
     onError: () => refresh(queryClient),
     onSuccess: async () => {
       await refresh(queryClient);
@@ -101,6 +106,7 @@ function NewFolderForm({ onDone }: { onDone: () => void }) {
             />
           )}
         </Field>
+        <TemplateChoices picked={templates} onChange={setTemplates} />
         {create.error && <p className="text-sm text-danger">{errorMessage(create.error)}</p>}
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onDone}>

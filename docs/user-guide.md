@@ -143,8 +143,9 @@ ones; the server comes last. A card says, from top to bottom:
   version”);
 - in small print when it was last seen, its system and its agent version, marked when an update is
   due;
-- at most one action: **Unblock**, **Look at** the folder with a problem, **Update** or **See the
-  update command**.
+- what there is to do: **Look at** the folder with a problem and, whenever an update is due and the
+  device is online, **Update** or **See the update command**; a blocked device only offers
+  **Unblock**.
 
 A click on the card opens the device: its facts (status, last seen, fingerprint, Syncthing
 version), the agent update with the command for agents that cannot update themselves, and its
@@ -252,7 +253,9 @@ The list of all folders with their size, their state and how many devices hold t
 creates one: it is on the server right away. Choose a **device** and its folder with the folder
 button (or type the path), and the folder is on that device too, in mode Both; the name follows the
 chosen folder. With **Only on the server for now** it is on no device until you share it in the
-matrix (or when pairing a device).
+matrix (or when pairing a device). Under **Do not sync**, check
+[templates](#settings-rename-ignore-patterns-remove) whose files should stay where they are from
+the start.
 
 ### Leftovers on the server { #leftovers }
 
@@ -326,14 +329,23 @@ The devices get restored files with the next sync.
     .DS_Store
     ```
 
-    Ignored files are not deleted where they are; they are just no longer synced.
-- **Template: game (Proton)** appears above the patterns when the server finds a Proton prefix in
-  the folder (a directory with `drive_c/` and `system.reg`). The prefix holds the game's
-  settings, drivers and shader cache for the device that created it, so a PC's resolution or
-  frame limit would otherwise end up on a Steam Deck. The template ignores the whole prefix, the
-  save games in it included: [Spielstand](https://github.com/firsttris/spielstand) transfers those,
-  and two programs writing the same file would only make conflicts. The template only fills in the
-  field; **Save patterns** applies it.
+    Ignored files are not deleted where they are; they are just no longer synced. Files whose
+    pattern starts with `(?d)`, as in the template **System files**, are the exception: when
+    their directory is deleted on another device, Syncthing deletes them with it, even if other
+    ignored files keep the directory.
+- **Templates** above the patterns add ready-made lines for what hardly anyone wants to sync:
+  **Game (Proton)**, **System files** (such as `.DS_Store`, `Thumbs.db` and trash folders),
+  **Development** (such as `node_modules` and `target`) and **Temporary files** (lock files of
+  Word and LibreOffice, `*.tmp`, unfinished downloads). The templates only fill in the
+  field; **Save patterns** applies it. The last three apply in every subfolder, and exceptions of
+  your own (`!…`) stay in front of them and win.
+- **Game (Proton)** ignores Proton prefixes: a prefix holds the game's settings, drivers and
+  shader cache for the device that created it, so a PC's resolution or frame limit would
+  otherwise end up on a Steam Deck. When the server finds prefixes in the folder (a directory with
+  `drive_c/` and `system.reg`), the template names exactly those and offers another one once
+  the server finds it; otherwise it ignores every subfolder called `prefix` or `pfx`. The save
+  games in it are ignored too: [Spielstand](https://github.com/firsttris/spielstand) transfers
+  those, and two programs writing the same file would only make conflicts.
 - **Exclusions from other programs** don't show up here: a program on a device that transfers some
   files itself (for example [Spielstand](https://github.com/firsttris/spielstand) with save games)
   asks the agent on that device to leave exactly those files alone

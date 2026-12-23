@@ -30,7 +30,7 @@ const ISSUE_ORDER: Record<FolderIssue["kind"], number> = { error: 0, own: 1, inv
 
 /**
  * Folders on the device with an error, changes of its own the others lack, or an open
- * invitation; errors first, so the card's one action goes to the worst.
+ * invitation; errors first, so the card leads to the worst.
  */
 export function folderIssues(
   overview: Overview,

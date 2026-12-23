@@ -15,12 +15,17 @@ describe("saveNewFolder", () => {
     const onCreated = vi.fn<(folder: Folder) => void>();
 
     await expect(
-      saveNewFolder(refusing, { label: "Fotos", device, path: "" }, undefined, onCreated),
+      saveNewFolder(
+        refusing,
+        { label: "Fotos", device, path: "", ignorePatterns: ["*.log"] },
+        undefined,
+        onCreated,
+      ),
     ).rejects.toThrow("share a directory");
     const created = onCreated.mock.calls[0]?.[0];
     await saveNewFolder(
       refusing,
-      { label: "Bilder", device, path: "~/Bilder" },
+      { label: "Bilder", device, path: "~/Bilder", ignorePatterns: [] },
       created,
       onCreated,
     );
@@ -28,6 +33,8 @@ describe("saveNewFolder", () => {
     const { folders, shares } = await api.overview();
     expect(folders).toHaveLength(before.length + 1);
     expect(folders.find((f) => f.id === created?.id)?.label).toBe("Bilder");
+    // The template chosen in the first try was unchecked again.
+    expect(folders.find((f) => f.id === created?.id)?.ignorePatterns).toEqual([]);
     expect(shares.find((s) => s.folderId === created?.id)?.path).toBe("~/Bilder");
     expect(onCreated).toHaveBeenCalledTimes(1);
   });
@@ -43,7 +50,7 @@ describe("saveNewFolder", () => {
     const refusing = { ...api, applyShares };
     let created: Folder | undefined;
     const attempt = (label: string, path: string) =>
-      saveNewFolder(refusing, { label, device, path }, created, (f) => {
+      saveNewFolder(refusing, { label, device, path, ignorePatterns: [] }, created, (f) => {
         created = f;
       });
     await expect(attempt("Fotos", "")).rejects.toThrow();

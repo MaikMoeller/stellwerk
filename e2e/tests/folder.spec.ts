@@ -194,3 +194,28 @@ test("the tabs are switched with the arrow keys and name their panel", async ({ 
   await page.keyboard.press("End");
   await expect(page.getByRole("tabpanel", { name: "Einstellungen" })).toBeVisible();
 });
+
+test("a new folder starts with the chosen templates, and the settings offer the others", async ({
+  page,
+}) => {
+  await page.goto("/folders");
+  await page.getByRole("button", { name: "Neuer Ordner" }).click();
+  const dialog = page.getByRole("dialog", { name: "Neuer Ordner" });
+  await dialog.getByLabel("Name").fill("Hades");
+  await dialog.getByRole("checkbox", { name: "Spiel (Proton)" }).check();
+  await dialog.getByRole("button", { name: "Anlegen" }).click();
+  await expect(dialog).toBeHidden();
+
+  await page.getByRole("link", { name: /Hades/ }).click();
+  await page.getByRole("tab", { name: "Einstellungen" }).click();
+  const patterns = page.getByLabel(/^Ein Muster pro Zeile/);
+  await expect(patterns).toHaveValue("prefix\npfx");
+  const templates = page.getByRole("region", { name: "Vorlagen" });
+  await expect(templates.getByRole("listitem", { name: "Spiel (Proton)" })).toContainText(
+    "Übernommen",
+  );
+  await templates.getByRole("button", { name: "Vorlage „Entwicklung“ übernehmen" }).click();
+  await expect(patterns).toHaveValue(/^prefix\npfx\nnode_modules\n/);
+  await page.getByRole("button", { name: "Muster speichern" }).click();
+  await expect(page.getByRole("button", { name: "Muster speichern" })).toBeDisabled();
+});
