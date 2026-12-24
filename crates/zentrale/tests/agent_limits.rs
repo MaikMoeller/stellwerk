@@ -198,8 +198,13 @@ async fn connected_agents_take_no_place_from_those_without_a_hello() {
     let (app, addr) = serve(dir.path()).await;
     add_laptop(&app).await;
     let (mut slow, _) = FakeAgent::open(addr).await;
-    let connecting = (0..MAX_WITHOUT_HELLO + 1).map(|_| answer(addr, laptop_hello()));
-    let connected = join_all(connecting).await;
+    let mut connected = Vec::new();
+    // In Gruppen, die alle Platz haben: Sonst verdrängen sie `slow` zu Recht, bevor sie ihr Hello
+    // geschickt haben.
+    while connected.len() <= MAX_WITHOUT_HELLO {
+        let group = (0..32).map(|_| answer(addr, laptop_hello()));
+        connected.extend(join_all(group).await);
+    }
     for (_agent, answer) in &connected {
         assert!(matches!(answer, ServerMessage::Welcome { .. }));
     }
