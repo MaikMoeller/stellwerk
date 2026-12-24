@@ -506,8 +506,10 @@ async fn the_right_password_does_not_wait_for_the_delays_of_wrong_ones() {
     let guesses: Vec<_> = (0..5)
         .map(|_| tokio::spawn(timed_login(router.clone(), "wrong password!")))
         .collect();
-    // Bis dahin sind alle fünf geprüft, die Strafzeiten laufen noch.
-    tokio::time::sleep(one_check * 7).await;
+    // Alle fünf sind geprüft, die Strafzeiten laufen noch.
+    while *app.login_failures().lock().await < 5 {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
 
     let (status, waited) = timed_login(router, PASSWORD).await;
     assert_eq!(status, StatusCode::OK);

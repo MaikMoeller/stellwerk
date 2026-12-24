@@ -65,15 +65,17 @@ Browser ──HTTPS (proxy)──▶ Server ◀──WSS (proxy)── Agent
 - Passwords are checked one after another. A wrong one is only answered after a delay: half a
   second, twice as long with each further failure in a row, up to 8 seconds. These delays run one
   after another too, so wrong guesses sent in parallel are answered no faster than in series. The
-  right password waits only for the checks ahead of it, not for the delays of others, so someone
-  guessing from outside doesn't hold up your login.
+  right password waits only for the checks ahead of it, not for the delays of others. Many guesses
+  at once can still hold up your login, because each one that arrived earlier is checked first, and
+  a typo of your own waits behind the delays of others: reload the page and try again.
 - The delays don't limit someone who sends the next guess without waiting for the answer; only the
   checks one after another do. There is no lockout; use a long password, and if the login is
   public, consider restricting it in the proxy (e.g. only from your VPN).
 - Stellwerk doesn't slow down each sender separately. Behind the proxy, every request comes from
-  the proxy's address; the sender is only in `X-Forwarded-For`, which anyone can fill in. That
-  would need a setting for which proxy to trust, and without it a guesser could pretend to be a
-  new sender every time. The proxy knows the real address, so a limit per sender belongs there.
+  the proxy's address. Stellwerk only learns the sender's address if the proxy passes it on in
+  `X-Forwarded-For`, and unless the proxy overwrites that header, a guesser can put a new address
+  in it every time. So Stellwerk would need a setting for which proxy to trust. The proxy knows
+  the real address, so a limit per sender belongs there.
 - The UI's live WebSocket (`/api/ws`) checks the session before every update and closes as soon
   as the session is gone (sign-out, expiry, new password). It refuses (`403`) a page whose
   `Origin` names a different host, even another subdomain of the same domain, where the browser

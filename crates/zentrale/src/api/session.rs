@@ -22,7 +22,7 @@ const CSRF_HEADER: &str = "x-csrf-token";
 const SESSION_LIFETIME_SECS: i64 = 30 * 24 * 60 * 60;
 /// The wait after a first failed login; it doubles with every further failure in a row.
 const FAILED_LOGIN_DELAY: Duration = Duration::from_millis(500);
-/// The longest wait after one failed login, however many came before it.
+/// Mehr wartet kein einzelner Fehlversuch; die Strafzeiten mehrerer laufen nacheinander.
 const MAX_FAILED_LOGIN_DELAY: Duration = Duration::from_secs(8);
 
 /// How long to wait after the `failures`-th failed login in a row.
@@ -134,9 +134,10 @@ pub struct Login {
 /// Prüft das Passwort; ein falsches wartet seine Strafzeit ab, bevor die Antwort kommt.
 ///
 /// Geprüft wird einzeln. Die Sperre hält die Prüfung selbst: argon2 läuft auch dann zu Ende und
-/// zählt, wenn der Absender die Verbindung vorher trennt. Die Strafzeit läuft danach unter einer
-/// eigenen Sperre: Falsche Anmeldungen warten nacheinander, parallel geraten kommen ihre
-/// Antworten also nicht schneller, und die richtige wartet nicht hinter ihnen.
+/// zählt, wenn der Absender die Verbindung vorher trennt (tokio, `spawn_blocking`: „cannot be
+/// aborted“). Die Strafzeit läuft danach unter einer eigenen Sperre: Falsche Anmeldungen warten
+/// nacheinander, parallel geraten kommen ihre Antworten also nicht schneller, und die richtige
+/// wartet nicht hinter ihnen.
 async fn password_accepted(app: &App, password: String, hash: String) -> bool {
     let mut failures = Arc::clone(app.login_failures()).lock_owned().await;
     let check = tokio::task::spawn_blocking(move || {
