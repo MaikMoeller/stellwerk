@@ -494,7 +494,7 @@ async fn parallel_wrong_logins_are_no_faster_than_serial_ones() {
     assert_eq!(status, StatusCode::OK);
 }
 
-/// Wer von außen rät, hält die Anmeldung des Admins nicht auf (#86).
+/// Das richtige Passwort wartet nicht auf die Strafzeiten fremder Fehlversuche (#86).
 #[tokio::test]
 async fn the_right_password_does_not_wait_for_the_delays_of_wrong_ones() {
     let (router, app, _dir) = app().await;
@@ -507,9 +507,14 @@ async fn the_right_password_does_not_wait_for_the_delays_of_wrong_ones() {
         .map(|_| tokio::spawn(timed_login(router.clone(), "wrong password!")))
         .collect();
     // Erst wenn alle fünf geprüft sind, steht keine Prüfung mehr vor der richtigen Anmeldung.
-    while *app.login_failures().lock().await < 5 {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    let all_checked = async {
+        while *app.login_failures().lock().await < 5 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(60), all_checked)
+        .await
+        .expect("all five wrong logins count");
 
     let (status, waited) = timed_login(router, PASSWORD).await;
     assert_eq!(status, StatusCode::OK);

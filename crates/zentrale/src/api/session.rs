@@ -22,7 +22,7 @@ const CSRF_HEADER: &str = "x-csrf-token";
 const SESSION_LIFETIME_SECS: i64 = 30 * 24 * 60 * 60;
 /// The wait after a first failed login; it doubles with every further failure in a row.
 const FAILED_LOGIN_DELAY: Duration = Duration::from_millis(500);
-/// Mehr wartet kein einzelner Fehlversuch; die Strafzeiten mehrerer laufen nacheinander.
+/// Die längste Strafzeit eines Fehlversuchs; die Strafzeiten mehrerer laufen nacheinander.
 const MAX_FAILED_LOGIN_DELAY: Duration = Duration::from_secs(8);
 
 /// How long to wait after the `failures`-th failed login in a row.
