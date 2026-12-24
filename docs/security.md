@@ -143,9 +143,11 @@ Anyone who reaches the web port can open `/api/agent/ws`, so what arrives there 
 | agent and Syncthing version | 64 bytes each | same |
 | Syncthing device ID | 63 bytes | same |
 
-There is no rate limit per address, so a heavy flood of new connections can still push out a device
-that is signing in. Behind a reverse proxy the server only sees the proxy's address: set a limit
-there if the port is public.
+There is no rate limit per address. Whoever opens about 128 new connections within one round trip of
+a device (2,500 per second at 50 ms, 640 at 200 ms) can still push it out while it signs in, and a
+single computer can do that. Behind a reverse proxy the server only sees the proxy's address: set a
+limit there if the port is public. For up to 30 seconds, 128 connections that each start a large
+message can also tie up several GiB of memory.
 
 ## On the devices { #auf-den-geraten }
 
