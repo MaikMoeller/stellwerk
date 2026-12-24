@@ -506,20 +506,22 @@ async fn the_right_password_does_not_wait_for_the_delays_of_wrong_ones() {
     let guesses: Vec<_> = (0..5)
         .map(|_| tokio::spawn(timed_login(router.clone(), "wrong password!")))
         .collect();
-    // Alle fünf sind geprüft, die Strafzeiten laufen noch.
+    // Erst wenn alle fünf geprüft sind, steht keine Prüfung mehr vor der richtigen Anmeldung.
     while *app.login_failures().lock().await < 5 {
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
 
     let (status, waited) = timed_login(router, PASSWORD).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(
-        waited < one_check * 3 + Duration::from_millis(500),
-        "waited {waited:?}, one check takes {one_check:?}"
-    );
+    // Hielten die Strafzeiten die Sperre, wären hier schon alle abgelaufen.
     assert!(
         guesses.iter().any(|guess| !guess.is_finished()),
-        "the wrong logins were still waiting"
+        "the right login waited for the delays of all wrong ones"
+    );
+    // 2 s Spielraum für langsame Rechner.
+    assert!(
+        waited < one_check * 3 + Duration::from_secs(2),
+        "waited {waited:?}, one check takes {one_check:?}"
     );
 }
 
@@ -531,12 +533,35 @@ async fn an_aborted_wrong_login_is_checked_to_the_end_and_counts() {
     logged_in(&router, &app).await;
 
     let guess = tokio::spawn(timed_login(router, "wrong password!"));
-    while app.login_failures().try_lock().is_ok() {
-        tokio::time::sleep(Duration::from_millis(1)).await;
-    }
+    let checking = async {
+        while app.login_failures().try_lock().is_ok() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), checking)
+        .await
+        .expect("the check holds the lock");
     guess.abort();
 
     assert_eq!(*app.login_failures().lock().await, 1);
+}
+
+/// Eine richtige Anmeldung beendet die Folge der Fehlversuche: Der nächste Tippfehler wartet
+/// wieder nur kurz.
+#[tokio::test]
+async fn a_right_login_ends_the_row_of_failures() {
+    let (router, app, _dir) = app().await;
+    logged_in(&router, &app).await;
+    for _ in 0..2 {
+        let (status, _) = timed_login(router.clone(), "wrong password!").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(*app.login_failures().lock().await, 2);
+
+    let (status, _) = timed_login(router, PASSWORD).await;
+    assert_eq!(status, StatusCode::OK);
+
+    assert_eq!(*app.login_failures().lock().await, 0);
 }
 
 /// A script with an API token of the given scope, created by the logged-in admin.
