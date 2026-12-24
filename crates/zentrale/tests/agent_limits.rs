@@ -174,3 +174,18 @@ async fn an_overlong_field_in_the_hello_is_rejected() {
         assert!(app.waiting().is_empty(), "{field}: still waiting");
     }
 }
+
+/// Verbundene Geräte belegen keinen Platz: Wer noch kein Hello geschickt hat, behält seinen,
+/// auch wenn sich danach mehr als 16 Geräte verbinden und bleiben.
+#[tokio::test]
+async fn connected_agents_take_no_place_from_those_without_a_hello() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, addr) = serve(dir.path()).await;
+    add_laptop(&app).await;
+    let (mut slow, _) = FakeAgent::open(addr).await;
+    let mut connected = Vec::new();
+    for _ in 0..MAX_WITHOUT_HELLO + 1 {
+        connected.push(FakeAgent::connect(addr).await);
+    }
+    assert!(!ended(&mut slow, Duration::from_millis(500)).await);
+}
