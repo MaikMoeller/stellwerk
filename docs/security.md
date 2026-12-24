@@ -129,6 +129,22 @@ Browser ──HTTPS (proxy)──▶ Server ◀──WSS (proxy)── Agent
   the hub drops it as a peer, so it can no longer sync. Removing deletes it; its key is then
   unknown, and it would have to be paired again.
 
+### Limits on the agents' WebSocket { #grenzen-am-websocket }
+
+Anyone who reaches the web port can open `/api/agent/ws`, so what arrives there is limited:
+
+| What | Limit | Beyond it |
+|---|---|---|
+| connections without a valid, signed hello | 16 at once, 30 seconds each | the oldest is closed, so silent connections don't keep a paired device out |
+| one message | 16 MiB | the session ends |
+| device name in the hello | 255 bytes | the hello is rejected, and the device doesn't show up as waiting |
+| operating system | 32 bytes | same |
+| agent and Syncthing version | 64 bytes each | same |
+| Syncthing device ID | 63 bytes | same |
+
+There is no rate limit per address: behind a reverse proxy the server only sees the proxy's
+address, so set one there if the port is public.
+
 ## On the devices { #auf-den-geraten }
 
 - The agent runs as a normal user, without administrator rights, so it can only reach what that

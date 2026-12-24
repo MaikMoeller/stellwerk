@@ -14,6 +14,7 @@ use stellwerk_engine::monitor::Snapshot;
 use stellwerk_protocol::messages::{Directory, Matches, Status};
 use stellwerk_protocol::out_of_sync::{FolderFiles, Reverted};
 
+use crate::arrivals::{Arrival, Arrivals};
 use crate::browse::{self, BrowseError, Jobs, Request};
 use crate::ca::Ca;
 use crate::files::Conflicts;
@@ -56,6 +57,7 @@ struct Inner {
     /// Whether agents without a code may wait for approval in the UI.
     lan_pairing: AtomicBool,
     waiting: Mutex<Waiting>,
+    arrivals: Mutex<Arrivals>,
     /// Failed logins in a row; held while a password is checked, so checks run one at a time.
     login_failures: tokio::sync::Mutex<u32>,
     /// The private CA devices are told to trust, set once at start.
@@ -81,6 +83,7 @@ impl App {
                 ticks: watch::Sender::new(0),
                 lan_pairing: AtomicBool::new(false),
                 waiting: Mutex::default(),
+                arrivals: Mutex::default(),
                 login_failures: tokio::sync::Mutex::default(),
                 ca: OnceLock::new(),
                 webhook: OnceLock::new(),
@@ -339,6 +342,15 @@ impl App {
 
     pub fn set_lan_pairing(&self, on: bool) {
         self.inner.lan_pairing.store(on, Ordering::Relaxed);
+    }
+
+    /// A place for a connection that has not sent a valid hello yet; see [`Arrivals`].
+    pub fn arrive(&self) -> Arrival {
+        lock(&self.inner.arrivals).join()
+    }
+
+    pub fn arrived(&self, ticket: u64) {
+        lock(&self.inner.arrivals).leave(ticket);
     }
 
     /// Puts an agent without a code on the list for approval in the UI.
