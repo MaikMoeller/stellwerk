@@ -191,6 +191,7 @@ server cannot be reached.
 | API token | until revoked or until a new admin password is set; only its hash is stored |
 | login session | 30 days; logins are checked one after another, and a failed login waits half a second, twice as long with each further failure in a row, up to 8 s |
 | waiting devices (LAN pairing) | at most 20, in memory, gone when the agent disconnects or the server restarts |
+| agents' WebSocket | connections before the sign-in, message size and the fields of the hello are limited ([Security](security.md#grenzen-am-websocket)) |
 | agent reconnect | after 1 s, doubling up to 30 s, from 1 s again once the server has let the agent in; 60 s after being turned away |
 | agent heartbeat | agent and server each ping every 30 s; a connection silent for 90 s counts as lost, also while connecting |
 | retry on a device | a desired state that could not be fully applied is tried again after 10 s, doubling up to 1 hour; reported again only when its errors change |
