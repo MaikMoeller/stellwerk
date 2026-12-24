@@ -5,7 +5,9 @@ mod common;
 
 use std::collections::VecDeque;
 use std::net::SocketAddr;
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -26,6 +28,9 @@ const ROUND_TRIP: Duration = Duration::from_millis(50);
 const BURST: usize = 16;
 const BURST_EVERY: Duration = Duration::from_millis(25);
 const HELD: usize = 32;
+/// Weniger je Sekunde hätte auch 16 Plätze nicht in [`ROUND_TRIP`] neu belegt: Dann sagt der Test
+/// nichts aus.
+const MIN_PER_SECOND: f64 = 320.0;
 
 /// Eine Verbindung ohne Hello, so billig wie möglich; `None`, wenn die Zentrale sie nicht annimmt.
 async fn silent(addr: SocketAddr) -> Option<TcpStream> {
@@ -41,14 +46,17 @@ async fn silent(addr: SocketAddr) -> Option<TcpStream> {
     (&answer == b"HTTP/1.1 101").then_some(socket)
 }
 
-async fn flood(addr: SocketAddr) {
+async fn flood(addr: SocketAddr, opened: Arc<AtomicUsize>) {
     let mut held = VecDeque::new();
     let mut tick = tokio::time::interval(BURST_EVERY);
     loop {
         tick.tick().await;
         let burst: Vec<_> = (0..BURST).map(|_| tokio::spawn(silent(addr))).collect();
         for socket in burst {
-            held.extend(socket.await.unwrap());
+            if let Some(socket) = socket.await.unwrap() {
+                opened.fetch_add(1, Ordering::Relaxed);
+                held.push_back(socket);
+            }
         }
         while held.len() > HELD {
             held.pop_front();
@@ -94,14 +102,22 @@ async fn a_stream_of_new_connections_keeps_no_paired_agent_out() {
     add_laptop(&app).await;
     assert!(gets_in(addr).await, "without an attacker");
 
-    let attacker = tokio::spawn(flood(addr));
+    let opened = Arc::new(AtomicUsize::new(0));
+    let start = Instant::now();
+    let attacker = tokio::spawn(flood(addr, opened.clone()));
     tokio::time::sleep(Duration::from_millis(500)).await;
     let mut admitted = 0;
     for _ in 0..ATTEMPTS {
         admitted += usize::from(gets_in(addr).await);
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
+    let per_second = opened.load(Ordering::Relaxed) as f64 / start.elapsed().as_secs_f64();
     attacker.abort();
+    println!("{per_second:.0} connections per second");
+    assert!(
+        per_second > MIN_PER_SECOND,
+        "the attacker opened only {per_second:.0} connections per second"
+    );
     assert!(
         admitted >= ATTEMPTS / 2,
         "the paired agent got in only {admitted} of {ATTEMPTS} times"

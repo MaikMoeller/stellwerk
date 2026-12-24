@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use common::fake_agent::{FakeAgent, add_laptop, laptop_hello, serve};
 use common::wait_for;
+use futures_util::future::join_all;
 use futures_util::{SinkExt, StreamExt};
 use stellwerk_protocol::DeviceId;
 use stellwerk_protocol::messages::{AgentMessage, Directory, Entry, Hello, ServerMessage};
@@ -185,6 +186,22 @@ async fn a_valid_hello_frees_the_place() {
     for _ in 0..MAX_WITHOUT_HELLO + 1 {
         let (_agent, answer) = answer(addr, laptop_hello()).await;
         assert!(matches!(answer, ServerMessage::Rejected { .. }));
+    }
+    assert!(!ended(&mut slow, Duration::from_millis(500)).await);
+}
+
+/// Der Platz wird mit dem Hello frei, nicht erst am Ende der Sitzung: Wer noch keins geschickt hat,
+/// behält seinen, auch wenn sich danach mehr Geräte verbinden und bleiben, als es Plätze gibt.
+#[tokio::test]
+async fn connected_agents_take_no_place_from_those_without_a_hello() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, addr) = serve(dir.path()).await;
+    add_laptop(&app).await;
+    let (mut slow, _) = FakeAgent::open(addr).await;
+    let connecting = (0..MAX_WITHOUT_HELLO + 1).map(|_| answer(addr, laptop_hello()));
+    let connected = join_all(connecting).await;
+    for (_agent, answer) in &connected {
+        assert!(matches!(answer, ServerMessage::Welcome { .. }));
     }
     assert!(!ended(&mut slow, Duration::from_millis(500)).await);
 }
