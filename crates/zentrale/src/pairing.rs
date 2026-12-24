@@ -50,7 +50,7 @@ pub enum SignatureError {
     BadSignature,
 }
 
-/// Ein Feld im Hello ist länger, als es ein Agent je meldet.
+/// Ein Feld im Hello ist zu lang.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("the {field} in the hello is longer than {max} bytes")]
 pub struct TooLong {
@@ -61,7 +61,7 @@ pub struct TooLong {
 /// Prüft die Längen dessen, was aus dem Hello in Datenbank und Oberfläche kommt.
 pub fn check_lengths(hello: &Hello) -> Result<(), TooLong> {
     let fields = [
-        // Der Rechnername: höchstens 255 Bytes (POSIX, `_POSIX_HOST_NAME_MAX`).
+        // Der Rechnername oder `--name`. Ein Name im DNS hat höchstens 255 Bytes (RFC 1035, 2.3.4).
         ("name", hello.name.as_str(), 255),
         // `std::env::consts::OS`; der längste Wert dort hat 10 Zeichen.
         ("os", hello.os.as_str(), 32),

@@ -344,7 +344,7 @@ impl App {
         self.inner.lan_pairing.store(on, Ordering::Relaxed);
     }
 
-    /// A place for a connection that has not sent a valid hello yet; see [`Arrivals`].
+    /// Ein Platz für eine Verbindung, die noch kein gültiges Hello geschickt hat.
     pub fn arrive(&self) -> Arrival {
         lock(&self.inner.arrivals).join()
     }

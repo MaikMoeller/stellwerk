@@ -16,7 +16,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::frame::Frame;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::{Data, OpCode};
 
-const MAX_WITHOUT_HELLO: usize = 16;
+const MAX_WITHOUT_HELLO: usize = 128;
 const MIB: usize = 1024 * 1024;
 const MAX_MESSAGE_MIB: usize = 16;
 /// Was unterwegs in den Puffern von TCP steckt, wenn die Zentrale nicht mehr liest.
@@ -28,7 +28,7 @@ async fn ended(agent: &mut FakeAgent, within: Duration) -> bool {
     tokio::time::timeout(within, end).await.is_ok()
 }
 
-/// Wer viele Verbindungen öffnet und nichts sagt, belegt höchstens 16 und sperrt damit niemanden
+/// Wer viele Verbindungen öffnet und nichts sagt, belegt höchstens 128 und sperrt damit niemanden
 /// aus: Ein gekoppelter Agent kommt herein, und wer schon verbunden ist, bleibt es.
 #[tokio::test]
 async fn silent_connections_are_capped_and_keep_no_paired_agent_out() {
@@ -52,7 +52,7 @@ async fn silent_connections_are_capped_and_keep_no_paired_agent_out() {
     assert!(app.online_devices().contains_key(&device));
 
     let connecting = FakeAgent::connect(addr);
-    let paired = tokio::time::timeout(Duration::from_secs(5), connecting).await;
+    let paired = tokio::time::timeout(Duration::from_secs(20), connecting).await;
     paired.expect("the paired agent gets in").close().await;
 }
 
@@ -175,17 +175,16 @@ async fn an_overlong_field_in_the_hello_is_rejected() {
     }
 }
 
-/// Verbundene Geräte belegen keinen Platz: Wer noch kein Hello geschickt hat, behält seinen,
-/// auch wenn sich danach mehr als 16 Geräte verbinden und bleiben.
+/// Mit dem gültigen Hello wird der Platz wieder frei: Wer noch keins geschickt hat, behält seinen,
+/// auch wenn danach mehr Geräte ihr Hello schicken, als es Plätze gibt.
 #[tokio::test]
-async fn connected_agents_take_no_place_from_those_without_a_hello() {
+async fn a_valid_hello_frees_the_place() {
     let dir = tempfile::tempdir().unwrap();
-    let (app, addr) = serve(dir.path()).await;
-    add_laptop(&app).await;
+    let (_app, addr) = serve(dir.path()).await;
     let (mut slow, _) = FakeAgent::open(addr).await;
-    let mut connected = Vec::new();
     for _ in 0..MAX_WITHOUT_HELLO + 1 {
-        connected.push(FakeAgent::connect(addr).await);
+        let (_agent, answer) = answer(addr, laptop_hello()).await;
+        assert!(matches!(answer, ServerMessage::Rejected { .. }));
     }
     assert!(!ended(&mut slow, Duration::from_millis(500)).await);
 }

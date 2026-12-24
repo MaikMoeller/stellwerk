@@ -2,17 +2,17 @@
 //!
 //! Wer den Port erreicht, kann beliebig viele davon öffnen. Über der Grenze muss die älteste
 //! weichen, nicht die neue: Sonst hielten wenige stumme Verbindungen jeden gekoppelten Agenten
-//! draußen, denn wer er ist, zeigt erst sein Hello. Ein Agent schickt es sofort und ist
-//! wieder weg, bevor er der älteste wird.
+//! draußen, denn wer er ist, zeigt erst sein Hello. Ein Agent schickt es sofort. Ihn
+//! verdrängt nur, wer in dieser kurzen Zeit alle Plätze neu belegt.
 
 use std::collections::BTreeMap;
 
 use tokio::sync::oneshot;
 
-/// So viele Verbindungen ohne gültiges Hello bleiben zugleich offen. Reicht für die Geräte eines
-/// Haushalts, die sich nach einem Neustart alle auf einmal melden, und begrenzt mit
-/// `MAX_MESSAGE_SIZE` (`agents.rs`), wie viel Speicher Unbekannte belegen.
-const MAX_ARRIVALS: usize = 16;
+/// So viele Verbindungen ohne gültiges Hello bleiben zugleich offen. Braucht das Hello 50 ms,
+/// verdrängt einen Agenten erst, wer rund 2.500 Verbindungen je Sekunde öffnet. Mehr Plätze
+/// hielten eine größere Flut aus, ließen Unbekannte aber auch mehr belegen.
+const MAX_ARRIVALS: usize = 128;
 
 /// Ein Platz: die Nummer, um ihn wieder abzugeben, und das Ende, sobald eine neuere Verbindung
 /// ihn braucht.
