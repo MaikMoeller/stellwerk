@@ -477,11 +477,18 @@ async fn parallel_wrong_logins_are_no_faster_than_serial_ones() {
     logged_in(&router, &app).await;
     let guess = || timed_login(router.clone(), "wrong password!");
 
-    let started = Instant::now();
-    let ((a, _), (b, _), (c, _)) = tokio::join!(guess(), guess(), guess());
-    assert_eq!([a, b, c], [StatusCode::UNAUTHORIZED; 3]);
-    // Nacheinander: 0,5 s nach dem ersten Fehlversuch, 1 s nach dem zweiten, 2 s nach dem dritten.
-    assert!(started.elapsed() >= Duration::from_millis(3500));
+    let (a, b, c, d) = tokio::join!(guess(), guess(), guess(), guess());
+    let mut answered = [a, b, c, d].map(|(status, after)| {
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        after
+    });
+    answered.sort();
+    // Nacheinander: 0,5 s nach dem ersten Fehlversuch, dann 1 s, 2 s und 4 s.
+    assert!(answered[3] >= Duration::from_millis(7500), "{answered:?}");
+    // Liefen die Strafzeiten nebeneinander, lägen zwischen den letzten beiden Antworten nur 2 s
+    // und eine Prüfung. 100 ms Spielraum, weil die dritte Antwort etwas nach ihrer Strafzeit kommt.
+    let gap = answered[3].saturating_sub(answered[2]);
+    assert!(gap >= Duration::from_millis(3900), "{answered:?}");
 
     let (status, _) = timed_login(router, PASSWORD).await;
     assert_eq!(status, StatusCode::OK);
