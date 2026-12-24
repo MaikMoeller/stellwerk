@@ -3,145 +3,48 @@
 
 mod common;
 
-use std::net::SocketAddr;
-use std::path::Path;
 use std::time::Duration;
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD as BASE64;
+use common::fake_agent::{FakeAgent, add_laptop, serve};
 use common::receiver::{events, receiver};
-use common::{app_without_syncthing, start_zentrale, wait_for};
-use ed25519_dalek::{Signer, SigningKey};
-use futures_util::{SinkExt, StreamExt};
-use stellwerk_protocol::DeviceId;
-use stellwerk_protocol::messages::{
-    AGENT_WS_PATH, AgentMessage, Applied, ApplyError, Hello, ServerMessage, Status, hello_payload,
-};
+use common::{start_zentrale, wait_for};
+use stellwerk_protocol::messages::{AgentMessage, Applied, ApplyError, Status};
 use stellwerk_protocol::status::FolderStatus;
 use stellwerk_zentrale::app::App;
-use stellwerk_zentrale::model::DeviceKind;
-use stellwerk_zentrale::server::router;
-use stellwerk_zentrale::store::{NewDevice, now};
+use stellwerk_zentrale::store::now;
 use stellwerk_zentrale::webhook::{self, Settings};
-use tokio::net::TcpStream;
-use tokio_tungstenite::tungstenite::Message;
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-const SYNCTHING_ID: &str = "LAPTOP";
-
-/// Eine Zentrale mit der Datenbank in `dir`, ohne Syncthing dahinter.
-async fn serve(dir: &Path) -> (App, SocketAddr) {
-    let app = app_without_syncthing(dir, "http://127.0.0.1:9").await;
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    tokio::spawn(axum::serve(listener, router(app.clone())).into_future());
-    (app, addr)
-}
-
-fn key() -> SigningKey {
-    SigningKey::from_bytes(&[7; 32])
-}
-
-fn public_key() -> String {
-    BASE64.encode(key().verifying_key().as_bytes())
-}
-
-async fn add_laptop(app: &App) -> String {
-    let device = NewDevice {
-        name: "laptop".into(),
-        kind: DeviceKind::Laptop,
-        os: "linux".into(),
-        public_key: public_key(),
-        syncthing_id: SYNCTHING_ID.into(),
-        agent_version: "0.2.1".into(),
-        syncthing_version: "v2.2.0".into(),
-    };
-    app.store().add_device(device, now()).await.unwrap().id
-}
-
-/// Der Agent des Laptops, so weit er hier gebraucht wird.
-struct FakeAgent(WebSocketStream<MaybeTlsStream<TcpStream>>);
-
-impl FakeAgent {
-    /// Verbindet sich und wartet, bis der Soll-Zustand da ist.
-    async fn connect(addr: SocketAddr) -> Self {
-        let url = format!("ws://{addr}{AGENT_WS_PATH}");
-        let (socket, _) = tokio_tungstenite::connect_async(url).await.unwrap();
-        let mut agent = Self(socket);
-        let ServerMessage::Challenge { nonce } = agent.receive().await else {
-            panic!("expected the challenge");
-        };
-        let unsigned = Hello {
-            public_key: public_key(),
-            signature: String::new(),
-            enrollment_code: None,
-            name: "laptop".into(),
-            os: "linux".into(),
-            agent_version: "0.2.1".into(),
-            syncthing_version: "v2.2.0".into(),
-            syncthing_id: DeviceId::new(SYNCTHING_ID),
-        };
-        let signature = key().sign(&hello_payload(&nonce, &unsigned)).to_bytes();
-        agent
-            .send(&AgentMessage::Hello(Hello {
-                signature: BASE64.encode(signature),
-                ..unsigned
-            }))
-            .await;
-        while !matches!(agent.receive().await, ServerMessage::DesiredState(_)) {}
-        agent
-    }
-
-    async fn send(&mut self, message: &AgentMessage) {
-        let text = serde_json::to_string(message).unwrap();
-        self.0.send(Message::Text(text.into())).await.unwrap();
-    }
-
-    async fn receive(&mut self) -> ServerMessage {
-        loop {
-            if let Message::Text(text) = self.0.next().await.unwrap().unwrap() {
-                return serde_json::from_str(&text).unwrap();
-            }
-        }
-    }
-
-    /// Meldet `revision` mit diesen Fehlern und wartet, bis die Zentrale damit fertig ist: Sie
-    /// liest den Status danach erst, wenn die Meldung verarbeitet ist.
-    async fn applied(&mut self, app: &App, device: &str, revision: u64, errors: &[&str]) {
-        let errors = errors.iter().map(|message| ApplyError {
-            folder: None,
-            message: (*message).to_string(),
-        });
-        self.send(&AgentMessage::Applied(Applied {
+/// Meldet `revision` mit diesen Fehlern und wartet, bis die Zentrale damit fertig ist: Sie
+/// liest den Status danach erst, wenn die Meldung verarbeitet ist.
+async fn applied(agent: &mut FakeAgent, app: &App, device: &str, revision: u64, errors: &[&str]) {
+    let errors = errors.iter().map(|message| ApplyError {
+        folder: None,
+        message: (*message).to_string(),
+    });
+    agent
+        .send(&AgentMessage::Applied(Applied {
             revision,
             errors: errors.collect(),
         }))
         .await;
-        let reported = |app: &App| {
-            app.live()
-                .devices
-                .get(device)
-                .map_or(0, |d| d.folders.len())
-        };
-        let folders = vec![FolderStatus::default(); reported(app) + 1];
-        let expected = folders.len();
-        self.send(&AgentMessage::Status(Status {
+    let reported = |app: &App| {
+        app.live()
+            .devices
+            .get(device)
+            .map_or(0, |d| d.folders.len())
+    };
+    let folders = vec![FolderStatus::default(); reported(app) + 1];
+    let expected = folders.len();
+    agent
+        .send(&AgentMessage::Status(Status {
             folders,
             ..Status::default()
         }))
         .await;
-        wait_for("the report to be processed", || async {
-            (reported(app) == expected).then_some(())
-        })
-        .await;
-    }
-
-    /// Trennt die Verbindung und wartet, bis die Zentrale die Sitzung beendet hat: Sie schließt
-    /// das TCP erst danach.
-    async fn close(mut self) {
-        let _ = self.0.close(None).await;
-        while let Some(Ok(_)) = self.0.next().await {}
-    }
+    wait_for("the report to be processed", || async {
+        (reported(app) == expected).then_some(())
+    })
+    .await;
 }
 
 /// Die Texte der Einträge einer Art, älteste zuerst.
@@ -182,35 +85,29 @@ async fn only_new_errors_of_a_device_are_reported() {
     let _watch = webhook::enable(&app, settings.clone()).unwrap();
 
     let mut agent = FakeAgent::connect(addr).await;
-    agent.applied(&app, &device, 1, &["disk full"]).await;
+    applied(&mut agent, &app, &device, 1, &["disk full"]).await;
     assert_eq!(log(&app, "error").await, ["disk full"]);
-    agent.applied(&app, &device, 2, &["disk full"]).await;
+    applied(&mut agent, &app, &device, 2, &["disk full"]).await;
     agent.close().await;
     let mut agent = FakeAgent::connect(addr).await;
-    agent.applied(&app, &device, 2, &["disk full"]).await;
+    applied(&mut agent, &app, &device, 2, &["disk full"]).await;
     assert_eq!(log(&app, "error").await, ["disk full"], "still the same");
 
-    agent
-        .applied(&app, &device, 3, &["disk full", "no access"])
-        .await;
+    applied(&mut agent, &app, &device, 3, &["disk full", "no access"]).await;
     assert_eq!(log(&app, "error").await, ["disk full", "no access"]);
     agent.close().await;
 
     let (app, addr) = serve(dir.path()).await;
     let _watch = webhook::enable(&app, settings).unwrap();
     let mut agent = FakeAgent::connect(addr).await;
-    agent
-        .applied(&app, &device, 3, &["disk full", "no access"])
-        .await;
+    applied(&mut agent, &app, &device, 3, &["disk full", "no access"]).await;
     assert_eq!(
         log(&app, "error").await,
         ["disk full", "no access"],
         "known from before the restart"
     );
-    agent.applied(&app, &device, 4, &["no access"]).await;
-    agent
-        .applied(&app, &device, 5, &["disk full", "no access"])
-        .await;
+    applied(&mut agent, &app, &device, 4, &["no access"]).await;
+    applied(&mut agent, &app, &device, 5, &["disk full", "no access"]).await;
     let expected = ["disk full", "no access", "disk full"];
     assert_eq!(log(&app, "error").await, expected, "it came back");
 
@@ -231,15 +128,15 @@ async fn errors_cut_from_a_report_are_logged_once_there_is_room() {
     let all: Vec<String> = (1..=25).map(|n| format!("folder {n} broken")).collect();
     let all: Vec<&str> = all.iter().map(String::as_str).collect();
     let mut agent = FakeAgent::connect(addr).await;
-    agent.applied(&app, &device, 1, &all).await;
+    applied(&mut agent, &app, &device, 1, &all).await;
     let first = log(&app, "error").await;
     assert_eq!(first[..20], all[..20]);
     assert_eq!(first[20..], ["5 more errors not shown"]);
 
-    agent.applied(&app, &device, 2, &all).await;
+    applied(&mut agent, &app, &device, 2, &all).await;
     assert_eq!(log(&app, "error").await.len(), 21, "nothing changed");
 
-    agent.applied(&app, &device, 3, &all[20..]).await;
+    applied(&mut agent, &app, &device, 3, &all[20..]).await;
     assert_eq!(log(&app, "error").await[21..], all[20..]);
     agent.close().await;
 }
@@ -253,8 +150,8 @@ async fn a_huge_error_is_stored_short_and_reported_once() {
     let device = add_laptop(&app).await;
     let huge = "x".repeat(15 * 1024 * 1024);
     let mut agent = FakeAgent::connect(addr).await;
-    agent.applied(&app, &device, 1, &[&huge]).await;
-    agent.applied(&app, &device, 2, &[&huge]).await;
+    applied(&mut agent, &app, &device, 1, &[&huge]).await;
+    applied(&mut agent, &app, &device, 2, &[&huge]).await;
     agent.close().await;
     assert_eq!(log(&app, "error").await.len(), 1);
     let size: u64 = std::fs::read_dir(dir.path())
