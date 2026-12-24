@@ -1,6 +1,7 @@
-# Prüft die Crates mit cargo-deny nach deny.toml: offene Meldungen der RustSec Advisory Database und
-# Lizenzen, die nicht zu LICENSE und NOTICE passen. Auch wöchentlich, denn eine Meldung erscheint, ohne
-# dass sich Cargo.lock ändert. Die Pakete der Oberfläche prüft `bun audit` im Job web von ci.yml.
+# Prüft die Crates mit cargo-deny nach deny.toml: offene Meldungen der RustSec Advisory Database,
+# Lizenzen, die nicht zu LICENSE und NOTICE passen, und Quellen außer crates.io. Auch wöchentlich, denn
+# eine Meldung erscheint, ohne dass sich Cargo.lock ändert. Die Pakete der Oberfläche prüft `bun audit`
+# im Job web von ci.yml.
 name: Cargo deny
 
 on:
@@ -34,4 +35,4 @@ jobs:
         with:
           tool: cargo-deny
       # --locked: geprüft wird genau das eingecheckte Cargo.lock
-      - run: cargo deny --locked check advisories licenses
+      - run: cargo deny --locked check advisories licenses sources

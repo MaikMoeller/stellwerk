@@ -10,7 +10,7 @@ Pull Request nur die Jobs, die er kaputt machen kann (`scripts/ci-changes.sh`); 
 berührt.
 
 Voraussetzung: Rust stable (mindestens 1.94), Bun in der Version aus `packageManager` der `package.json`, für die
-Doku Python mit `pip install -r requirements-docs.txt`, für die Lizenzen und Meldungen der Crates
+Doku Python mit `pip install -r requirements-docs.txt`, für die Prüfung der Crates
 `cargo install --locked cargo-deny`.
 
 ```sh
@@ -22,7 +22,7 @@ bun run --filter web check   # Biome, tsc --noEmit, Vitest, vite build
 bun checks                   # Dateigröße, Texte der Oberfläche, keine Ringe zwischen Modulen, kein `let` (checks.json, firsttris/workflows)
 bun run e2e                  # Playwright (bun --bun playwright test) auf dem Demo-Build, tests/server auf dem normalen
 zensical build --strict      # wenn docs/ oder mkdocs.yml geändert sind
-cargo deny check advisories licenses   # RustSec-Meldungen und Lizenzen (deny.toml); wenn Cargo.lock, Cargo.toml oder deny.toml geändert sind
+cargo deny check advisories licenses sources   # RustSec, Lizenzen, Quellen (deny.toml); wenn Cargo.lock, Cargo.toml oder deny.toml geändert sind
 bun audit                    # Meldungen zu den Paketen in bun.lock
 ```
 

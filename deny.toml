@@ -1,11 +1,17 @@
-# Was `cargo deny check advisories licenses` an den Crates prüft (.github/workflows/deny.yml).
+# Was `cargo deny check advisories licenses sources` an den Crates prüft (.github/workflows/deny.yml).
 # Eine Ausnahme steht hier nur mit Begründung.
 
 [advisories]
 # Jede Meldung aus RustSec macht die Prüfung rot. Ohne das zählen „unmaintained“ und „unsound“ nur bei
-# direkten Abhängigkeiten.
+# direkten Abhängigkeiten: https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html
 unmaintained = "all"
 unsound = "all"
+
+[sources]
+# Nur crates.io: Ein verwundbares Crate aus Git bliebe bei den Meldungen grün
+# https://embarkstudios.github.io/cargo-deny/checks/sources/cfg.html
+unknown-git = "deny"
+unknown-registry = "deny"
 
 [licenses]
 # Stellwerk steht unter der AGPL-3.0 (LICENSE) und wird auch ohne ihre Pflichten lizenziert (NOTICE).
@@ -20,11 +26,14 @@ allow = [
     "Zlib",
 ]
 exceptions = [
-    # MPL-2.0 ist Copyleft nur je Datei: Unverändert darf das Crate in ein Programm unter anderer Lizenz,
-    # sein Quelltext liegt auf crates.io. Kommt über `dirs`.
+    # MPL-2.0 ist Copyleft nur je Datei: Unverändert darf das Crate in ein Programm unter anderer Lizenz.
+    # Wer das Programm weitergibt, muss sagen, wo der Quelltext liegt (crates.io):
+    # https://www.mozilla.org/en-US/MPL/2.0/ §§ 3.2 und 3.3. Kommt über `dirs`.
     { crate = "option-ext", allow = ["MPL-2.0"] },
+    # Die eigenen Crates (LICENSE). Einzeln statt `private.ignore`: Das nähme auch fremde Crates mit
+    # `publish = false` von der Prüfung aus.
+    { crate = "stellwerk-agent", allow = ["AGPL-3.0-only"] },
+    { crate = "stellwerk-engine", allow = ["AGPL-3.0-only"] },
+    { crate = "stellwerk-protocol", allow = ["AGPL-3.0-only"] },
+    { crate = "stellwerk-zentrale", allow = ["AGPL-3.0-only"] },
 ]
-
-[licenses.private]
-# Die eigenen Crates (publish = false) stehen unter der AGPL, nicht in der Liste oben
-ignore = true
