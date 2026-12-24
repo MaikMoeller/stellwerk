@@ -62,10 +62,18 @@ Browser ──HTTPS (proxy)──▶ Server ◀──WSS (proxy)── Agent
   only the token's hash. Sessions are valid for 30 days; a new password ends all of them.
 - Every change needs the `X-CSRF-Token` header with a second token from the login, so another
   website can't make your browser change anything.
-- Passwords are checked one after another. A failed login waits half a second, twice as long with
-  each further failure in a row, up to 8 seconds, so guessing in parallel is no faster than
-  guessing in series. There is no lockout; use a long password, and if the login is public,
-  consider restricting it in the proxy (e.g. only from your VPN).
+- Passwords are checked one after another. A wrong one is only answered after a delay: half a
+  second, twice as long with each further failure in a row, up to 8 seconds. These delays run one
+  after another too, so wrong guesses sent in parallel are answered no faster than in series. The
+  right password waits only for the checks ahead of it, not for the delays of others, so someone
+  guessing from outside doesn't hold up your login.
+- The delays don't limit someone who sends the next guess without waiting for the answer; only the
+  checks one after another do. There is no lockout; use a long password, and if the login is
+  public, consider restricting it in the proxy (e.g. only from your VPN).
+- Stellwerk doesn't slow down each sender separately. Behind the proxy, every request comes from
+  the proxy's address; the sender is only in `X-Forwarded-For`, which anyone can fill in. That
+  would need a setting for which proxy to trust, and without it a guesser could pretend to be a
+  new sender every time. The proxy knows the real address, so a limit per sender belongs there.
 - The UI's live WebSocket (`/api/ws`) checks the session before every update and closes as soon
   as the session is gone (sign-out, expiry, new password). It refuses (`403`) a page whose
   `Origin` names a different host, even another subdomain of the same domain, where the browser
