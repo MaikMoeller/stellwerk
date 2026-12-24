@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -461,39 +461,73 @@ async fn the_live_socket_refuses_pages_of_other_hosts() {
     assert!(open(None).await.is_ok());
 }
 
-#[tokio::test]
-async fn parallel_wrong_logins_are_checked_one_after_another() {
-    let (router, app, _dir) = app().await;
-    app.store()
-        .set_admin_password_hash(&hash_password(PASSWORD).unwrap())
-        .await
-        .unwrap();
-    let guess = || {
-        let router = router.clone();
-        async move {
-            let wrong = json!({ "password": "wrong password!" });
-            Browser::default()
-                .send(&router, "POST", "/api/login", Some(wrong))
-                .await
-                .0
-        }
-    };
-
-    let started = std::time::Instant::now();
-    let (a, b) = tokio::join!(guess(), guess());
-    assert_eq!((a, b), (StatusCode::UNAUTHORIZED, StatusCode::UNAUTHORIZED));
-    // 0.5 s after the first failure, then 1 s after the second, one after the other.
-    assert!(started.elapsed() >= std::time::Duration::from_millis(1500));
-
+/// Eine Anmeldung in einem frischen Browser: ihr Status und wie lange sie gedauert hat.
+async fn timed_login(router: Router, password: &'static str) -> (StatusCode, Duration) {
+    let started = Instant::now();
+    let login = json!({ "password": password });
     let (status, _) = Browser::default()
-        .send(
-            &router,
-            "POST",
-            "/api/login",
-            Some(json!({ "password": PASSWORD })),
-        )
+        .send(&router, "POST", "/api/login", Some(login))
         .await;
+    (status, started.elapsed())
+}
+
+#[tokio::test]
+async fn parallel_wrong_logins_are_no_faster_than_serial_ones() {
+    let (router, app, _dir) = app().await;
+    logged_in(&router, &app).await;
+    let guess = || timed_login(router.clone(), "wrong password!");
+
+    let started = Instant::now();
+    let ((a, _), (b, _), (c, _)) = tokio::join!(guess(), guess(), guess());
+    assert_eq!([a, b, c], [StatusCode::UNAUTHORIZED; 3]);
+    // Nacheinander: 0,5 s nach dem ersten Fehlversuch, 1 s nach dem zweiten, 2 s nach dem dritten.
+    assert!(started.elapsed() >= Duration::from_millis(3500));
+
+    let (status, _) = timed_login(router, PASSWORD).await;
     assert_eq!(status, StatusCode::OK);
+}
+
+/// Wer von außen rät, hält die Anmeldung des Admins nicht auf (#86).
+#[tokio::test]
+async fn the_right_password_does_not_wait_for_the_delays_of_wrong_ones() {
+    let (router, app, _dir) = app().await;
+    logged_in(&router, &app).await;
+    // Ohne Fehlversuche dauert die Anmeldung so lange wie eine Prüfung mit argon2.
+    let (_, one_check) = timed_login(router.clone(), PASSWORD).await;
+
+    // Zusammen 0,5 + 1 + 2 + 4 + 8 = 15,5 s Strafzeit.
+    let guesses: Vec<_> = (0..5)
+        .map(|_| tokio::spawn(timed_login(router.clone(), "wrong password!")))
+        .collect();
+    // Bis dahin sind alle fünf geprüft, die Strafzeiten laufen noch.
+    tokio::time::sleep(one_check * 7).await;
+
+    let (status, waited) = timed_login(router, PASSWORD).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        waited < one_check * 3 + Duration::from_millis(500),
+        "waited {waited:?}, one check takes {one_check:?}"
+    );
+    assert!(
+        guesses.iter().any(|guess| !guess.is_finished()),
+        "the wrong logins were still waiting"
+    );
+}
+
+/// Wer die Verbindung während der Prüfung trennt, gibt die Sperre nicht frei: Sonst liefe argon2
+/// für den nächsten Versuch daneben, und der Fehlversuch zählte nicht.
+#[tokio::test]
+async fn an_aborted_wrong_login_is_checked_to_the_end_and_counts() {
+    let (router, app, _dir) = app().await;
+    logged_in(&router, &app).await;
+
+    let guess = tokio::spawn(timed_login(router, "wrong password!"));
+    while app.login_failures().try_lock().is_ok() {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    guess.abort();
+
+    assert_eq!(*app.login_failures().lock().await, 1);
 }
 
 /// A script with an API token of the given scope, created by the logged-in admin.
