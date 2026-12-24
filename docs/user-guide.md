@@ -64,11 +64,16 @@ free where it keeps them, the current revision and how many devices have not app
 
 One row per folder, one column per device, plus the **Server** column to the left of the devices.
 
-- **Click a cell** to change its mode. Each click moves on: Off → Both → Send only → Receive only →
-  Off.
-- **Changes are a draft.** They collect in a blue bar (“2 unsaved changes.”). **Apply** sends them
-  all out as one new revision; **Discard** forgets them. They stay while you look at other pages; reloading
-  the page forgets them too.
+Folders are sorted by name, numbers as people count (“Site 2” before “Site 10”). A long matrix
+scrolls in itself, so the device names stay on top.
+
+- **Click a cell** and pick the mode from the menu: Both, Send, Receive or Off.
+- **Changes are a draft.** They collect at the bottom of the matrix, which says what each one does
+  (“Photos is new on laptop and needs 412 GB there.”). **Apply** sends them all out as one new
+  revision; **Discard** forgets them. They stay while you look at other pages; reloading the page
+  forgets them too.
+- **Search**: from eight folders on, a field above the matrix finds folders by name, and **Only what
+  is not in sync** leaves out the rest.
 - **The Server column cannot be switched.** The hub holds every folder; its cells show **Stores**.
 - **waiting** in a cell means: the device is offline and has not applied the current revision yet.
   It gets the change and then the files as soon as it is back. There is nothing else to do.
@@ -82,27 +87,35 @@ One row per folder, one column per device, plus the **Server** column to the lef
   conflicts.
 - **Under the device name**: online or how long offline, and its operating system.
 - **On a phone held upright** the matrix turns into one block per folder with its devices as a list. Each device
-  has a list to **pick its mode** instead of clicking through; the bar with **Apply** stays at the
-  bottom of the screen, and **72 % – View files** under the device opens its files.
+  has a list to **pick its mode**; the devices without the folder are folded under **4 devices
+  without this folder**. The bar with **Apply** stays at the bottom of the screen while the matrix
+  is in sight, and **72 % – View files** under the device opens its files.
 
-A cell that brings a folder to a device for the first time asks below the draft **Where does it go
+A cell that brings a folder to a device for the first time asks in the draft **Where does it go
 on the device?**: pick the folder there with the folder button or type a path. If the field stays
 empty, the path is `~/Stellwerk/<folder name>`. You can change it later on the folder page.
 Every folder needs a directory of its own on a device: the server refuses a path that another folder
 already uses there, or that lies inside or above it, because files and deletions would spill from
-one folder into the other. Two folders with the same name need different paths.
+one folder into the other. Two folders whose names give the same default path
+(“Photos” and “Photos.”) need different paths.
 
 ### Needs you { #braucht-aufmerksamkeit }
 
 Only what you have to settle, most important first, one row each with a button to the place where
-you deal with it. The card starts folded and shows how many there are; click it to unfold the rows,
-and the browser remembers that. With nothing open, it says **Nothing to do.**
+you deal with it. Until you click it, the card is open when something is urgent (a conflict, an
+error, a server running out of space) and otherwise folded with the number of rows. Once you fold or
+unfold it, the browser keeps it that way, also when something urgent comes up. With nothing open, it says **Nothing to do.** On a new server, **Getting
+started** shows the way to the first folder instead: pair a device, choose a folder, bring it to
+more devices.
 
+- **Only … left on the server**: its disk is nearly full (less than a tenth free, on a large disk
+  less than 20 GB). Once it is full, no change reaches any device. To free space,
+  delete leftovers under **Folders** or keep versions for a shorter time in a folder's settings.
 - **… was changed on two devices at the same time**: a conflict ([Conflicts](#conflicts)).
 - **… is waiting for approval**: a device in the LAN wants to pair without a code
   ([Waiting devices](#waiting-devices)).
 - **Error in … on …**: Syncthing reports files it could not sync on a device, e.g. because a path
-  is not writable.
+  is not writable. For the usual ones a sentence says what helps.
 - **… notices changes only at the next scan**: Syncthing cannot watch the folder there
   ([What helps](troubleshooting.md#unwatched)).
 - **… has changes of its own and does not pass them on**: a device set to Receive only changed or
@@ -119,8 +132,12 @@ soon as it is back.
 ### Activity { #aktivitat }
 
 What happened recently: devices paired, gone online and offline, files changed (“Laptop changed 18
-files in Projects”, counted over 30 seconds), conflicts found and resolved, versions restored, and
-errors. Grouped by day; a time stands only where it changes.
+files in Projects”, counted over 30 seconds) or deleted, with a link to **restore** them from the
+versions on the server if the folder keeps any, conflicts found and resolved, versions restored, a
+server running out of space, and errors with their folder and, for the usual ones, what helps.
+Changes of the configuration are there too: shares, folders, devices and API tokens, with the name
+of the API token when a script or an assistant made them; without one it was the browser. Grouped by
+day; a time stands only where it changes. **Show older** reaches back up to 500 entries.
 
 ### Live updates { #live-aktualisierung }
 
@@ -217,7 +234,8 @@ taps once.
    **Devices**, **Delete Device**).
    Instead of waiting for the knock, you can paste the phone's device ID into the dialog.
 5. Pick the folders. **Back up the camera** is checked: a new folder *Camera &lt;name&gt;* that the
-   phone only sends and the server keeps with versions. Existing folders go to the phone as Both.
+   phone only sends and the server keeps with versions (with a number behind the name if there is
+   such a folder already, for example from before you removed the phone). Existing folders go to the phone as Both.
    *Send Only* sends deletions too: a photo deleted on the phone to free space goes from the
    server as well and stays only in its versions, one year by default.
 6. In the app, each folder arrives as an **invitation**, a notification “Device … wants to share
@@ -249,7 +267,8 @@ Synctrain, come from third parties, and Stellwerk doesn't test or support them.
 
 ## Folders { #ordner }
 
-The list of all folders with their size, their state and how many devices hold them. **New folder**
+The list of all folders with their size, their state and how many devices hold them; from eight folders
+on, with the same search and filter as the matrix. **New folder**
 creates one: it is on the server right away. Choose a **device** and its folder with the folder
 button (or type the path), and the folder is on that device too, in mode Both; the name follows the
 chosen folder. With **Only on the server for now** it is on no device until you share it in the
@@ -317,7 +336,9 @@ The devices get restored files with the next sync.
 
 ### Settings: rename, versions, ignore patterns, remove { #settings-rename-ignore-patterns-remove }
 
-- **Rename** changes the folder's label everywhere. Paths and the Syncthing ID stay.
+- **Rename** changes the folder's label everywhere. Paths and the Syncthing ID stay. A
+  name has at most 100 characters, and no two folders share one (upper and lower case count as the
+  same).
 - **Ignore**: files that should not be synced, one pattern per line, the same on every device and
   on the server. The syntax is Syncthing's
   ([Ignoring Files](https://docs.syncthing.net/users/ignoring.html)), for example:
@@ -413,6 +434,10 @@ copy is shown in full.
 | **Keep this version** (right, the copy) | the copy gets the file's name; the current file goes into the versions |
 | **Keep both** | the copy is renamed next to the file to `name.<device>.ext`, e.g. `config.workbench.ts` |
 
+With several conflicts in a folder, **Resolve all** above them decides once for all: the newer
+version of each, both, the current or the other version. It asks first. A file that was deleted
+meanwhile comes back with the newer version; with the current version its conflict stays open.
+
 The change happens on the server and is synced from there to every device. A discarded
 side can be restored in the **Versions** tab. If the folder keeps no versions, it stays in the
 directory `.stversions` on the server, as the text under the conflict says.
@@ -459,7 +484,7 @@ handshake, and for older clients 2025-11-25 down to 2024-11-05.
 |---|---|---|
 | `list_devices` | the paired devices, online or not | Read |
 | `list_folders` | the folders with their size on the server, ignore patterns and conflict copies, and per device the mode, path, sync state, what is still missing, files that failed and why the folder stopped | Read |
-| `list_activity` | what happened recently, newest first: devices online and offline, files arriving, conflicts, errors | Read |
+| `list_activity` | what happened recently, newest first: devices online and offline, files changed and deleted, conflicts, errors, low space on the server, and who changed the configuration (with the API token's name) | Read |
 | `browse_device` | the subdirectories of a directory on a device that is online, like the folder picker | Read |
 | `search_device` | directories on a device that is online, by name (“game of thrones” finds `Game.of.Thrones.S01`), from the home directory or a given path | Read |
 | `preview_shares` | checks a draft of modes and paths and describes it, with the folder's size; changes nothing | Read |

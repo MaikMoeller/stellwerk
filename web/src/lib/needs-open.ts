@@ -1,13 +1,15 @@
-// Whether "Needs you" on the overview is unfolded; remembered per browser. Folded at first: the
-// heading with the count says enough, and the matrix starts further up.
+// Whether "Needs you" on the overview is unfolded; remembered per browser. Until someone
+// chose, it is open when something is urgent (`urgent` in needs.ts).
 
 const key = "stellwerk-needs-open";
 
-export function loadNeedsOpen(storage: Storage): boolean {
+/** What was chosen last, `undefined` if nothing was. */
+export function loadNeedsOpen(storage: Storage): boolean | undefined {
   try {
-    return storage.getItem(key) === "true";
+    const chosen = storage.getItem(key);
+    return chosen === null ? undefined : chosen === "true";
   } catch {
-    return false;
+    return undefined;
   }
 }
 

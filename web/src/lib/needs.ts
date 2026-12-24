@@ -5,6 +5,7 @@ import { knockAsWaiting, openInvitations } from "./phones";
 
 /** Something on the overview only the person can settle, one row each in „Braucht dich“. */
 export type Need =
+  | { kind: "space"; freeBytes: number }
   | { kind: "conflict"; folder: Folder; conflict: Conflict }
   | { kind: "waiting"; device: WaitingDevice }
   | { kind: "error"; folder: Folder; deviceId: string | null; device: string; message: string }
@@ -43,7 +44,7 @@ function invitations(overview: Overview, live: Live | undefined) {
 }
 
 /**
- * Conflicts first (a choice is open), then devices waiting for approval (agents in the LAN and
+ * A server running out of space first, as it stops everything; then conflicts (a choice is open), then devices waiting for approval (agents in the LAN and
  * phones that knocked at the hub), errors, folders whose changes are noticed late, local changes on devices that only receive, open
  * invitations on phones, devices whose agent never signed in, and last the agents older than
  * the Zentrale, together. A device that is only offline is not here: nothing to settle, the
@@ -81,7 +82,10 @@ export function needs(overview: Overview, live: Live | undefined): Need[] {
   // One row for all of them: „Alle aktualisieren“ on the devices page settles them together.
   const outdated = overview.devices.filter((d) => d.approved && agentOutdated(d, overview.version));
   const updates = outdated.length > 0 ? [{ kind: "updates" as const, devices: outdated }] : [];
+  const { freeBytes, lowSpace } = overview.hub;
+  const space = lowSpace && freeBytes !== null ? [{ kind: "space" as const, freeBytes }] : [];
   return [
+    ...space,
     ...conflicts,
     ...waiting,
     ...errors,
@@ -93,9 +97,15 @@ export function needs(overview: Overview, live: Live | undefined): Need[] {
   ];
 }
 
+/** Whether something is among them that should not wait: files stand still, or two versions do. */
+export const urgent = (list: readonly Need[]): boolean =>
+  list.some(({ kind }) => kind === "space" || kind === "conflict" || kind === "error");
+
 /** A key that stays the same for the same case while the list changes around it. */
 export function needKey(need: Need): string {
   switch (need.kind) {
+    case "space":
+      return "space";
     case "conflict":
       return `conflict-${need.folder.id}-${need.conflict.path}`;
     case "waiting":

@@ -42,7 +42,7 @@ const ALIVE_EVERY: Duration = Duration::from_secs(20);
 /// One push to the UI.
 #[derive(Debug, Serialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
-enum UiMessage {
+pub(super) enum UiMessage {
     /// Nothing changed, but the connection works.
     Alive,
     /// The live state, plus what tells it to reload the overview.

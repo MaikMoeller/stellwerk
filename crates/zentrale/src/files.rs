@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use stellwerk_engine::files::{self, Conflict, Keep, safe_relative};
@@ -16,8 +16,13 @@ use crate::store::events::shortened;
 use crate::store::{self, InFolder, Store, now};
 use crate::webhook::{self, Event};
 
-/// How often the hub's folders are searched for conflict copies.
+/// How often the hub's folders are searched for conflict copies at most.
 pub const SCAN_INTERVAL: Duration = Duration::from_secs(30);
+/// So selten wird höchstens gesucht, auch wenn eine Suche lange dauert.
+const MAX_SCAN_INTERVAL: Duration = Duration::from_secs(10 * 60);
+/// Eine Suche liest jedes Verzeichnis jedes Ordners. Die Pause danach ist so viel länger als sie,
+/// damit große Ordner auf langsamen Festplatten den Server nicht dauernd beschäftigen.
+const PAUSE_PER_SCAN: u32 = 20;
 /// Syncthings Zeichen, dass ein Ordner da ist (lib/config/folderconfiguration.go,
 /// `DefaultMarkerName`).
 const FOLDER_MARKER: &str = ".stfolder";
@@ -218,13 +223,20 @@ async fn report(app: &App, config: &Config, folder: &str, conflict: &Conflict) {
     webhook::notify(app, Event::Conflict, device, Some(folder), original).await;
 }
 
-/// Scans now, then every [`SCAN_INTERVAL`] and after a conflict was resolved.
+/// Die Pause nach einer Suche, die `took` gedauert hat.
+fn pause_after(took: Duration) -> Duration {
+    (took * PAUSE_PER_SCAN).clamp(SCAN_INTERVAL, MAX_SCAN_INTERVAL)
+}
+
+/// Scans now, then after a pause ([`pause_after`]) and after a conflict was resolved.
 pub async fn watch(app: App) {
     loop {
+        let started = Instant::now();
         if let Err(err) = scan(&app).await {
             tracing::warn!(%err, "could not search for conflicts");
         }
-        let _ = tokio::time::timeout(SCAN_INTERVAL, app.conflict_search_wanted()).await;
+        let _ = tokio::time::timeout(pause_after(started.elapsed()), app.conflict_search_wanted())
+            .await;
     }
 }
 
@@ -294,6 +306,7 @@ pub async fn resolve(app: &App, folder_id: &str, copy: &str, keep: Keep) -> Resu
     let text = match keep {
         Keep::Original => "original",
         Keep::Copy => "copy",
+        Keep::Newer => "newer",
         Keep::Both => "both",
     };
     let _ = app
@@ -320,11 +333,12 @@ async fn rescan(app: App, syncthing_folder_id: String, paths: Vec<String>) {
     }
 }
 
-// The only test needs symbolic links, which Windows creates only with extra rights.
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
 
+    // Windows creates symbolic links only with extra rights.
+    #[cfg(unix)]
     #[test]
     fn reading_does_not_follow_symbolic_links() {
         let dir = tempfile::tempdir().unwrap();
@@ -336,5 +350,13 @@ mod tests {
         assert_eq!(read(dir.path(), "link.txt").unwrap(), None);
         let plain = read(dir.path(), "plain.txt").unwrap().unwrap();
         assert_eq!(plain.text.as_deref(), Some("plain"));
+    }
+
+    #[test]
+    fn a_long_search_is_followed_by_a_longer_pause() {
+        let secs = Duration::from_secs;
+        assert_eq!(pause_after(Duration::from_millis(5)), SCAN_INTERVAL);
+        assert_eq!(pause_after(secs(6)), secs(120));
+        assert_eq!(pause_after(secs(600)), MAX_SCAN_INTERVAL);
     }
 }

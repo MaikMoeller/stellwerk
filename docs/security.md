@@ -98,6 +98,8 @@ Browser ──HTTPS (proxy)──▶ Server ◀──WSS (proxy)── Agent
   treat it like the admin password. Use **Read** where that is enough, give every script and every
   assistant its own token, and revoke the ones you no longer need (the list shows when each was
   last used).
+- Every change a token makes to folders and shares is in the activity log with the token's name, so
+  give each one a name that says where it is used. Tokens with **Read** see these names too.
 - A new admin password revokes every token, because whoever knew the old one could have created
   one.
 - The MCP server at `/mcp` accepts only API tokens, never the session cookie, and offers a token

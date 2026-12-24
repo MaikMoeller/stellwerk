@@ -1,7 +1,8 @@
 //! Telling someone else when something needs attention: a small JSON per event, sent by POST to
 //! an address of the admin's choice (`STELLWERK_WEBHOOK_URL`), e.g. ntfy, Gotify or a script
 //! that writes a mail. Sent for a new conflict, an error applying the configuration on a device,
-//! and a device that has been away longer than [`Settings::away`], once per absence.
+//! a device that has been away longer than [`Settings::away`], once per absence, many
+//! files deleted at once, and a server whose disk is nearly full ([`crate::disk`]).
 //!
 //! Sending never holds anything up: each notice goes out in its own task, and a receiver that
 //! does not answer only shows up in the log.
@@ -10,6 +11,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use serde::Serialize;
+use stellwerk_protocol::Versioning;
 
 use crate::app::App;
 use crate::model::Config;
@@ -68,6 +70,10 @@ pub enum Event {
     Error,
     /// A device has been offline longer than the set time; see `lastSeen`.
     Away,
+    /// A device deleted many files at once; `text` is how many.
+    Deleted,
+    /// The server's disk is nearly full; `text` says how much is left.
+    Space,
 }
 
 /// The JSON body of a notice. Names of devices and folders, never file contents.
@@ -130,7 +136,7 @@ pub fn enable(app: &App, settings: Settings) -> anyhow::Result<tokio::task::Join
     Ok(tokio::spawn(watch_away(app, settings)))
 }
 
-/// Reports a conflict or an error, if a webhook is set; names come from the current config.
+/// Reports what happened, if a webhook is set; names come from the current config.
 pub async fn notify(
     app: &App,
     event: Event,
@@ -147,20 +153,20 @@ pub async fn notify(
         }
     };
     let device = device_id.and_then(|id| device_name(&config, id));
-    let folder = folder_id.and_then(|id| {
-        config
-            .folders
-            .iter()
-            .find(|f| f.id == id)
-            .map(|f| f.label.clone())
-    });
+    let folder = folder_id.and_then(|id| config.folders.iter().find(|f| f.id == id));
+    let versions = folder.is_some_and(|f| f.versioning != Versioning::None);
+    let folder = folder.map(|f| f.label.clone());
     let message = match event {
         Event::Conflict => format!(
             "Conflict in {}: {text}",
             folder.as_deref().unwrap_or("a folder")
         ),
-        Event::Error => format!("{}: {text}", device.as_deref().unwrap_or("A device")),
-        Event::Away => text.to_string(),
+        Event::Error => match (&device, &folder) {
+            (Some(device), Some(folder)) => format!("{device}, {folder}: {text}"),
+            _ => format!("{}: {text}", device.as_deref().unwrap_or("A device")),
+        },
+        Event::Deleted => deleted_message(device.as_deref(), folder.as_deref(), text, versions),
+        Event::Away | Event::Space => text.to_string(),
     };
     webhook.send(Notice {
         event,
@@ -171,6 +177,24 @@ pub async fn notify(
         last_seen: None,
         message,
     });
+}
+
+fn deleted_message(
+    device: Option<&str>,
+    folder: Option<&str>,
+    count: &str,
+    versions: bool,
+) -> String {
+    let rest = if versions {
+        "the server keeps their versions"
+    } else {
+        "the folder keeps no versions"
+    };
+    format!(
+        "{} deleted {count} files in {}; {rest}",
+        device.unwrap_or("A device"),
+        folder.unwrap_or("a folder")
+    )
 }
 
 fn device_name(config: &Config, id: &str) -> Option<String> {
@@ -240,6 +264,19 @@ fn report_away(app: &App, name: String, last_seen: i64) {
 mod tests {
     use super::*;
     use crate::model::{Device, DeviceKind};
+
+    #[test]
+    fn deleted_files_are_only_called_kept_where_the_folder_keeps_versions() {
+        let message = |versions| deleted_message(Some("Laptop"), Some("Fotos"), "120", versions);
+        assert_eq!(
+            message(true),
+            "Laptop deleted 120 files in Fotos; the server keeps their versions"
+        );
+        assert_eq!(
+            message(false),
+            "Laptop deleted 120 files in Fotos; the folder keeps no versions"
+        );
+    }
 
     fn device(id: &str, approved: bool, last_seen: Option<i64>) -> Device {
         Device {

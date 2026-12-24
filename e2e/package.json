@@ -6,6 +6,7 @@
   "license": "AGPL-3.0-only",
   "scripts": {
     "test": "bun --bun playwright test --grep-invert @screenshots",
+    "test:real": "bun --bun playwright test --config real.config.ts",
     "screenshots": "bun --bun playwright test --grep @screenshots",
     "lint": "biome check ."
   },

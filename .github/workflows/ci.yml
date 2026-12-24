@@ -187,3 +187,15 @@ jobs:
           curl -fsS http://127.0.0.1:8080/api/health
           docker exec stellwerk /usr/local/bin/stellwerk healthcheck
           curl -fsS http://127.0.0.1:8080/api/session | grep -q '"loggedIn":false'
+      # The UI in the image against its own server (e2e/real), in the runner's Chrome
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      - run: bun install --frozen-lockfile
+      - name: Use the image in a browser
+        env:
+          STELLWERK_URL: http://127.0.0.1:8080
+          STELLWERK_PASSWORD: only-for-this-test
+        run: |
+          echo "$STELLWERK_PASSWORD" | docker exec -i stellwerk /usr/local/bin/stellwerk set-password
+          PW_CHROMIUM="$(command -v google-chrome)" bun run --filter e2e test:real

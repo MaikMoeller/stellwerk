@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { pickMode } from "./pick-mode";
 
 test("mode and path are set per device", async ({ page }) => {
   await page.goto("/folders");
@@ -156,7 +157,7 @@ test("unsaved rows outlive leaving the page and follow what is saved elsewhere",
 
   // The matrix changes the mode meanwhile: only the path is still unsaved.
   await page.getByRole("link", { name: "Übersicht" }).click();
-  await page.getByRole("button", { name: /^Projects auf laptop: Beides/ }).click();
+  await pickMode(page, "Projects auf laptop: Beides", "Senden");
   await page.getByRole("button", { name: "Anwenden" }).click();
   await expect(page.getByText(/^Angewendet/)).toBeVisible();
   await page.getByRole("link", { name: "Projects", exact: true }).click();

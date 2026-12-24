@@ -54,11 +54,16 @@ struct ShareRow {
 
 impl From<FolderRow> for Folder {
     fn from(row: FolderRow) -> Self {
+        let versioning = serde_json::from_str(&row.versioning).unwrap_or_else(|err| {
+            tracing::error!(folder = row.id, value = row.versioning, %err,
+                "versioning in the database is unreadable, using the default");
+            DEFAULT_HUB_VERSIONING
+        });
         Self {
             id: row.id,
             label: row.label,
             syncthing_folder_id: row.syncthing_folder_id,
-            versioning: serde_json::from_str(&row.versioning).unwrap_or(DEFAULT_HUB_VERSIONING),
+            versioning,
             ignore_patterns: row.ignore_patterns.lines().map(str::to_string).collect(),
             created_at: row.created_at,
         }
@@ -80,8 +85,17 @@ pub(super) async fn all(tx: &mut Transaction<'_, Sqlite>) -> Result<(Vec<Folder>
     let shares = shares
         .into_iter()
         .filter_map(|row| {
+            let mode = mode_from_str(&row.mode);
+            if mode.is_none() {
+                tracing::error!(
+                    folder = row.folder_id,
+                    device = row.device_id,
+                    mode = row.mode,
+                    "a share in the database has an unknown mode and is left out"
+                );
+            }
             Some(Share {
-                mode: mode_from_str(&row.mode)?,
+                mode: mode?,
                 folder_id: row.folder_id,
                 device_id: row.device_id,
                 path: row.path,
@@ -115,6 +129,59 @@ pub fn default_path(label: &str) -> String {
     }
 }
 
+/// Longer names fit neither the matrix nor, as a directory, most file systems (255 bytes). The UI
+/// stops at the same length (`MAX_LABEL` in web/src/lib/folder-list.ts).
+const MAX_LABEL_CHARS: usize = 100;
+
+fn valid_label(label: &str) -> Result<&str> {
+    let label = label.trim();
+    if label.is_empty() {
+        return Err(StoreError::Invalid("a folder needs a name".into()));
+    }
+    if label.chars().count() > MAX_LABEL_CHARS {
+        return Err(StoreError::Invalid(format!(
+            "a folder's name has at most {MAX_LABEL_CHARS} characters"
+        )));
+    }
+    Ok(label)
+}
+
+/// Two folders of the same name cannot be told apart in the matrix. Folders that already share one
+/// stay as they are; `own` is the folder being renamed, empty for a new one.
+async fn ensure_free(tx: &mut Transaction<'_, Sqlite>, label: &str, own: &str) -> Result<()> {
+    let labels: Vec<(String,)> = sqlx::query_as("SELECT label FROM folders WHERE id <> ?")
+        .bind(own)
+        .fetch_all(&mut **tx)
+        .await?;
+    // Not `COLLATE NOCASE`: that knows only ASCII.
+    let wanted = label.to_lowercase();
+    if labels.iter().any(|(l,)| l.to_lowercase() == wanted) {
+        return Err(StoreError::Invalid(
+            "there is already a folder with this name".into(),
+        ));
+    }
+    Ok(())
+}
+
+/// The name to give the folder `id`, `None` if it has it already: a name from before these rules
+/// may be sent along with other changes.
+async fn new_label<'a>(
+    tx: &mut Transaction<'_, Sqlite>,
+    label: &'a str,
+    id: &str,
+) -> Result<Option<&'a str>> {
+    let current: Option<(String,)> = sqlx::query_as("SELECT label FROM folders WHERE id = ?")
+        .bind(id)
+        .fetch_optional(&mut **tx)
+        .await?;
+    if current.is_some_and(|(current,)| current == label.trim()) {
+        return Ok(None);
+    }
+    let label = valid_label(label)?;
+    ensure_free(tx, label, id).await?;
+    Ok(Some(label))
+}
+
 /// A Syncthing-style folder ID such as `k3j9x-2mwqa`, unique enough per installation.
 fn syncthing_folder_id() -> String {
     const CHARS: &[u8] = b"abcdefghijkmnopqrstuvwxyz23456789";
@@ -131,12 +198,16 @@ fn versioning_json(versioning: Versioning) -> String {
     serde_json::to_string(&versioning).unwrap_or_default()
 }
 
+/// What a draft did: the revision after it, and those of its changes that made a difference.
+#[derive(Debug)]
+pub struct Applied {
+    pub revision: u64,
+    pub changed: Vec<ShareChange>,
+}
+
 impl Store {
     pub async fn create_folder(&self, label: &str, now: i64) -> Result<Folder> {
-        let label = label.trim();
-        if label.is_empty() {
-            return Err(StoreError::Invalid("a folder needs a name".into()));
-        }
+        let label = valid_label(label)?;
         let folder = Folder {
             id: new_id(),
             label: label.to_string(),
@@ -146,6 +217,7 @@ impl Store {
             created_at: now,
         };
         let mut tx = self.write().await?;
+        ensure_free(&mut tx, label, "").await?;
         sqlx::query(
             "INSERT INTO folders (id, label, syncthing_folder_id, versioning, created_at) \
              VALUES (?, ?, ?, ?, ?)",
@@ -164,10 +236,6 @@ impl Store {
 
     /// Renames, sets the ignore patterns and/or the hub's versioning.
     pub async fn update_folder(&self, id: &str, update: &FolderUpdate) -> Result<()> {
-        let label = update.label.as_deref().map(str::trim);
-        if label.is_some_and(str::is_empty) {
-            return Err(StoreError::Invalid("a folder needs a name".into()));
-        }
         if update.versioning == Some(Versioning::Staggered { max_age_days: 0 }) {
             return Err(StoreError::Invalid(
                 "versions need to be kept at least one day".into(),
@@ -182,6 +250,10 @@ impl Store {
                 .join("\n")
         });
         let mut tx = self.write().await?;
+        let label = match &update.label {
+            Some(label) => new_label(&mut tx, label, id).await?,
+            None => None,
+        };
         let found = sqlx::query(
             "UPDATE folders SET label = COALESCE(?, label), \
              ignore_patterns = COALESCE(?, ignore_patterns), \
@@ -218,12 +290,12 @@ impl Store {
 
     /// Applies a draft from the matrix as one new revision; nothing changes when the draft
     /// changes nothing. Refused as a whole when two folders would share a directory on a device
-    /// ([`collision`]). Returns the revision after it.
-    pub async fn apply_shares(&self, changes: &[ShareChange]) -> Result<u64> {
+    /// ([`collision`]).
+    pub async fn apply_shares(&self, changes: &[ShareChange]) -> Result<Applied> {
         let mut tx = self.write().await?;
         let (_, before) = all(&mut tx).await?;
         let mut seen = HashSet::new();
-        let mut changed = false;
+        let mut changed = Vec::new();
         for change in changes {
             if !seen.insert((&change.folder_id, &change.device_id)) {
                 return Err(StoreError::Invalid(format!(
@@ -231,9 +303,11 @@ impl Store {
                     change.folder_id, change.device_id
                 )));
             }
-            changed |= apply_share(&mut tx, change).await?;
+            if apply_share(&mut tx, change).await? {
+                changed.push(change.clone());
+            }
         }
-        let revision = if changed {
+        let revision = if !changed.is_empty() {
             // Only the finished draft counts: two folders may swap their paths in it.
             let (folders, after) = all(&mut tx).await?;
             let devices = super::devices::all(&mut *tx).await?;
@@ -245,7 +319,7 @@ impl Store {
             super::revision(&mut tx).await?
         };
         tx.commit().await?;
-        Ok(revision)
+        Ok(Applied { revision, changed })
     }
 }
 

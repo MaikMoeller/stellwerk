@@ -3,7 +3,7 @@ import type { Overview, ShareChange } from "../api/types";
 import { api } from "../backend";
 import { overviewQuery, refresh } from "../backend/queries";
 import { withoutSent } from "../lib/drafts";
-import { type CellMode, cycleCell, type Draft, editedCells, setCell } from "../lib/matrix";
+import { type CellMode, type Draft, editedCells, setCell } from "../lib/matrix";
 import { EMPTY_MATRIX, type MatrixDraft, useDrafts } from "./drafts";
 
 type Sent = { changes: ShareChange[]; draft: MatrixDraft; done: string };
@@ -57,8 +57,6 @@ export function useMatrixDraft(overview: Overview, onApplied: (done: string) => 
     discard: () => change(() => EMPTY_MATRIX),
     setMode: (folderId: string, deviceId: string, mode: CellMode) =>
       changeCells((cells) => setCell(overview, cells, folderId, deviceId, mode, underWay)),
-    cycle: (folderId: string, deviceId: string) =>
-      changeCells((cells) => cycleCell(overview, cells, folderId, deviceId, underWay)),
     setPath: (key: string, path: string) =>
       change((now) => ({ ...now, paths: { ...now.paths, [key]: path } })),
   };

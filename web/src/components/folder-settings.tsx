@@ -4,6 +4,7 @@ import type { Folder, FolderPatch } from "../api/types";
 import { api } from "../backend";
 import { refresh } from "../backend/queries";
 import { errorMessage } from "../lib/errors";
+import { MAX_LABEL } from "../lib/folder-list";
 import { m } from "../paraglide/messages.js";
 import { FolderRemove } from "./folder-remove";
 import { FolderVersioning } from "./folder-versioning";
@@ -42,6 +43,7 @@ export function FolderSettings({ folder }: { folder: Folder }) {
           <Input
             aria-label={m.settings_name_label()}
             className="max-w-sm"
+            maxLength={MAX_LABEL}
             value={label}
             onChange={(e) => setLabel(e.target.value)}
           />

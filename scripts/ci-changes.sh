@@ -20,13 +20,15 @@ files=$(git diff --name-only "$base" "$head" |
 web_only='^(web/|e2e/|package\.json$|bun\.lock$|bunfig\.toml$)'
 rust_only='^(crates/|Cargo\.toml$|Cargo\.lock$|installer/|scripts/service-smoke\.sh$|\.cargo/)'
 # What the image is built from beyond the code the other jobs build and test
-docker_files='^(docker/|\.dockerignore$|Cargo\.lock$|package\.json$|bun\.lock$|bunfig\.toml$|web/package\.json$|\.github/workflows/ci\.yml$)'
+docker_files='^(docker/|\.dockerignore$|Cargo\.lock$|package\.json$|bun\.lock$|bunfig\.toml$|web/package\.json$|e2e/real|\.github/workflows/ci\.yml$)'
 
 if [[ -z "$files" ]]; then
     printf 'rust=false\nweb=false\ndocker=false\n'
     exit 0
 fi
+# In web/, but a Rust test holds the server's answers against it
+contract='^web/src/api/contract\.json$'
 any_outside() { grep -qvE "$1" <<<"$files"; }
-echo "rust=$(any_outside "$web_only" && echo true || echo false)"
+echo "rust=$({ any_outside "$web_only" || grep -qE "$contract" <<<"$files"; } && echo true || echo false)"
 echo "web=$(any_outside "$rust_only" && echo true || echo false)"
 echo "docker=$(grep -qE "$docker_files" <<<"$files" && echo true || echo false)"

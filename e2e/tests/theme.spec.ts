@@ -1,4 +1,5 @@
 import { expect, type Page, test } from "@playwright/test";
+import web from "../../web/package.json" with { type: "json" };
 
 const background = (page: Page) =>
   page.locator("body").evaluate((body) => getComputedStyle(body).backgroundColor);
@@ -44,11 +45,13 @@ test("a theme chosen before the shared design is still the system's", async ({ p
 
 test("the sidebar shows the installed version, linked to its release notes", async ({ page }) => {
   await page.goto("/");
-  const version = page.getByRole("complementary").getByRole("link", { name: "Version 0.1.8" });
+  const version = page
+    .getByRole("complementary")
+    .getByRole("link", { name: `Version ${web.version}` });
   await expect(version).toBeVisible();
   await expect(version).toHaveAttribute(
     "href",
-    "https://github.com/Speicherstadt/stellwerk/releases/tag/v0.1.8",
+    `https://github.com/Speicherstadt/stellwerk/releases/tag/v${web.version}`,
   );
 });
 

@@ -14,10 +14,10 @@ use crate::phones;
 #[serde(rename_all = "camelCase")]
 pub struct DeviceView {
     #[serde(flatten)]
-    device: Device,
-    online: bool,
-    online_since: Option<i64>,
-    fingerprint: String,
+    pub(super) device: Device,
+    pub(super) online: bool,
+    pub(super) online_since: Option<i64>,
+    pub(super) fingerprint: String,
 }
 
 /// A device for the UI: online through its agent's socket, or for a device without an agent

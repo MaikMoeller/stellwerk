@@ -7,8 +7,8 @@ import { onlyEdits } from "./drafts";
 
 export type CellMode = Mode | "off";
 
-/** A click moves a cell one step on. */
-export const CYCLE: readonly CellMode[] = ["off", "sendReceive", "sendOnly", "receiveOnly"];
+/** The modes in the order a menu lists them. */
+export const MODES: readonly CellMode[] = ["sendReceive", "sendOnly", "receiveOnly", "off"];
 
 export const modeLabel = (mode: CellMode): string =>
   ({
@@ -62,11 +62,6 @@ export function cellMode(
   return draft.get(cellKey(folderId, deviceId)) ?? storedMode(overview, folderId, deviceId);
 }
 
-export function nextMode(mode: CellMode): CellMode {
-  const index = CYCLE.indexOf(mode);
-  return CYCLE[(index + 1) % CYCLE.length] ?? "off";
-}
-
 /** The cells that still change something: not those back at their stored mode ([`onlyEdits`]). */
 export function editedCells(overview: Overview, draft: Draft, sending: Draft = new Map()): Draft {
   const stored = (key: string) => storedMode(overview, ...cellIds(key));
@@ -85,17 +80,6 @@ export function setCell(
   sending?: Draft,
 ): Draft {
   return editedCells(overview, new Map(draft).set(cellKey(folderId, deviceId), mode), sending);
-}
-
-export function cycleCell(
-  overview: Overview,
-  draft: Draft,
-  folderId: string,
-  deviceId: string,
-  sending?: Draft,
-): Draft {
-  const mode = nextMode(cellMode(overview, draft, folderId, deviceId));
-  return setCell(overview, draft, folderId, deviceId, mode, sending);
 }
 
 /** Paths typed or picked for new shares, by [`cellKey`]. */

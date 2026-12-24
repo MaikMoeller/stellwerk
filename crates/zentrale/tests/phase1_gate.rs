@@ -71,7 +71,8 @@ async fn an_offline_device_catches_up_on_files_and_configuration() {
             share(&projekte.id, &b, FolderMode::SendReceive, &b_projekte),
         ])
         .await
-        .unwrap();
+        .unwrap()
+        .revision;
     app.changed().await.unwrap();
     wait_applied(&app, &a, revision).await;
     wait_applied(&app, &b, revision).await;
@@ -95,7 +96,8 @@ async fn an_offline_device_catches_up_on_files_and_configuration() {
             share(&fotos.id, &b, FolderMode::ReceiveOnly, &b_fotos),
         ])
         .await
-        .unwrap();
+        .unwrap()
+        .revision;
     app.changed().await.unwrap();
     wait_applied(&app, &a, revision).await;
     std::fs::create_dir_all(&a_fotos).unwrap();

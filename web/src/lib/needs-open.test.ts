@@ -19,17 +19,17 @@ const broken = {
 } as unknown as Storage;
 
 describe("needs open", () => {
-  it("starts folded and remembers the choice", () => {
+  it("has no choice at first and remembers one", () => {
     const storage = memory();
-    expect(loadNeedsOpen(storage)).toBe(false);
+    expect(loadNeedsOpen(storage)).toBeUndefined();
     saveNeedsOpen(storage, true);
     expect(loadNeedsOpen(storage)).toBe(true);
     saveNeedsOpen(storage, false);
     expect(loadNeedsOpen(storage)).toBe(false);
   });
 
-  it("stays folded when the browser blocks storage", () => {
+  it("has no choice when the browser blocks storage", () => {
     expect(() => saveNeedsOpen(broken, true)).not.toThrow();
-    expect(loadNeedsOpen(broken)).toBe(false);
+    expect(loadNeedsOpen(broken)).toBeUndefined();
   });
 });

@@ -150,7 +150,7 @@ SQLite with migrations embedded in the binary (`crates/zentrale/migrations`).
 | `reported_conflicts` | folder_id, path of the conflict copy, as long as it exists |
 | `enrollments` | code_hash, expires_at, used_at, device_id |
 | `config_rev` | a revision number, bumped in the same transaction as every change |
-| `events` | at, device, folder, kind, text (activity log) |
+| `events` | at, device, folder, kind, text, token: the name of the API token that changed the configuration (activity log) |
 | `admin`, `sessions` | login |
 | `api_tokens` | id, name, scope, token_hash, created_at, last_used_at |
 
@@ -171,7 +171,7 @@ and a request with a token gets `403` there. A new password revokes every token.
 | `GET /api/health` | `200` if database and hub Syncthing answer, otherwise `503`; no login | |
 | `GET /api/session`, `POST /api/login`, `POST /api/logout` | login status, sign in, sign out | |
 | `GET /api/overview` | revision, hub, devices (with online state), folders, shares | R |
-| `POST /api/folders`, `PATCH /api/folders/{id}` | create; rename, set ignore patterns or how long the hub keeps versions (`versioning`, only with the browser login: shorter or off deletes old versions) | M |
+| `POST /api/folders`, `PATCH /api/folders/{id}` | create; rename, set ignore patterns or how long the hub keeps versions (`versioning`, only with the browser login: shorter or off deletes old versions); `400` for a name that is empty, longer than 100 characters or taken, ignoring case | M |
 | `DELETE /api/folders/{id}` | remove a folder; with `?hubCopy=delete` also its copy on the hub, once the hub has dropped it (at most 30 s, otherwise it stays a leftover) | |
 | `GET /api/leftovers` | directories in the hub's folder directory that no folder uses, with their size | R |
 | `DELETE /api/leftovers/{name}` | delete one, with everything in it | |
@@ -208,6 +208,10 @@ and one for the hub, as pure functions. The topology is a star:
 - the hub has every approved device as a peer and keeps every folder under
   `<data>/folders/<Syncthing folder ID>`, in mode “Both”, with staggered versioning (one year by
   default), shared with every device that has the folder;
+- Syncthing collects changes for 2 seconds before it reads them in (its default is 10), on the hub and
+  on every device with an agent; a file that keeps changing, and deletions while other files still
+  change, are read in after 60 seconds at the latest, as by default (`WATCHER_DELAY_S` and
+  `WATCHER_TIMEOUT_S` in `crates/engine/src/syncthing_config.rs`);
 - a blocked device gets no desired state and disappears from the hub's peers and folders;
 - a phone without an agent gets no desired state either, only the hub's side: it is a peer of the
   hub and in the folders it has;
@@ -295,8 +299,9 @@ about a third smaller; Vitest stays on React, the E2E tests run against the buil
 server's release build embeds `web/dist`; paths outside `/api` fall back to `index.html`. Text
 files go out as gzip to browsers that take it; answers of the API are not compressed.
 
-- **Overview**: devices online, folders, revision; the matrix of folders × devices. Clicks collect
-  in a draft (“3 unsaved changes.”), and **Apply** sends it as one revision. The server's column
+- **Overview**: devices online, folders, revision; the matrix of folders × devices. Changes
+  collect in a draft (“3 unsaved changes.”) with a line on what each one does, and **Apply** sends it
+  as one revision. The server's column
   is fixed: the hub keeps every folder. Cells of a device that is offline and has not yet applied
   the current revision show **waiting**.
 - **Devices**: list with search and filter, rename, block, remove; waiting devices from the LAN;
@@ -307,7 +312,8 @@ files go out as gzip to browsers that take it; answers of the API are not compre
   side; rename, how long the hub keeps versions (off up to three years), ignore patterns (one per
   line, on every device and the hub), remove (keeping or deleting the copy on the hub); leftovers
   on the hub that no folder uses, with size and delete.
-- **Conflicts**: every conflict of every folder in one list.
+- **Conflicts**: every conflict, grouped by folder; **Resolve all** resolves one conflict
+  after the other.
 - **API tokens**: create a token for a script or an assistant (shown once, with the command that
   adds the MCP server to Claude Code), see when each was last used, revoke it.
 
@@ -353,26 +359,31 @@ so do events that Syncthing dropped and about 30 seconds without a full read: co
   as `watch_error`, and the overview lists it under “Needs you”: changes then wait for the next scan.
 - Changes arriving at the hub (`RemoteChangeDetected`, with the short ID of the device that made
   them) come through a request of their own, so a large sync does not push them out of Syncthing's
-  buffer of 1,000 events. They are counted per device and folder over 30 seconds and written to the
+  buffer of 1,000 events. They are counted per device and folder over 30 seconds, deletions apart, and written to the
   activity log (“Laptop changed 18 files in Projects”), as are pairings, connections and disconnections.
+- Changes to shares, folders, devices (renamed, blocked, removed) and API tokens are logged with the
+  name of the API token that made them, `null` for the browser (`crates/zentrale/src/audit.rs`); more than five shares at once are one entry with their
+  number.
 - The activity log stays bounded, so neither time nor a paired device fills the disk: a text is
   cut to 1,000 characters, at most 20 of a device's current errors are listed one by one plus one
   line with the number of the others, and every 100th entry removes everything older than a year or
   beyond the newest 50,000 (`crates/zentrale/src/store/events.rs`).
 - The database remembers what was reported, so an error or conflict that stays is logged once,
-  also across restarts. Per device these are the listed errors, shortened like in the log
-  (`crates/zentrale/src/activity.rs`); when one is fixed, a hidden one takes its place. For
+  also across restarts. Per device these are the listed errors with the folder's Syncthing ID;
+  the log names the folder and shows only what Syncthing said (`crates/zentrale/src/activity.rs`); when one is fixed, a hidden one takes its place. For
   conflicts it is the path of every copy, as long as the copy exists; a folder without its
   `.stfolder` (not mounted) keeps its entries (`crates/zentrale/src/store/conflicts.rs`).
 - When an agent reconnects before its old connection counts as lost, the end of the old one is not
   logged as offline.
 - `last_seen` is written when a device connects, applies or disconnects, and every minute for all
   devices online, phones included (`crates/zentrale/src/presence.rs`), without a new revision.
-- With `--webhook-url`, a new conflict, an agent's error and a device away for longer than the
-  set time also go out as a small JSON by `POST` (`crates/zentrale/src/webhook.rs`). Each notice
+- With `--webhook-url`, a new conflict, an agent's error, a device away for longer than the set time,
+  many files deleted at once and a server running out of space also go out as a small JSON by `POST` (`crates/zentrale/src/webhook.rs`). Each notice
   is its own task with a 10 s timeout, so a dead receiver only shows up in the log. Which devices
   were reported as away is kept in memory; the first check comes five minutes after the start, so
   that devices can reconnect. Format: [Reference](reference.md#webhook).
+- The free space where the hub keeps the folders is checked every minute (`crates/zentrale/src/disk.rs`);
+  when it gets low, that goes into the activity log and to the webhook once.
 - The UI gets everything via `/api/ws`: an `update` with revision, devices online and the live
   state per change (throttled to 300 ms). The status goes straight into the Query cache; a new
   revision or a new online state reloads the overview.
@@ -387,7 +398,7 @@ every device (`crates/engine/src/files.rs`, `crates/zentrale/src/files.rs`).
 
 - **Conflicts.** Syncthing names a conflict copy
   `name.sync-conflict-YYYYMMDD-HHMMSS-<short ID>.ext` (lib/model/folder_sendrecv.go). The server
-  scans the hub's folders every 30 seconds, notes new conflicts in the activity log and shows both
+  scans the hub's folders every 30 seconds, less often when a scan takes long, notes new conflicts in the activity log and shows both
   sides, with a line-by-line diff for text up to 256 KB. Syncthing's temporary files are not
   conflicts, and symbolic links are neither listed nor read, since a device could sync one that
   points anywhere on the machine. Conflicts are resolved on the hub's disk; the hub then rescans

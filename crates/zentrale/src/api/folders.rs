@@ -9,6 +9,7 @@ use super::access::{Manager, bearer};
 use super::error::{ApiError, ApiResult};
 use super::session::Admin;
 use crate::app::App;
+use crate::audit;
 use crate::leftovers;
 use crate::model::Folder;
 use crate::store::{FolderUpdate, now};
@@ -20,10 +21,11 @@ pub struct NewFolder {
 
 pub async fn create_folder(
     State(app): State<App>,
-    _: Manager,
+    Manager(by): Manager,
     Json(body): Json<NewFolder>,
 ) -> ApiResult<(StatusCode, Json<Folder>)> {
     let folder = app.store().create_folder(&body.label, now()).await?;
+    audit::folder_created(&app, &by, &folder.id).await;
     app.changed().await?;
     Ok((StatusCode::CREATED, Json(folder)))
 }
@@ -33,7 +35,7 @@ pub async fn create_folder(
 /// removal, which need the login too.
 pub async fn update_folder(
     State(app): State<App>,
-    _: Manager,
+    Manager(by): Manager,
     headers: HeaderMap,
     Path(id): Path<String>,
     Json(update): Json<FolderUpdate>,
@@ -44,7 +46,12 @@ pub async fn update_folder(
             "how long versions are kept is set in the browser, not with an API token",
         ));
     }
+    let folders = app.store().config().await?.folders;
+    let before = folders.into_iter().find(|folder| folder.id == id);
     app.store().update_folder(&id, &update).await?;
+    if let Some(before) = &before {
+        audit::folder_updated(&app, &by, before).await;
+    }
     app.changed().await?;
     Ok(StatusCode::NO_CONTENT)
 }
@@ -65,18 +72,17 @@ pub async fn delete_folder(
     Query(removal): Query<Removal>,
 ) -> ApiResult<StatusCode> {
     let config = app.store().config().await?;
-    let syncthing_id = config
-        .folders
-        .iter()
-        .find(|folder| folder.id == id)
-        .map(|folder| folder.syncthing_folder_id.clone());
+    let folder = config.folders.into_iter().find(|folder| folder.id == id);
     app.store().delete_folder(&id).await?;
+    if let Some(folder) = &folder {
+        audit::named(&app, "folder_removed", &folder.label).await;
+    }
     app.changed().await?;
     // The folder is gone either way; a copy the hub does not let go of in time stays a leftover.
-    if let (Some(syncthing_id), Some("delete")) = (syncthing_id, removal.hub_copy.as_deref())
-        && let Err(err) = leftovers::delete_once_dropped(&app, &syncthing_id).await
+    if let (Some(folder), Some("delete")) = (folder, removal.hub_copy.as_deref())
+        && let Err(err) = leftovers::delete_once_dropped(&app, &folder.syncthing_folder_id).await
     {
-        tracing::warn!(%err, folder = %syncthing_id, "the copy on the hub stays a leftover");
+        tracing::warn!(%err, folder = %folder.syncthing_folder_id, "the copy on the hub stays a leftover");
     }
     Ok(StatusCode::NO_CONTENT)
 }

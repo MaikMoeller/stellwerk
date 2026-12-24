@@ -4,7 +4,7 @@ import type { CSSProperties } from "react";
 import type { Device, Folder, Live, Overview } from "../api/types";
 import { deviceStatus, nowSeconds } from "../lib/format";
 import { folderBadge, folderSubline } from "../lib/live";
-import type { Draft } from "../lib/matrix";
+import type { CellMode, Draft } from "../lib/matrix";
 import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
 import { DeviceIcon, StatusDot } from "./device-icon";
@@ -16,32 +16,42 @@ import { Badge } from "./ui/card";
 const FOLDER_WIDTH = 220;
 const DEVICE_WIDTH = 138;
 
+/** At least as high as the head that stays on top: what gets the focus stops below it. */
+const HEAD_HEIGHT = 80;
+
 /** The matrix as a table, from a small tablet on. */
 export function MatrixTable({
   overview,
   live,
+  folders,
   devices,
   draft,
-  onCycle,
+  onSet,
 }: {
   overview: Overview;
   live: Live | undefined;
+  folders: readonly Folder[];
   devices: readonly Device[];
   draft: Draft;
-  onCycle: (folderId: string, deviceId: string) => void;
+  onSet: (folderId: string, deviceId: string, mode: CellMode) => void;
 }) {
   // The folder column stays while the devices scroll sideways, as on a phone held sideways;
   // the shadow on its edge says there is more. The fixed layout keeps every device equally wide,
-  // whatever its name; the folder column takes the rest.
+  // whatever its name; the folder column takes the rest. A long matrix scrolls in its own box, so
+  // that the device names stay on top and the scrollbar for more devices stays in sight.
   return (
     <div
-      className="scrollbar-devices overflow-x-auto"
+      className="scrollbar-devices max-h-[max(20rem,calc(100dvh-9rem))] overflow-auto"
       style={
-        { "--fixed-column": `${FOLDER_WIDTH}px`, scrollPaddingLeft: FOLDER_WIDTH } as CSSProperties
+        {
+          "--fixed-column": `${FOLDER_WIDTH}px`,
+          scrollPaddingLeft: FOLDER_WIDTH,
+          scrollPaddingTop: HEAD_HEIGHT,
+        } as CSSProperties
       }
     >
       <table
-        className="w-full table-fixed border-collapse text-left"
+        className="w-full table-fixed border-separate border-spacing-0 text-left"
         style={{ minWidth: FOLDER_WIDTH + DEVICE_WIDTH * (devices.length + 1) }}
         aria-label={m.matrix_label()}
       >
@@ -54,7 +64,7 @@ export function MatrixTable({
         </colgroup>
         <MatrixHead devices={devices} />
         <tbody>
-          {overview.folders.map((folder) => (
+          {folders.map((folder) => (
             <FolderRow
               key={folder.id}
               overview={overview}
@@ -62,7 +72,7 @@ export function MatrixTable({
               folder={folder}
               devices={devices}
               draft={draft}
-              onCycle={onCycle}
+              onSet={onSet}
             />
           ))}
         </tbody>
@@ -78,7 +88,7 @@ const STICKY =
 function MatrixHead({ devices }: { devices: readonly Device[] }) {
   const now = nowSeconds();
   return (
-    <thead className="border-b border-border bg-subtle">
+    <thead className="sticky top-0 z-20 bg-subtle *:*:border-b *:*:border-border">
       <tr>
         <th
           scope="col"
@@ -124,18 +134,18 @@ function FolderRow({
   folder,
   devices,
   draft,
-  onCycle,
+  onSet,
 }: {
   overview: Overview;
   live: Live | undefined;
   folder: Folder;
   devices: readonly Device[];
   draft: Draft;
-  onCycle: (folderId: string, deviceId: string) => void;
+  onSet: (folderId: string, deviceId: string, mode: CellMode) => void;
 }) {
   const badge = folderBadge(overview, live, folder.id);
   return (
-    <tr className="group border-b border-muted hover:bg-subtle">
+    <tr className="group hover:bg-subtle *:border-b *:border-muted">
       <th
         scope="row"
         className={cn(STICKY, "bg-background px-5 py-3 font-normal group-hover:bg-subtle")}
@@ -173,7 +183,7 @@ function FolderRow({
           folder={folder}
           device={device}
           draft={draft}
-          onCycle={() => onCycle(folder.id, device.id)}
+          onSet={(mode) => onSet(folder.id, device.id, mode)}
         />
       ))}
     </tr>

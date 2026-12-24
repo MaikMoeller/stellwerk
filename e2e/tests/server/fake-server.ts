@@ -22,7 +22,7 @@ const folder = (label: string) => ({
   id: "photos",
   label,
   syncthingFolderId: "abcde-fghij",
-  versioning: { type: "none" },
+  versioning: { type: "staggered", max_age_days: 365 },
   ignorePatterns: [],
   createdAt: 1,
 });

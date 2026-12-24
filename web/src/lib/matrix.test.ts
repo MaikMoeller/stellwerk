@@ -5,12 +5,10 @@ import {
   cellKey,
   cellMode,
   cellName,
-  cycleCell,
   type Draft,
   draftChanges,
   isWaiting,
   newShares,
-  nextMode,
   offlineChanges,
   setCell,
 } from "./matrix";
@@ -28,21 +26,14 @@ const overview = (): Overview => {
 };
 
 describe("matrix draft", () => {
-  it("cycles off → both → send → receive → off", () => {
-    expect(nextMode("off")).toBe("sendReceive");
-    expect(nextMode("sendReceive")).toBe("sendOnly");
-    expect(nextMode("sendOnly")).toBe("receiveOnly");
-    expect(nextMode("receiveOnly")).toBe("off");
-  });
-
   it("keeps only cells that differ from what is stored", () => {
     const o = overview();
     let draft: Draft = new Map();
-    // photos on laptop is off; four clicks bring it back to off.
-    for (let i = 0; i < 3; i++) draft = cycleCell(o, draft, "photos", "laptop");
+    // photos on laptop is off; picking off again leaves no change.
+    draft = setCell(o, draft, "photos", "laptop", "receiveOnly");
     expect(cellMode(o, draft, "photos", "laptop")).toBe("receiveOnly");
     expect(draft.size).toBe(1);
-    draft = cycleCell(o, draft, "photos", "laptop");
+    draft = setCell(o, draft, "photos", "laptop", "off");
     expect(draft.size).toBe(0);
   });
 

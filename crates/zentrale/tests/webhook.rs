@@ -220,5 +220,39 @@ async fn an_error_names_the_device() {
     assert_eq!(reported["device"], "laptop");
     assert_eq!(reported["folder"], Value::Null);
     assert_eq!(reported["message"], "laptop: Photos: disk full");
+
+    let photos = app.store().create_folder("Photos", now()).await.unwrap();
+    webhook::notify(
+        &app,
+        Event::Error,
+        Some(&laptop),
+        Some(&photos.id),
+        "disk full",
+    )
+    .await;
+    let named = wait_for("the notice with the folder", || async {
+        events(&received, "error").into_iter().nth(1)
+    })
+    .await;
+    assert_eq!(named["folder"], "Photos");
+    assert_eq!(named["message"], "laptop, Photos: disk full");
     zentrale.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_notice_about_deleted_files_knows_the_folders_versions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = common::app_without_syncthing(tmp.path(), "http://127.0.0.1:9").await;
+    let (url, received) = receiver().await;
+    let _watch = webhook::enable(&app, settings(&url, Duration::from_secs(3600))).unwrap();
+    let folder = app.store().create_folder("Fotos", now()).await.unwrap();
+    webhook::notify(&app, Event::Deleted, None, Some(&folder.id), "120").await;
+    let notice = wait_for("the notice", || async {
+        events(&received, "deleted").pop()
+    })
+    .await;
+    assert_eq!(
+        notice["message"],
+        "A device deleted 120 files in Fotos; the server keeps their versions"
+    );
 }

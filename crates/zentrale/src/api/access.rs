@@ -9,8 +9,9 @@ use axum::http::{HeaderMap, StatusCode, header};
 use super::error::{ApiError, ApiResult};
 use super::session::Admin;
 use crate::app::App;
+use crate::audit::By;
 use crate::auth::{new_token, token_hash};
-use crate::store::{Scope, now};
+use crate::store::{ApiToken, Scope, now};
 
 /// Every API token starts with this, so it is recognised in a config file or a leak scan.
 pub const TOKEN_PREFIX: &str = "stw_";
@@ -27,25 +28,24 @@ pub fn bearer(headers: &HeaderMap) -> Option<&str> {
     kind.eq_ignore_ascii_case("bearer").then(|| token.trim())
 }
 
-/// What the caller may do.
-async fn caller_scope(parts: &mut Parts, app: &App) -> ApiResult<Scope> {
+/// What the caller may do, and who it is.
+async fn caller(parts: &mut Parts, app: &App) -> ApiResult<(Scope, By)> {
     if bearer(&parts.headers).is_some() {
-        return token_scope(app, &parts.headers).await;
+        let token = api_token(app, &parts.headers).await?;
+        return Ok((token.scope, By(Some(token.name))));
     }
     Admin::from_request_parts(parts, app).await?;
-    Ok(Scope::Manage)
+    Ok((Scope::Manage, By::default()))
 }
 
-/// The scope of the API token the request carries; without a known token it is refused.
-pub async fn token_scope(app: &App, headers: &HeaderMap) -> ApiResult<Scope> {
+/// The API token the request carries; without a known token it is refused.
+pub async fn api_token(app: &App, headers: &HeaderMap) -> ApiResult<ApiToken> {
     let token = bearer(headers)
         .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "an API token is needed"))?;
-    let token = app
-        .store()
+    app.store()
         .use_api_token(&token_hash(token), now())
         .await?
-        .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "unknown or revoked API token"))?;
-    Ok(token.scope)
+        .ok_or_else(|| ApiError::new(StatusCode::UNAUTHORIZED, "unknown or revoked API token"))
 }
 
 /// May read: the admin, or any API token.
@@ -56,22 +56,22 @@ impl FromRequestParts<App> for Reader {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Self::Rejection> {
-        caller_scope(parts, app).await?;
+        caller(parts, app).await?;
         Ok(Self)
     }
 }
 
-/// May change folders and shares: the admin, or an API token with the scope "manage".
-#[derive(Debug, Clone, Copy)]
-pub struct Manager;
+/// May change folders and shares: the admin, or an API token with the scope "manage"; says who it is.
+#[derive(Debug, Clone)]
+pub struct Manager(pub By);
 
 impl FromRequestParts<App> for Manager {
     type Rejection = ApiError;
 
     async fn from_request_parts(parts: &mut Parts, app: &App) -> Result<Self, Self::Rejection> {
-        match caller_scope(parts, app).await? {
-            Scope::Manage => Ok(Self),
-            Scope::Read => Err(ApiError::new(
+        match caller(parts, app).await? {
+            (Scope::Manage, by) => Ok(Self(by)),
+            (Scope::Read, _) => Err(ApiError::new(
                 StatusCode::FORBIDDEN,
                 "this API token may only read",
             )),

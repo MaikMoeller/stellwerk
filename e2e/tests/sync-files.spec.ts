@@ -175,7 +175,6 @@ test("with nothing open the page only says that everything is in sync", async ({
 
 test("the overview and the folder page lead to the files too", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: /^Braucht dich/ }).click();
   await page
     .getByRole("region", { name: "Braucht dich" })
     .getByRole("listitem")

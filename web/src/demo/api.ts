@@ -8,9 +8,11 @@ import {
   type Overview,
   type Share,
 } from "../api/types";
+import { sameLabel } from "../lib/folder-list";
 import { nowSeconds } from "../lib/format";
 import { defaultPath } from "../lib/paths";
 import {
+  DEMO_VERSION,
   type DemoState,
   demoConflictContent,
   demoLeftovers,
@@ -128,6 +130,22 @@ const demoRemovals = (
   },
 });
 
+/** As the server: no two folders share a name; `own` is the folder being renamed. */
+const ensureFree = (folders: readonly Folder[], label: string | undefined, own?: string) => {
+  if (label && folders.some((f) => f.id !== own && sameLabel(f.label, label))) {
+    throw new ApiError(400, "there is already a folder with this name");
+  }
+};
+
+const newFolder = (label: string, number: number): Folder => ({
+  id: `folder-${number}`,
+  label: label.trim(),
+  syncthingFolderId: `demo${number}-xxxxx`,
+  versioning: { type: "staggered", max_age_days: 365 },
+  ignorePatterns: [],
+  createdAt: nowSeconds(),
+});
+
 /** A device whose agent just paired, online and on the next revision. */
 const newAgentDevice = (
   state: DemoState,
@@ -140,7 +158,7 @@ const newAgentDevice = (
   kind: "desktop",
   os,
   syncthingId: `${name.toUpperCase()}-SYNCTHING-ID`,
-  agentVersion: "0.1.0",
+  agentVersion: DEMO_VERSION,
   syncthingVersion: "v2.2.0",
   approved: true,
   createdAt: nowSeconds(),
@@ -179,7 +197,7 @@ export function demoApi(seed: DemoState = demoState(nowSeconds())): Api {
   };
 
   const overview = (): Overview => ({
-    version: "0.1.8",
+    version: DEMO_VERSION,
     revision: state.revision,
     hub: DEMO_HUB,
     devices: state.devices,
@@ -204,21 +222,16 @@ export function demoApi(seed: DemoState = demoState(nowSeconds())): Api {
     overview: async () => structuredClone(overview()),
     createFolder: async (label) => {
       if (!label.trim()) throw new ApiError(400, "a folder needs a name");
+      ensureFree(state.folders, label);
       folderCount++;
-      const folder: Folder = {
-        id: `folder-${folderCount}`,
-        label: label.trim(),
-        syncthingFolderId: `demo${folderCount}-xxxxx`,
-        versioning: { type: "staggered", max_age_days: 365 },
-        ignorePatterns: [],
-        createdAt: nowSeconds(),
-      };
+      const folder = newFolder(label, folderCount);
       state = { ...state, folders: [...state.folders, folder] };
       bump();
       return folder;
     },
     updateFolder: async (id, patch) => {
       const folder = findFolder(id);
+      ensureFree(state.folders, patch.label, id);
       const updated = {
         ...folder,
         label: patch.label?.trim() || folder.label,
@@ -275,7 +288,7 @@ export function demoApi(seed: DemoState = demoState(nowSeconds())): Api {
     createEnrollment: async (): Promise<Enrollment> => {
       const code = "K7Q2-MX9P-41TZ";
       enrollments.set(code, 0);
-      return { code, expiresAt: nowSeconds() + 15 * 60, version: "0.1.3", caSha256: null };
+      return { code, expiresAt: nowSeconds() + 15 * 60, version: DEMO_VERSION, caSha256: null };
     },
     enrollmentStatus: async (code) => {
       const polls = (enrollments.get(code) ?? 0) + 1;

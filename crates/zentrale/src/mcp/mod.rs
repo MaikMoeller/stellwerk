@@ -12,6 +12,8 @@ mod schemas;
 mod tools;
 mod views;
 
+pub(crate) use views::human_bytes;
+
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
@@ -22,10 +24,11 @@ use serde_json::{Value, json};
 
 use self::rpc::{INVALID_PARAMS, Incoming, METHOD_NOT_FOUND};
 use self::tools::CallError;
-use crate::api::access::token_scope;
+use crate::api::access::api_token;
 use crate::api::origin::same_origin;
 use crate::app::App;
-use crate::store::Scope;
+use crate::audit::By;
+use crate::store::ApiToken;
 
 pub const MCP_PATH: &str = "/mcp";
 
@@ -43,8 +46,8 @@ async fn message(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Res
     if !same_origin(&headers) {
         return refuse(StatusCode::FORBIDDEN, "cross-origin request");
     }
-    let scope = match token_scope(&app, &headers).await {
-        Ok(scope) => scope,
+    let token = match api_token(&app, &headers).await {
+        Ok(token) => token,
         Err(err) => return refuse(err.status, &err.message),
     };
     match rpc::parse(&body) {
@@ -54,10 +57,10 @@ async fn message(State(app): State<App>, headers: HeaderMap, body: Bytes) -> Res
             if let Err(refusal) = modern::check(&headers, &id, &method, &params) {
                 return (refusal.status, Json(refusal.answer)).into_response();
             }
-            modern_answer(&app, scope, id, &method, params).await
+            modern_answer(&app, token, id, &method, params).await
         }
         Ok(Incoming::Request { id, method, params }) => {
-            legacy_answer(&app, scope, id, &method, params).await
+            legacy_answer(&app, token, id, &method, params).await
         }
     }
 }
@@ -82,7 +85,7 @@ fn not_found() -> Answer {
 /// Up to protocol 2025-11-25: `initialize` first, every answer with status 200.
 async fn legacy_answer(
     app: &App,
-    scope: Scope,
+    token: ApiToken,
     id: Value,
     method: &str,
     params: Value,
@@ -90,8 +93,8 @@ async fn legacy_answer(
     let answer = match method {
         "initialize" => Ok(rpc::initialize(&params, tools::INSTRUCTIONS)),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(tools::list(scope)),
-        "tools/call" => call(app, scope, &params).await,
+        "tools/list" => Ok(tools::list(token.scope)),
+        "tools/call" => call(app, token, &params).await,
         _ => not_found(),
     };
     let body = match answer {
@@ -105,15 +108,15 @@ async fn legacy_answer(
 /// (streamable-http.mdx, "Protocol Version Header").
 async fn modern_answer(
     app: &App,
-    scope: Scope,
+    token: ApiToken,
     id: Value,
     method: &str,
     params: Value,
 ) -> Response {
     let answer = match method {
         "server/discover" => Ok(modern::discover(tools::INSTRUCTIONS)),
-        "tools/list" => Ok(modern::cacheable(tools::list(scope))),
-        "tools/call" => call(app, scope, &params).await,
+        "tools/list" => Ok(modern::cacheable(tools::list(token.scope))),
+        "tools/call" => call(app, token, &params).await,
         _ => not_found(),
     };
     match answer {
@@ -129,13 +132,13 @@ async fn modern_answer(
     }
 }
 
-async fn call(app: &App, scope: Scope, params: &Value) -> Answer {
+async fn call(app: &App, token: ApiToken, params: &Value) -> Answer {
     let Some(name) = params.get("name").and_then(Value::as_str) else {
         return Err((INVALID_PARAMS, "tools/call needs a name".into()));
     };
     let args = params.get("arguments").cloned().unwrap_or(Value::Null);
     tracing::info!(tool = name, "MCP tool call");
-    match tools::call(app, scope, name, args).await {
+    match tools::call(app, token.scope, &By(Some(token.name)), name, args).await {
         Ok(result) => Ok(tool_result(&pretty(&result), false)),
         Err(CallError::Failed(message)) => Ok(tool_result(&message, true)),
         Err(CallError::Unknown(name)) => Err((INVALID_PARAMS, format!("unknown tool: {name}"))),

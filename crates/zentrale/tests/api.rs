@@ -920,3 +920,27 @@ async fn a_quiet_live_socket_says_it_is_alive() {
         .unwrap();
     assert_eq!(next.to_text().unwrap(), r#"{"type":"alive"}"#);
 }
+
+#[tokio::test]
+async fn the_newer_side_of_a_conflict_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = common::app_without_syncthing(dir.path(), "http://127.0.0.1:9").await;
+    let router = router(app.clone());
+    let mut admin = logged_in(&router, &app).await;
+    let folder = app.store().create_folder("Plan", now()).await.unwrap();
+    let on_hub = std::path::Path::new(&app.hub().folders_dir).join(&folder.syncthing_folder_id);
+    std::fs::create_dir_all(&on_hub).unwrap();
+    let copy = "a.sync-conflict-20261221-103000-ABCDEFG.txt";
+    for (name, at) in [("a.txt", 10), (copy, 20)] {
+        let path = on_hub.join(name);
+        std::fs::write(&path, name).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at))
+            .unwrap();
+    }
+    let uri = format!("/api/folders/{}/conflicts/resolve", folder.id);
+    let body = json!({ "path": copy, "keep": "newer" });
+    let (status, answer) = admin.send(&router, "POST", &uri, Some(body)).await;
+    assert!(status.is_success(), "{answer}");
+    assert_eq!(std::fs::read_to_string(on_hub.join("a.txt")).unwrap(), copy);
+}

@@ -7,10 +7,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use stellwerk_protocol::{DesiredState, Folder, Peer};
 
-use crate::syncthing_config::{Actual, DeviceConfig, FolderConfig, FolderDevice};
+use crate::syncthing_config::{
+    Actual, DeviceConfig, FolderConfig, FolderDevice, WATCHER_DELAY_S, WATCHER_TIMEOUT_S,
+};
 
 /// One write to Syncthing's REST API.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ApiCall {
     /// `PUT /rest/config/devices/{id}`
     PutDevice(DeviceConfig),
@@ -221,6 +223,8 @@ fn folder_config(my_id: &str, folder: &Folder) -> FolderConfig {
                 device_id: id.to_string(),
             })
             .collect(),
+        watcher_delay_s: WATCHER_DELAY_S,
+        watcher_timeout_s: WATCHER_TIMEOUT_S,
     }
 }
 
@@ -247,6 +251,8 @@ fn same_folder(have: &FolderConfig, want: &FolderConfig) -> bool {
         && have.path == want.path
         && have.folder_type == want.folder_type
         && have.versioning == want.versioning
+        && have.watcher_delay_s == want.watcher_delay_s
+        && have.watcher_timeout_s == want.watcher_timeout_s
         && device_ids(have) == device_ids(want)
 }
 
