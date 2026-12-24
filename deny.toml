@@ -2,13 +2,15 @@
 # Eine Ausnahme steht hier nur mit Begründung.
 
 [advisories]
-# Jede Meldung aus RustSec macht die Prüfung rot. Ohne das zählen „unmaintained“ und „unsound“ nur bei
-# direkten Abhängigkeiten: https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html
+# Jede Meldung aus RustSec zu einem Crate, das gebaut wird, macht die Prüfung rot. Ohne das zählen
+# „unmaintained“ und „unsound“ nur bei direkten Abhängigkeiten.
+# https://embarkstudios.github.io/cargo-deny/checks/advisories/cfg.html
 unmaintained = "all"
 unsound = "all"
 
 [sources]
-# Nur crates.io: Ein verwundbares Crate aus Git bliebe bei den Meldungen grün
+# Nur crates.io: Ein verwundbares Crate aus Git bliebe bei den Meldungen grün. Eine ins Repository
+# kopierte Abhängigkeit (`path`) bleibt es trotzdem; sie fällt nur im Review auf.
 # https://embarkstudios.github.io/cargo-deny/checks/sources/cfg.html
 unknown-git = "deny"
 unknown-registry = "deny"
