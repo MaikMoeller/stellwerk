@@ -1,0 +1,30 @@
+# Was `cargo deny check advisories licenses` an den Crates prüft (.github/workflows/deny.yml).
+# Eine Ausnahme steht hier nur mit Begründung.
+
+[advisories]
+# Jede Meldung aus RustSec macht die Prüfung rot. Ohne das zählen „unmaintained“ und „unsound“ nur bei
+# direkten Abhängigkeiten.
+unmaintained = "all"
+unsound = "all"
+
+[licenses]
+# Stellwerk steht unter der AGPL-3.0 (LICENSE) und wird auch ohne ihre Pflichten lizenziert (NOTICE).
+# Deshalb nur permissive Lizenzen: Ein Crate unter der GPL oder AGPL ließe sich so nicht weitergeben.
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+exceptions = [
+    # MPL-2.0 ist Copyleft nur je Datei: Unverändert darf das Crate in ein Programm unter anderer Lizenz,
+    # sein Quelltext liegt auf crates.io. Kommt über `dirs`.
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+]
+
+[licenses.private]
+# Die eigenen Crates (publish = false) stehen unter der AGPL, nicht in der Liste oben
+ignore = true
