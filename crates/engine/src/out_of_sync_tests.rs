@@ -71,3 +71,36 @@ fn paths_come_once_local_changes_first_and_are_cut_at_the_limit() {
     assert_eq!(paths.len(), 2);
     assert!(truncated);
 }
+
+/// Ein Syncthing, das auf alles mit einem leeren Objekt antwortet: Im Ordner fehlt nichts.
+async fn content_syncthing() -> Client {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket.read(&mut [0; 4096]).await.unwrap();
+            let reply = "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}";
+            socket.write_all(reply.as_bytes()).await.unwrap();
+        }
+    });
+    Client::new(url.parse().unwrap(), "unused")
+}
+
+/// Scheitert die Suche nach Konfliktkopien, bleibt der Rest der Antwort, und sie sagt, dass etwas
+/// fehlen kann.
+#[tokio::test]
+async fn a_failed_search_for_conflicts_marks_the_answer_as_cut() {
+    let client = content_syncthing().await;
+    let root = Path::new("unused");
+    let answer = collect_with(&client, "f", root, &[], 50, |_| Vec::new()).await;
+    assert!(!answer.unwrap().truncated);
+    let broken = |_: &Path| panic!("eine Datei, an der die Suche scheitert");
+    let answer = collect_with(&client, "f", root, &[], 50, broken).await;
+    let answer = answer.unwrap();
+    assert!(
+        answer.truncated && answer.conflicts.is_empty(),
+        "{answer:?}"
+    );
+}

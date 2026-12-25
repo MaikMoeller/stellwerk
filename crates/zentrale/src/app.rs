@@ -17,6 +17,7 @@ use stellwerk_protocol::out_of_sync::{FolderFiles, Reverted};
 use crate::browse::{self, BrowseError, Jobs, Request};
 use crate::ca::Ca;
 use crate::files::Conflicts;
+use crate::folder_locks::FolderLocks;
 use crate::live::{DeviceLive, Live};
 use crate::model::{Config, Hub};
 use crate::phones;
@@ -46,6 +47,7 @@ struct Inner {
     /// Held during a search for conflicts, so that a slow one does not overwrite a newer one.
     conflict_search: tokio::sync::Mutex<()>,
     conflict_search_wanted: Notify,
+    folder_locks: FolderLocks,
     revision: watch::Sender<u64>,
     /// Connected agents by device ID.
     online: Mutex<BTreeMap<String, Connection>>,
@@ -74,6 +76,7 @@ impl App {
                 conflicts: Mutex::default(),
                 conflict_search: tokio::sync::Mutex::default(),
                 conflict_search_wanted: Notify::new(),
+                folder_locks: FolderLocks::default(),
                 revision: watch::Sender::new(revision),
                 online: Mutex::default(),
                 connections: AtomicU64::new(0),
@@ -99,6 +102,11 @@ impl App {
     /// The hub's Syncthing API.
     pub fn hub_client(&self) -> &Client {
         &self.inner.hub_client
+    }
+
+    /// Held while the files of a folder on the hub are changed.
+    pub fn folder_locks(&self) -> &FolderLocks {
+        &self.inner.folder_locks
     }
 
     pub fn conflicts(&self) -> BTreeMap<String, Vec<Conflict>> {

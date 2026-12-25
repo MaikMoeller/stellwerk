@@ -9,6 +9,7 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use stellwerk_engine::home::expand_tilde;
 use stellwerk_engine::ignore::{anchored_pattern, exclusion_position};
 use stellwerk_protocol::DesiredState;
 
@@ -50,17 +51,6 @@ pub fn paths(lists: &str) -> Vec<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .collect()
-}
-
-/// A folder path from the Zentrale with `~` expanded, as Syncthing does.
-fn folder_root(path: &str, home: Option<&Path>) -> Option<PathBuf> {
-    match path.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-            Some(home?.join(rest.trim_start_matches('/')))
-        }
-        Some(_) => None,
-        None => Some(PathBuf::from(path)),
-    }
 }
 
 /// `path` with `..` resolved by its text.
@@ -124,7 +114,7 @@ pub fn merge_with(
 ) -> DesiredState {
     let mut merged = state.clone();
     for folder in &mut merged.folders {
-        let Some(root) = folder_root(&folder.path, home) else {
+        let Some(root) = expand_tilde(&folder.path, home) else {
             continue;
         };
         let real_root = real(&root);
@@ -201,19 +191,6 @@ mod tests {
             merge(&state, &[], None),
             state,
             "nothing listed, nothing changed"
-        );
-    }
-
-    #[test]
-    fn a_home_folder_needs_a_home() {
-        assert_eq!(folder_root("~/Games", None), None);
-        assert_eq!(
-            folder_root("~other/Games", Some(Path::new("/home/t"))),
-            None
-        );
-        assert_eq!(
-            folder_root("~", Some(Path::new("/home/t"))),
-            Some(PathBuf::from("/home/t"))
         );
     }
 

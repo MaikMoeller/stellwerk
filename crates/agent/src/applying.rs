@@ -8,6 +8,7 @@ use std::pin::Pin;
 use std::time::Duration;
 
 use stellwerk_engine::Client;
+use stellwerk_engine::home::home_dir;
 use stellwerk_protocol::DesiredState;
 use stellwerk_protocol::messages::{Applied, ApplyError};
 use tokio::time::Instant;
@@ -163,7 +164,7 @@ fn with_lists(state: &DesiredState, lists: &str) -> DesiredState {
     local_ignores::merge_with(
         state,
         &local_ignores::paths(lists),
-        dirs::home_dir().as_deref(),
+        home_dir().as_deref(),
         local_ignores::real,
     )
 }

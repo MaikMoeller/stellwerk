@@ -12,6 +12,7 @@ use std::time::{Duration, SystemTime};
 
 use stellwerk_engine::download::ensure_syncthing;
 use stellwerk_engine::files::utc;
+use stellwerk_engine::home::{expand_tilde, home_dir};
 use stellwerk_engine::monitor::{Options, Snapshot, snapshot};
 use stellwerk_engine::out_of_sync::{collect, revert, slashes};
 use stellwerk_engine::process::{Instance, SpawnOptions, start};
@@ -103,6 +104,11 @@ struct Pair {
 
 /// A holds the save from ten days ago, B received it and then saved anew itself.
 async fn deck_with_its_own_newer_save() -> Pair {
+    deck_at(None).await
+}
+
+/// Dasselbe mit dem Ordner des Decks unter `path`, wie er in Syncthings Konfiguration steht.
+async fn deck_at(path: Option<&str>) -> Pair {
     let binary = ensure_syncthing(&cache_dir()).await.unwrap();
     let tmp = tempfile::tempdir().unwrap();
     let start_at = |home: PathBuf| {
@@ -114,9 +120,10 @@ async fn deck_with_its_own_newer_save() -> Pair {
     let a_id = DeviceId::new(a.client().my_id().await.unwrap());
     let b_id = DeviceId::new(b.client().my_id().await.unwrap());
     let a_data = tmp.path().join("a/data");
-    let b_data = tmp.path().join("b/data");
+    let b_path = path.map_or_else(|| tmp.path().join("b/data"), PathBuf::from);
+    let b_data = expand_tilde(b_path.to_str().unwrap(), home_dir().as_deref()).unwrap();
     let want_a = desired(&b_id, b.listen_address(), &a_data, FolderMode::SendReceive);
-    let want_b = desired(&a_id, a.listen_address(), &b_data, FolderMode::ReceiveOnly);
+    let want_b = desired(&a_id, a.listen_address(), &b_path, FolderMode::ReceiveOnly);
     apply(a.client(), &want_a).await;
     apply(b.client(), &want_b).await;
 
@@ -161,8 +168,12 @@ async fn a_newer_local_save_is_reported_and_revert_brings_back_the_servers() {
     let missing: Vec<String> = missing.iter().map(|f| slashes(&f.name)).collect();
     assert_eq!(missing, [SAVE]);
 
+    // A path the deck has not in its index yet does not spoil the answer.
+    let mut asked = missing.clone();
+    asked.push("not/here/yet.sav".into());
+
     // … the deck itself says why: its own version, newer, kept and not passed on.
-    let report = collect(b.client(), FOLDER, &pair.b_data, &missing, 50)
+    let report = collect(b.client(), FOLDER, &pair.b_data, &asked, 50)
         .await
         .unwrap();
     assert!(!report.truncated);
@@ -267,6 +278,84 @@ async fn more_local_changes_than_are_looked_up_are_not_left_out_silently() {
         report.files.len(),
         report.truncated
     );
+
+    pair.a.stop().await.unwrap();
+    pair.b.stop().await.unwrap();
+}
+
+/// Im Prozess mit eigenem Heimatverzeichnis gesetzt.
+const OWN_HOME: &str = "STELLWERK_TEST_OWN_HOME";
+
+/// Der Standardpfad einer Freigabe beginnt mit `~`, und Syncthings Konfiguration nennt ihn weiter
+/// so. Das Heimatverzeichnis gilt je Prozess, deshalb läuft der Test in einem eigenen.
+#[tokio::test(flavor = "multi_thread")]
+async fn revert_keeps_a_copy_in_a_folder_below_the_home_directory() {
+    if std::env::var_os(OWN_HOME).is_none() {
+        let home = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "revert_keeps_a_copy_in_a_folder_below_the_home_directory",
+            ])
+            .env(OWN_HOME, "1")
+            .env("HOME", home.path())
+            .env("HOMEDRIVE", "")
+            .env("HOMEPATH", home.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        return;
+    }
+    let pair = deck_at(Some("~/Stellwerk/F")).await;
+    // Auch das Verzeichnis meldet Syncthing; zu sichern ist nur die Datei darin.
+    let only_here = pair.b_data.join("new/only-here.sav");
+    std::fs::create_dir(pair.b_data.join("new")).unwrap();
+    std::fs::write(&only_here, "nur hier").unwrap();
+    pair.b.client().scan(FOLDER).await.unwrap();
+    let config = pair.b.client().config().await.unwrap();
+    let path = &config.folders[0].path;
+    assert!(path.starts_with('~'), "{path}");
+
+    let root = expand_tilde(path, home_dir().as_deref()).unwrap();
+    let reverted = revert(pair.b.client(), FOLDER, &root, 0, utc)
+        .await
+        .unwrap();
+    wait_for_file(&pair.b_data.join(SAVE), "from the PC\n").await;
+    let deadline = tokio::time::Instant::now() + TIMEOUT;
+    while only_here.exists() {
+        assert!(tokio::time::Instant::now() < deadline, "still there");
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    let kept: Vec<String> = reverted
+        .backups
+        .iter()
+        .map(|path| std::fs::read_to_string(pair.b_data.join(path)).unwrap())
+        .collect();
+    assert_eq!(kept.len(), 2, "{reverted:?}");
+    assert!(
+        kept.contains(&"played on the deck\n".to_string())
+            && kept.contains(&"nur hier".to_string()),
+        "{kept:?}"
+    );
+
+    pair.a.stop().await.unwrap();
+    pair.b.stop().await.unwrap();
+}
+
+/// Gelöscht, aber von Syncthing noch nicht bemerkt: Erst das Einlesen nimmt die Datei von der
+/// Liste, sonst scheiterte das Zurücksetzen an ihr.
+#[tokio::test(flavor = "multi_thread")]
+async fn revert_reads_in_a_file_deleted_just_now() {
+    let pair = deck_with_its_own_newer_save().await;
+    let gone = pair.b_data.join("gone.sav");
+    std::fs::write(&gone, "nur hier").unwrap();
+    pair.b.client().scan(FOLDER).await.unwrap();
+    std::fs::remove_file(&gone).unwrap();
+
+    let reverted = revert(pair.b.client(), FOLDER, &pair.b_data, 0, utc).await;
+    let reverted = reverted.unwrap();
+    assert_eq!(reverted.backups.len(), 1, "{reverted:?}");
+    wait_for_file(&pair.b_data.join(SAVE), "from the PC\n").await;
 
     pair.a.stop().await.unwrap();
     pair.b.stop().await.unwrap();

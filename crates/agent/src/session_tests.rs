@@ -335,3 +335,6 @@ mod retry;
 
 #[path = "session_tray_tests.rs"]
 mod tray;
+
+#[path = "session_folder_tests.rs"]
+mod folder;

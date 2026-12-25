@@ -7,6 +7,7 @@ use std::time::Duration;
 use anyhow::Context;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
+use stellwerk_engine::home::{expand_tilde, home_dir};
 use stellwerk_engine::monitor::Snapshot;
 use stellwerk_engine::{Client, files, out_of_sync};
 use stellwerk_protocol::DeviceId;
@@ -281,7 +282,7 @@ fn hello(config: &AgentConfig, report: &Report, nonce: &str) -> anyhow::Result<H
 
 /// A directory for the UI's folder picker, read off the async runtime.
 async fn browse(path: String) -> Result<Directory, String> {
-    tokio::task::spawn_blocking(move || crate::browse::list(&path, dirs::home_dir().as_deref()))
+    tokio::task::spawn_blocking(move || crate::browse::list(&path, home_dir().as_deref()))
         .await
         .unwrap_or_else(|err| Err(err.to_string()))
 }
@@ -289,26 +290,24 @@ async fn browse(path: String) -> Result<Directory, String> {
 /// Directories found by name, searched off the async runtime.
 async fn search(path: String, query: String) -> Result<Matches, String> {
     tokio::task::spawn_blocking(move || {
-        crate::search::search(
-            &path,
-            &query,
-            dirs::home_dir().as_deref(),
-            crate::search::LIMITS,
-        )
+        crate::search::search(&path, &query, home_dir().as_deref(), crate::search::LIMITS)
     })
     .await
     .unwrap_or_else(|err| Err(err.to_string()))
 }
 
-/// Where Syncthing keeps a folder on this device.
+/// Where Syncthing keeps a folder on this device. Its configuration has the path as it was set,
+/// by default `~/Stellwerk/…`.
 async fn folder_root(syncthing: &Client, folder: &str) -> Result<PathBuf, String> {
     let config = syncthing.config().await.map_err(|err| err.to_string())?;
-    config
+    let path = config
         .folders
         .iter()
         .find(|f| f.id == folder)
-        .map(|f| PathBuf::from(&f.path))
-        .ok_or_else(|| format!("folder {folder} is not on this device"))
+        .map(|f| f.path.as_str())
+        .ok_or_else(|| format!("folder {folder} is not on this device"))?;
+    expand_tilde(path, home_dir().as_deref())
+        .ok_or_else(|| format!("no home directory to find {path}"))
 }
 
 /// The files that keep a folder from being complete here.

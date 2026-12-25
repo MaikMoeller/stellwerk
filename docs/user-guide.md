@@ -415,7 +415,8 @@ before anything happens:
   the other stays as a conflict copy. Set it back to Receive only later if you want.
 - **Get the server's version** replaces the device's own changes and removes files only the device
   has. Stellwerk first puts a copy of each changed or added file into `.stversions` inside the folder
-  on the device (`name~YYYYMMDD-HHMMSS.ext`, time in UTC).
+  on the device (`name~YYYYMMDD-HHMMSS.ext`, time in UTC). If a changed file cannot be copied,
+  nothing is replaced and an error names it.
 
 ## Conflicts { #conflicts }
 
@@ -439,8 +440,10 @@ version of each, both, the current or the other version. It asks first. A file t
 meanwhile comes back with the newer version; with the current version its conflict stays open.
 
 The change happens on the server and is synced from there to every device. A discarded
-side can be restored in the **Versions** tab. If the folder keeps no versions, it stays in the
-directory `.stversions` on the server, as the text under the conflict says.
+side can be restored in the **Versions** tab until the maximum age set under **Versions on the
+server**, even where other versions of the file are thinned out; the same goes for a file you
+replaced by restoring an older version. If the folder keeps no versions, it stays in the directory
+`.stversions` on the server, as the text under the conflict says.
 
 ## API tokens { #api-tokens }
 

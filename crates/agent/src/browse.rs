@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use stellwerk_engine::home::expand_tilde;
 use stellwerk_protocol::messages::{Directory, Entry};
 
 /// The directory at `requested` (absolute, `~/…`, or empty for `home`) and its visible
@@ -35,14 +36,10 @@ pub fn list(requested: &str, home: Option<&Path>) -> Result<Directory, String> {
 /// The path to list: `requested` with `~` expanded, the home directory when empty.
 pub(crate) fn resolve(requested: &str, home: Option<&Path>) -> Result<PathBuf, String> {
     let requested = requested.trim();
-    let tilde = requested
-        .strip_prefix('~')
-        .filter(|rest| rest.is_empty() || rest.starts_with(['/', '\\']));
-    let path = match (requested, tilde, home) {
-        ("", _, Some(home)) => home.to_path_buf(),
-        ("", _, None) => PathBuf::from(roots().swap_remove(0)),
-        (_, Some(rest), Some(home)) => home.join(rest.trim_start_matches(['/', '\\'])),
-        _ => PathBuf::from(requested),
+    let path = match (requested, home) {
+        ("", Some(home)) => home.to_path_buf(),
+        ("", None) => PathBuf::from(roots().swap_remove(0)),
+        _ => expand_tilde(requested, home).unwrap_or_else(|| PathBuf::from(requested)),
     };
     if path.is_absolute() {
         Ok(path)

@@ -3,7 +3,7 @@
 //! `conflictName`: `time.Now().Format`; lib/versioner/util.go: `ParseInLocation(…,
 //! time.Local)`), so every function here takes that machine's [`Offset`].
 
-use super::{split_ext, split_path};
+use super::split_path;
 
 /// The offset of local time from UTC in seconds (east positive) at an instant given in seconds
 /// since the epoch; passed in, so the functions stay pure and the zone comes from the caller.
@@ -35,7 +35,8 @@ fn civil_seconds(tag: &str) -> Option<i64> {
             .all(|c| c.is_ascii_digit())
             .then(|| s.parse::<i64>().ok())?
     };
-    if tag.len() != 15 || tag.as_bytes()[8] != b'-' {
+    // Ohne ASCII träfen die Schnitte unten mitten in ein Zeichen.
+    if !tag.is_ascii() || tag.len() != 15 || tag.as_bytes()[8] != b'-' {
         return None;
     }
     let (year, month, day) = (
@@ -72,23 +73,28 @@ pub fn format_tag(seconds: i64, offset: &Offset) -> String {
     )
 }
 
-/// `dir/name.ext` → `dir/name~tag.ext`, as Syncthing tags versions.
+/// `name.ext` → (`name`, `.ext`) nach Gos `filepath.Ext`: Auch ein führender Punkt beginnt die
+/// Endung, `.env` ist nur Endung.
+pub(super) fn go_ext(file: &str) -> (&str, &str) {
+    file.split_at(file.rfind('.').unwrap_or(file.len()))
+}
+
+/// `dir/name.ext` → `dir/name~tag.ext`, as Syncthing tags versions (lib/versioner/util.go,
+/// `TagFilename`); it finds a version to restore only under this name.
 pub fn tag_filename(path: &str, tag: &str) -> String {
     let (dir, file) = split_path(path);
-    let (stem, ext) = split_ext(file);
+    let (stem, ext) = go_ext(file);
     format!("{dir}{stem}~{tag}{ext}")
 }
 
-/// The file of a version in `.stversions`, relative to it, from the path and the time Syncthing
-/// lists the version with. That time is the tag read in the hub's local time and printed in it
-/// (lib/versioner/util.go, `ParseInLocation(…, time.Local)`), so its clock reading is the tag;
-/// the name follows Go's `filepath.Ext`, where a leading dot starts the extension
-/// (lib/versioner/util.go, `TagFilename`). `None` for a time that is not such a reading.
-pub fn version_file(path: &str, version_time: &str) -> Option<String> {
+/// The tag of a version from the time Syncthing lists it with. That time is the tag read in the
+/// hub's local time and printed in it (lib/versioner/util.go, `ParseInLocation(…, time.Local)`),
+/// so its clock reading is the tag. `None` for a time that is not such a reading.
+pub(super) fn version_tag(version_time: &str) -> Option<String> {
     let clock = version_time.get(..19)?;
     let bytes = clock.as_bytes();
     let separators = [(4, b'-'), (7, b'-'), (10, b'T'), (13, b':'), (16, b':')];
-    if !separators.iter().all(|&(at, sep)| bytes[at] == sep) {
+    if !clock.is_ascii() || !separators.iter().all(|&(at, sep)| bytes[at] == sep) {
         return None;
     }
     let tag = format!(
@@ -100,11 +106,13 @@ pub fn version_file(path: &str, version_time: &str) -> Option<String> {
         &clock[14..16],
         &clock[17..19]
     );
-    civil_seconds(&tag)?;
-    let (dir, file) = split_path(path);
-    let ext = file.rfind('.').map_or("", |dot| &file[dot..]);
-    let stem = &file[..file.len() - ext.len()];
-    Some(format!("{dir}{stem}~{tag}{ext}"))
+    civil_seconds(&tag).map(|_| tag)
+}
+
+/// The file of a version in `.stversions`, relative to it, from the path and the time Syncthing
+/// lists the version with.
+pub fn version_file(path: &str, version_time: &str) -> Option<String> {
+    version_tag(version_time).map(|tag| tag_filename(path, &tag))
 }
 
 // Howard Hinnant's algorithms for the proleptic Gregorian calendar.
@@ -147,8 +155,18 @@ mod tests {
         );
         assert_eq!(
             tag_filename(".bashrc", "20261012-103112"),
-            ".bashrc~20261012-103112"
+            "~20261012-103112.bashrc",
+            "Go's filepath.Ext: a leading dot starts the extension"
         );
+    }
+
+    /// Ein Gerät kann jeden Dateinamen synchronisieren; hier läge ein Schnitt mitten im Zeichen.
+    #[test]
+    fn a_tag_with_other_characters_than_ascii_is_no_time() {
+        for tag in ["123é567-103112", "2026122é-10311", "20261221-1é311"] {
+            assert_eq!(parse_tag(tag, &utc), None, "{tag}");
+        }
+        assert_eq!(version_file("a.txt", "202é-12-13T21:40:05"), None);
     }
 
     #[test]

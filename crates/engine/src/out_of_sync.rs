@@ -9,33 +9,33 @@
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use reqwest::StatusCode;
 use serde::Deserialize;
-use stellwerk_protocol::out_of_sync::{
-    ConflictCopy, FailedItem, FileFacts, FileItem, FolderFiles, Reverted,
-};
+use stellwerk_protocol::out_of_sync::{ConflictCopy, FailedItem, FileFacts, FileItem, FolderFiles};
 
 use crate::client::Client;
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::files;
+
+mod revert;
+pub use revert::revert;
 
 /// `FlagLocalReceiveOnly` (lib/protocol/bep_fileinfo.go): changed here in a folder that only
 /// receives.
 const FLAG_LOCAL_RECEIVE_ONLY: u32 = 1 << 3;
-
-/// How many local changes a revert asks for at once; Syncthing's own page size without
-/// `perpage` (lib/api/api.go, `getPagingParams`). Revert takes every one of them, so all pages
-/// are read.
-const REVERT_PAGE: u32 = 1 << 16;
 
 /// How many files are looked up one by one at most: local changes and what only the hub
 /// counts; the need list brings everything else along.
 const MAX_LOOKUPS: usize = 500;
 
 /// One file as Syncthing's REST API shows it, the part that is used.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct FileInfo {
     pub name: String,
+    /// `FILE_INFO_TYPE_FILE`, `…_DIRECTORY` oder `…_SYMLINK` (lib/protocol/bep_fileinfo.go).
+    #[serde(rename = "type")]
+    pub kind: String,
     pub size: u64,
     pub deleted: bool,
     pub ignored: bool,
@@ -236,6 +236,20 @@ pub async fn collect(
     hub: &[String],
     limit: u32,
 ) -> Result<FolderFiles> {
+    // The time in a copy's name is only parsed here, not reported, so UTC is good enough.
+    let find = |root: &Path| files::scan_conflicts(root, &files::utc);
+    collect_with(client, folder, root, hub, limit, find).await
+}
+
+/// [`collect`] mit der Suche nach Konfliktkopien als Funktion.
+async fn collect_with(
+    client: &Client,
+    folder: &str,
+    root: &Path,
+    hub: &[String],
+    limit: u32,
+    find: impl Fn(&Path) -> Vec<files::Conflict> + Send + 'static,
+) -> Result<FolderFiles> {
     let need = client.need(folder, limit).await?;
     let changed = client.local_changed(folder, limit).await?;
     let errors = client.folder_errors(folder, limit).await?;
@@ -252,17 +266,25 @@ pub async fn collect(
         } else if lookups < MAX_LOOKUPS {
             // One question to Syncthing each; the mass of a large transfer needs none.
             lookups += 1;
-            let reply = client.file(folder, &path).await?;
-            items.push(file_item(path, &listed, &reply));
+            match client.file(folder, &path).await {
+                Ok(reply) => items.push(file_item(path, &listed, &reply)),
+                // Steht noch nicht im Index hier; der Hub kennt die Datei und nennt seine Fassung
+                // selbst.
+                Err(Error::Api { status, .. }) if status == StatusCode::NOT_FOUND => {}
+                Err(err) => return Err(err),
+            }
         } else {
             skipped = true;
         }
     }
-    // The time in a copy's name is only parsed here, not reported, so UTC is good enough.
     let root = root.to_path_buf();
-    let conflicts = tokio::task::spawn_blocking(move || files::scan_conflicts(&root, &files::utc))
+    let conflicts = tokio::task::spawn_blocking(move || find(&root))
         .await
-        .unwrap_or_default();
+        .unwrap_or_else(|err| {
+            tracing::warn!(%err, folder, "could not search for conflict copies");
+            skipped = true;
+            Vec::new()
+        });
     Ok(FolderFiles {
         files: items
             .into_iter()
@@ -281,56 +303,6 @@ pub async fn collect(
             .collect(),
         truncated: truncated || skipped || conflicts.len() > max,
         conflicts: conflicts.into_iter().take(max).map(conflict_copy).collect(),
-    })
-}
-
-/// Every local change of `folder`, page by page: Syncthing's revert takes all of them
-/// (lib/model/folder_recvonly.go, `revert`), not only the first page.
-async fn all_local_changes(client: &Client, folder: &str) -> Result<Vec<FileInfo>> {
-    let mut all = Vec::new();
-    for page in 1.. {
-        let files = client.local_changed_page(folder, page, REVERT_PAGE).await?;
-        let last = files.len() < REVERT_PAGE as usize;
-        all.extend(files);
-        if last {
-            break;
-        }
-    }
-    Ok(all)
-}
-
-/// Gives up the local changes of `folder` at `root`, a folder that only receives. A device
-/// has no versioning (Stellwerk keeps versions on the hub), and without it Syncthing deletes
-/// what it replaces (lib/model/folder_sendrecv.go, `deleteItemOnDisk`); so every changed or
-/// added file is first linked, or copied, into `.stversions` under Syncthing's name for a
-/// version. Revert then resets their versions, removes what only this device has and fetches
-/// the rest anew (lib/model/folder_recvonly.go, `revert`).
-pub async fn revert(
-    client: &Client,
-    folder: &str,
-    root: &Path,
-    now: i64,
-    offset: impl Fn(i64) -> i64 + Send + 'static,
-) -> Result<Reverted> {
-    let changed = all_local_changes(client, folder).await?;
-    let names: Vec<String> = changed
-        .into_iter()
-        .filter(|f| !f.deleted)
-        .map(|f| f.name)
-        .collect();
-    let root_dir = root.to_path_buf();
-    let backups = tokio::task::spawn_blocking(move || {
-        names
-            .iter()
-            .filter(|name| files::regular_file(&root_dir.join(name)).is_some())
-            .map(|name| files::keep_copy(&root_dir, name, now, &offset))
-            .collect::<Result<Vec<_>>>()
-    })
-    .await
-    .map_err(|err| crate::Error::Archive(err.to_string()))??;
-    client.revert(folder).await?;
-    Ok(Reverted {
-        backups: backups.iter().map(|b| slashes(b)).collect(),
     })
 }
 

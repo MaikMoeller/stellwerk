@@ -13,6 +13,7 @@ pub mod desired;
 pub mod discovery;
 pub mod disk;
 pub mod files;
+pub mod folder_locks;
 pub mod headers;
 pub mod healthcheck;
 pub mod hub;

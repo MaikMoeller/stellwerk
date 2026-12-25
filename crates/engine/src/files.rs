@@ -10,7 +10,12 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use crate::error::{Error, Result, io_at};
 
 mod tag;
+mod versions;
 pub use tag::{Offset, format_tag, parse_tag, tag_filename, utc, version_file};
+pub use versions::{
+    HALF_DONE, archive, archiving_replaces, keep_copy, keep_discarded, kept_original,
+    prepare_restore, stored_version,
+};
 
 const CONFLICT_MARK: &str = ".sync-conflict-";
 pub const VERSIONS_DIR: &str = ".stversions";
@@ -91,7 +96,8 @@ fn split_path(path: &str) -> (&str, &str) {
     }
 }
 
-/// `name.ext` → (`name`, `.ext`); a leading dot is not an extension.
+/// `name.ext` → (`name`, `.ext`) for a name people read; a leading dot is not an extension.
+/// Syncthing's names follow [`tag::go_ext`].
 fn split_ext(file: &str) -> (&str, &str) {
     match file.rfind('.') {
         Some(dot) if dot > 0 => (&file[..dot], &file[dot..]),
@@ -224,46 +230,10 @@ fn slashes(path: &Path) -> String {
         .join("/")
 }
 
-/// Moves a file into `.stversions` under Syncthing's name for a version made now. When a
-/// version with that second exists (two resolves in one second), the next free second is
-/// taken: `rename` would replace it.
-pub fn archive(root: &Path, path: &str, now: i64, offset: &Offset) -> Result<String> {
-    let source = root.join(safe_relative(path)?);
-    let (target, archived) = version_target(root, path, now, offset)?;
-    std::fs::rename(&source, &target).map_err(io_at(&source))?;
-    Ok(archived)
-}
-
-/// Puts a copy of a file into `.stversions` like [`archive`], and leaves the file where it is:
-/// a hard link, which costs no space and keeps the content when Syncthing replaces the file;
-/// a copy where the file system has no links.
-pub fn keep_copy(root: &Path, path: &str, now: i64, offset: &Offset) -> Result<String> {
-    let source = root.join(safe_relative(path)?);
-    let (target, archived) = version_target(root, path, now, offset)?;
-    if std::fs::hard_link(&source, &target).is_err() {
-        std::fs::copy(&source, &target).map_err(io_at(&source))?;
-    }
-    Ok(archived)
-}
-
-/// Where a version of `path` made at `now` goes, its directory created: the absolute path
-/// and the one relative to the folder.
-fn version_target(root: &Path, path: &str, now: i64, offset: &Offset) -> Result<(PathBuf, String)> {
-    let versions = root.join(VERSIONS_DIR);
-    let tagged = (now..)
-        .map(|at| tag_filename(path, &format_tag(at, offset)))
-        .find(|tagged| !taken(&versions.join(tagged)))
-        .expect("some second is free");
-    let target = versions.join(&tagged);
-    if let Some(parent) = target.parent() {
-        std::fs::create_dir_all(parent).map_err(io_at(parent))?;
-    }
-    Ok((target, format!("{VERSIONS_DIR}/{tagged}")))
-}
-
 /// Resolves a conflict copy in place; Syncthing then sends the result to every device.
 /// `label` names the copy for [`Keep::Both`] (usually the device it came from). Returns the paths
-/// in the folder that changed, for a rescan.
+/// in the folder that changed, for a rescan. `thinned`: Syncthing dünnt die Versionen des Ordners
+/// aus, die ersetzte Fassung braucht also mehr als ihren Platz unter ihnen ([`keep_discarded`]).
 pub fn resolve(
     root: &Path,
     copy: &str,
@@ -271,6 +241,7 @@ pub fn resolve(
     label: &str,
     now: i64,
     offset: &Offset,
+    thinned: bool,
 ) -> Result<Vec<String>> {
     let (original, _, _) = conflict_original(copy, offset)
         .ok_or_else(|| Error::Archive(format!("not a conflict copy: {copy}")))?;
@@ -285,7 +256,14 @@ pub fn resolve(
         .ok_or_else(|| Error::Archive(format!("conflict copy is gone or not a file: {copy}")))?;
     let original_path = root.join(safe_relative(&original)?);
     let current = regular_file(&original_path);
-    if keep == Keep::Newer && current.is_none() && taken(&original_path) {
+    let in_the_way = match keep {
+        Keep::Newer => current.is_none() && taken(&original_path),
+        // Ein Link darf in die Versionen, ein Verzeichnis nie: Syncthing trüge das Löschen von
+        // allem darin zu jedem Gerät.
+        Keep::Copy => std::fs::symlink_metadata(&original_path).is_ok_and(|m| m.is_dir()),
+        Keep::Original | Keep::Both => false,
+    };
+    if in_the_way {
         return Err(Error::Archive(format!(
             "there is something else than a file under this name: {original}"
         )));
@@ -308,6 +286,9 @@ pub fn resolve(
         }
         Keep::Copy => {
             if taken(&original_path) {
+                if thinned {
+                    keep_discarded(root, &original, now, offset)?;
+                }
                 archive(root, &original, now, offset)?;
             }
             Some(original)

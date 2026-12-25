@@ -102,7 +102,7 @@ fn symbolic_links_are_not_followed() {
         (found[0].path.as_str(), found[0].original_size),
         (copy.as_str(), None)
     );
-    assert!(resolve(dir.path(), planted, Keep::Copy, "x", 0, &utc).is_err());
+    assert!(resolve(dir.path(), planted, Keep::Copy, "x", 0, &utc, true).is_err());
     assert!(dir.path().join(planted).is_symlink());
 }
 
@@ -129,7 +129,7 @@ fn a_directory_is_searched_whatever_its_name_and_a_linked_one_never() {
 #[test]
 fn keeping_the_original_archives_the_copy() {
     let (dir, copy) = folder_with_conflict();
-    let changed = resolve(dir.path(), &copy, Keep::Original, "laptop", 0, &utc).unwrap();
+    let changed = resolve(dir.path(), &copy, Keep::Original, "laptop", 0, &utc, true).unwrap();
     assert_eq!(changed, [copy.as_str()]);
     assert_eq!(
         std::fs::read_to_string(dir.path().join("src/config.ts")).unwrap(),
@@ -146,7 +146,7 @@ fn keeping_the_original_archives_the_copy() {
 #[test]
 fn keeping_the_copy_archives_the_original() {
     let (dir, copy) = folder_with_conflict();
-    let changed = resolve(dir.path(), &copy, Keep::Copy, "laptop", 0, &utc).unwrap();
+    let changed = resolve(dir.path(), &copy, Keep::Copy, "laptop", 0, &utc, true).unwrap();
     assert_eq!(changed, [copy.as_str(), "src/config.ts"]);
     assert_eq!(
         std::fs::read_to_string(dir.path().join("src/config.ts")).unwrap(),
@@ -157,7 +157,7 @@ fn keeping_the_copy_archives_the_original() {
 
     let second = "src/config.sync-conflict-20261012-103113-HIJKLMN.ts";
     std::fs::write(dir.path().join(second), "third").unwrap();
-    resolve(dir.path(), second, Keep::Copy, "laptop", 0, &utc).unwrap();
+    resolve(dir.path(), second, Keep::Copy, "laptop", 0, &utc, true).unwrap();
     let versions = dir.path().join(".stversions/src");
     let read = |name: &str| std::fs::read_to_string(versions.join(name)).unwrap();
     assert_eq!(read("config~19700101-000000.ts"), "mine", "not overwritten");
@@ -178,7 +178,7 @@ fn keeping_the_newer_looks_at_the_files_as_they_are_now() {
     changed_at(&original, 20);
     changed_at(&dir.path().join(&copy), 10);
     changed_at(&dir.path().join(other), 30);
-    let newer = |copy: &str| resolve(dir.path(), copy, Keep::Newer, "x", 0, &utc);
+    let newer = |copy: &str| resolve(dir.path(), copy, Keep::Newer, "x", 0, &utc, true);
 
     newer(other).unwrap();
     assert_eq!(std::fs::read_to_string(&original).unwrap(), "newest");
@@ -192,14 +192,14 @@ fn the_newer_is_the_copy_when_the_original_is_gone() {
     let (dir, copy) = folder_with_conflict();
     let original = dir.path().join("src/config.ts");
     std::fs::remove_file(&original).unwrap();
-    resolve(dir.path(), &copy, Keep::Newer, "x", 0, &utc).unwrap();
+    resolve(dir.path(), &copy, Keep::Newer, "x", 0, &utc, true).unwrap();
     assert_eq!(std::fs::read_to_string(&original).unwrap(), "theirs");
 }
 
 #[test]
 fn keeping_both_names_the_copy_after_its_device() {
     let (dir, copy) = folder_with_conflict();
-    let changed = resolve(dir.path(), &copy, Keep::Both, "büro pc", 0, &utc).unwrap();
+    let changed = resolve(dir.path(), &copy, Keep::Both, "büro pc", 0, &utc, true).unwrap();
     assert_eq!(changed, [copy.as_str(), "src/config.büro-pc.ts"]);
     assert_eq!(
         std::fs::read_to_string(dir.path().join("src/config.ts")).unwrap(),
@@ -208,7 +208,7 @@ fn keeping_both_names_the_copy_after_its_device() {
     let renamed = dir.path().join("src/config.büro-pc.ts");
     assert_eq!(std::fs::read_to_string(renamed).unwrap(), "theirs");
     assert!(
-        resolve(dir.path(), &copy, Keep::Both, "x", 0, &utc).is_err(),
+        resolve(dir.path(), &copy, Keep::Both, "x", 0, &utc, true).is_err(),
         "already resolved"
     );
 }
@@ -282,7 +282,7 @@ fn resolving_does_not_lead_through_a_linked_directory() {
     std::os::unix::fs::symlink(outside.path(), root.path().join("link")).unwrap();
 
     let linked = format!("link/{copy}");
-    assert!(resolve(root.path(), &linked, Keep::Copy, "laptop", 0, &utc).is_err());
+    assert!(resolve(root.path(), &linked, Keep::Copy, "laptop", 0, &utc, true).is_err());
     let read = |name: &str| std::fs::read_to_string(outside.path().join(name)).unwrap();
     assert_eq!(
         (read("config.ts"), read(copy)),
@@ -302,7 +302,7 @@ fn the_newer_does_not_replace_a_directory_of_that_name() {
     std::fs::remove_file(&original).unwrap();
     std::fs::create_dir(&original).unwrap();
     std::fs::write(original.join("inside.txt"), "new").unwrap();
-    assert!(resolve(dir.path(), &copy, Keep::Newer, "x", 0, &utc).is_err());
+    assert!(resolve(dir.path(), &copy, Keep::Newer, "x", 0, &utc, true).is_err());
     assert!(original.join("inside.txt").exists());
     assert!(dir.path().join(&copy).exists());
 }
@@ -314,10 +314,24 @@ fn a_link_that_points_nowhere_is_not_lost() {
     let original = dir.path().join("src/config.ts");
     std::fs::remove_file(&original).unwrap();
     std::os::unix::fs::symlink("not-here", &original).unwrap();
-    assert!(resolve(dir.path(), &copy, Keep::Newer, "x", 0, &utc).is_err());
+    assert!(resolve(dir.path(), &copy, Keep::Newer, "x", 0, &utc, true).is_err());
     assert!(std::fs::read_link(&original).is_ok());
 
-    resolve(dir.path(), &copy, Keep::Copy, "x", 0, &utc).unwrap();
+    resolve(dir.path(), &copy, Keep::Copy, "x", 0, &utc, true).unwrap();
     let archived = dir.path().join(".stversions/src/config~19700101-000000.ts");
     assert!(std::fs::read_link(archived).is_ok());
+}
+
+/// „Diese Fassung behalten“ für eine Kopie, deren Original inzwischen ein Verzeichnis ist: Es
+/// wegzuräumen hieße, alles darin auf jedem Gerät zu löschen.
+#[test]
+fn keeping_the_copy_does_not_put_a_directory_away() {
+    let (dir, copy) = folder_with_conflict();
+    let original = dir.path().join("src/config.ts");
+    std::fs::remove_file(&original).unwrap();
+    std::fs::create_dir(&original).unwrap();
+    std::fs::write(original.join("inside.txt"), "new").unwrap();
+    assert!(resolve(dir.path(), &copy, Keep::Copy, "x", 0, &utc, true).is_err());
+    assert!(original.join("inside.txt").exists());
+    assert!(dir.path().join(&copy).exists());
 }
