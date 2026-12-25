@@ -5,6 +5,7 @@ use std::time::Duration;
 use clap::{Parser, Subcommand};
 use stellwerk_engine::process::shutdown_signal;
 use stellwerk_zentrale::auth::hash_password;
+use stellwerk_zentrale::backup::backup;
 use stellwerk_zentrale::discovery::announce;
 use stellwerk_zentrale::healthcheck;
 use stellwerk_zentrale::password_prompt::read_password;
@@ -30,6 +31,12 @@ enum Command {
     /// Set the admin password: asked twice without echo at a terminal, otherwise one line from
     /// standard input; logs out every session.
     SetPassword,
+    /// Back up the database and the hub's identity into a new directory, also while the server
+    /// runs. The files of the folders are not in it. Holds a private key: keep it safe.
+    Backup {
+        /// The directory to create, e.g. /tmp/stellwerk-backup; it must not exist yet
+        target: PathBuf,
+    },
     /// Exit 0 if the server at --listen is healthy (`/api/health`); for `HEALTHCHECK` in the
     /// image.
     Healthcheck,
@@ -98,6 +105,11 @@ async fn main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     match cli.command {
         Some(Command::SetPassword) => set_password(&cli.data_dir).await,
+        Some(Command::Backup { target }) => {
+            backup(&cli.data_dir, &target).await?;
+            eprintln!("Backup written to {}.", target.display());
+            Ok(())
+        }
         Some(Command::Healthcheck) => healthcheck::check(healthcheck::target(cli.serve.listen)),
         Some(Command::FetchSyncthing { dir }) => fetch_syncthing(&dir).await,
         None => serve(cli.data_dir, cli.serve).await,
@@ -163,7 +175,11 @@ async fn serve(data_dir: PathBuf, serve: Serve) -> anyhow::Result<()> {
             tracing::info!("shutting down");
             running.stop().await
         }
-        Some(how) => anyhow::bail!("the hub Syncthing exited ({how})"),
+        Some(how) => {
+            // Das Syncthing ist schon weg; hier geht es um die Datenbank.
+            let _ = running.stop().await;
+            anyhow::bail!("the hub Syncthing exited ({how})")
+        }
     }
 }
 
@@ -186,7 +202,9 @@ async fn set_password(data_dir: &std::path::Path) -> anyhow::Result<()> {
     let hash = hash_password(&password)?;
     std::fs::create_dir_all(data_dir)?;
     let store = Store::open(&data_dir.join("stellwerk.db")).await?;
-    store.set_admin_password_hash(&hash).await?;
+    let set = store.set_admin_password_hash(&hash).await;
+    store.close().await;
+    set?;
     eprintln!("Password set.");
     Ok(())
 }

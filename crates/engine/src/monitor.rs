@@ -69,6 +69,9 @@ pub struct FolderSummary {
     pub receive_only_changed_deletes: u64,
     pub local_total_items: u64,
     pub global_total_items: u64,
+    /// The number of the last local change in the index; 0 for a folder Syncthing has not
+    /// scanned a file of yet.
+    pub sequence: u64,
 }
 
 /// `GET /rest/db/completion` (lib/model/model.go, `FolderCompletion.Map`).

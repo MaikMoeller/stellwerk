@@ -52,6 +52,7 @@ services:
   stellwerk:
     image: tristanteu/stellwerk:latest
     restart: unless-stopped
+    stop_grace_period: 30s      # time to close the database and the hub cleanly
     ports:
       - "127.0.0.1:8080:8080"   # web UI and agents, only for the TLS proxy on this host
       - "22001:22001"           # the hub's sync port, reachable from the devices
@@ -76,6 +77,9 @@ instead: `docker compose exec -T stellwerk stellwerk set-password <<< 'a long pa
 the container's, so always set the address. If you map the hub to a different port on the
 outside, that port goes in the address.
 
+If you use a host directory instead of the volume, it must belong to the container's user:
+`sudo chown 65532:65532 /srv/stellwerk`.
+
 ### Podman Quadlet { #podman-quadlet }
 
 `/etc/containers/systemd/stellwerk.container`:
@@ -92,6 +96,7 @@ Environment=STELLWERK_HUB_ADDRESS=tcp://sync.example.org:22001
 Environment=STELLWERK_PUBLIC_URL=https://sync.example.org
 Volume=stellwerk.volume:/data
 AutoUpdate=registry
+StopTimeout=30
 HealthCmd=["/usr/local/bin/stellwerk", "healthcheck"]
 HealthStartPeriod=31m
 
@@ -132,7 +137,15 @@ stellwerk --data-dir /srv/stellwerk \
   --public-url https://sync.example.org
 ```
 
-As a systemd service, `/etc/systemd/system/stellwerk.service`:
+As a systemd service it gets its own user, which must own the data directory. So create the user first
+and set the password as that user (as root):
+
+```bash
+useradd --system --home /srv/stellwerk --create-home stellwerk
+sudo -u stellwerk stellwerk --data-dir /srv/stellwerk set-password
+```
+
+`/etc/systemd/system/stellwerk.service`:
 
 ```ini
 [Unit]
@@ -154,7 +167,6 @@ WantedBy=multi-user.target
 ```
 
 ```bash
-useradd --system --home /srv/stellwerk --create-home stellwerk
 systemctl enable --now stellwerk
 ```
 
@@ -384,9 +396,15 @@ the binary, run `service install` again from the new location.
 
 ## Updating { #updating }
 
-**Server.** Pull the new image and recreate the container (`docker compose pull && docker
-compose up -d`, or `podman auto-update`). The database is migrated on start. The agents
-reconnect on their own within 30 seconds.
+**Server.** Make a [backup](#sichern-und-wiederherstellen), then pull the new image and recreate the
+container (`docker compose pull && docker compose up -d`, or `podman auto-update`). The database is
+migrated on start; before that the server copies it to `stellwerk.db.schema-<number>` next to it. The
+agents reconnect on their own within 30 seconds. To decide yourself when a new version with new
+features arrives, use the tag of a minor version, e.g. `tristanteu/stellwerk:0.6`, instead of `latest`.
+
+Up to v0.5.0, `--hub-listen` (`STELLWERK_HUB_LISTEN`) only counted on the very first start. Now it
+counts on every start and replaces a port you set by hand in `hub/config.xml`; the log warns when that
+happens. If you did that, set the option to your port before updating.
 
 **Agents.** **Devices** shows “Update available” next to an agent that is older than the server,
 with a button that updates it: the agent downloads the server's version from the GitHub release,
@@ -439,35 +457,133 @@ with the server. The device list shows each agent's version.
 **Syncthing.** Every Stellwerk version pins one Syncthing version with its checksums. It is
 updated together with Stellwerk, never on its own; Syncthing's own auto-upgrade is off.
 
+### Going back { #going-back }
+
+A version that has migrated the database leaves it in a form older versions refuse to open: they stop
+with `the database was last used by a newer Stellwerk`. To go back anyway, use the copy from before
+the migration. What you changed in Stellwerk since then is lost; the synced files are not affected.
+
+1. Stop the server.
+2. Empty `hub/` except for `cert.pem` and `key.pem`, also if the older version starts without that
+   message. It may ship an older Syncthing, which would run on the newer one's index without noticing
+   that it doesn't fit. The hub rebuilds the rest. First make sure that **every** drive for the hub's
+   folders is mounted. With Docker Compose:
+
+    ```bash
+    docker compose stop stellwerk
+    docker run --rm -v stellwerk_stellwerk:/data alpine sh -c '
+      test -f /data/hub/cert.pem && test -f /data/hub/key.pem &&
+      find /data/hub -mindepth 1 -maxdepth 1 ! -name cert.pem ! -name key.pem -exec rm -rf {} +'
+    ```
+
+3. If the older version stops with that message, put the copy in place of the database. The message
+   names the copy that fits. v0.5.0 only says `migration … was previously applied but is missing`; its
+   copy is `stellwerk.db.schema-6`.
+
+    ```bash
+    docker compose stop stellwerk
+    docker run --rm -v stellwerk_stellwerk:/data alpine sh -c '
+      cd /data && test -f stellwerk.db.schema-6 &&
+      cp stellwerk.db.schema-6 stellwerk.db.new && chown 65532:65532 stellwerk.db.new &&
+      rm -f stellwerk.db-wal stellwerk.db-shm && mv stellwerk.db.new stellwerk.db'
+    ```
+
+4. Enter the older version as the image's tag, e.g. `tristanteu/stellwerk:0.6.1`, and start it.
+
+Agents don't go back by themselves. You can delete the copies once you no longer need them.
+
 ## Backup and restore { #sichern-und-wiederherstellen }
 
 Everything the server knows is in its data directory (`/data` in the container):
 
 | Path | Contains | Back up |
 |---|---|---|
-| `stellwerk.db` | devices, folders, shares, sessions, activity (SQLite) | **yes**: the configuration |
-| `hub/` | the hub Syncthing's identity (`cert.pem`, `key.pem`), configuration and index | **yes**: the identity; the index is rebuilt if it's missing |
-| `folders/` | the hub's copy of every folder, with `.stversions` | as your data requires; the devices have the current files, only the server has the versions |
+| `stellwerk.db` | devices, folders, shares, sessions, activity (SQLite) | **yes**, with `stellwerk backup` |
+| `hub/cert.pem`, `hub/key.pem` | the hub Syncthing's identity | **yes**, with `stellwerk backup` |
+| the rest of `hub/` | the hub's configuration and index | **no, never**: both are rebuilt, and an old index can make the hub delete files on the devices or withhold changes |
+| `folders/` | the hub's copy of every folder, with `.stversions` | only the old versions in `.stversions`, if you need them; the devices have the current files |
 | `syncthing-bin/` | the downloaded Syncthing | no |
 
-The simplest consistent backup is with the server stopped:
+`stellwerk backup <directory>` writes the first two into a new directory, also while the server runs:
+
+=== "Docker Compose"
+
+    ```bash
+    name=stellwerk-$(date +%F-%H%M)
+    docker compose exec -T stellwerk stellwerk backup /tmp/$name
+    docker compose cp stellwerk:/tmp/$name .
+    ```
+
+    The copy in the container's `/tmp` goes away when the container is recreated.
+
+=== "Podman Quadlet"
+
+    ```bash
+    name=stellwerk-$(date +%F-%H%M)
+    podman exec systemd-stellwerk stellwerk backup /tmp/$name
+    podman cp systemd-stellwerk:/tmp/$name .
+    ```
+
+=== "Binary"
+
+    ```bash
+    sudo -u stellwerk stellwerk --data-dir /srv/stellwerk backup /srv/stellwerk/backup-$(date +%F-%H%M)
+    ```
+
+The directory contains the hub's private key and the hashes of the password and tokens. Only its owner
+can read it; keep it that way where you store it. An existing directory is never overwritten.
+
+The current files are not in the backup: the hub fetches them from the devices. Only the server has the
+old versions. To keep them as well, back up the `.stversions` directories, also while the server runs:
 
 ```bash
-docker compose stop stellwerk
-docker run --rm -v stellwerk_stellwerk:/data -v "$PWD":/backup alpine \
-  tar czf /backup/stellwerk-$(date +%F).tgz -C /data stellwerk.db hub
-docker compose start stellwerk
+docker run --rm -v stellwerk_stellwerk:/data:ro -v "$PWD":/backup debian:stable-slim \
+  sh -c 'cd /data && tar czf /backup/stellwerk-versions.tgz folders/*/.stversions'
 ```
 
-While it runs, `sqlite3 /data/stellwerk.db ".backup /backup/stellwerk.db"` takes a consistent
-copy of the database.
+**If you have a copy of the whole data directory**, made while the server was stopped, or a backup made as
+this page described up to v0.5.0, take only the parts from it that the commands above back up:
+`stellwerk.db` (with `stellwerk.db-wal`, if it is there), `hub/cert.pem` and `hub/key.pem`, and the
+`.stversions` directories in `folders/`. Never put back the old index (the rest of `hub/`) or the old
+files, not even together: devices that are switched off at that moment could miss later changes for good.
 
-**Restore**: put the files back into an empty data directory before the first start. If the
-hub's identity is missing, the hub gets a new device ID; the server passes it to every agent with
-the next desired state, so the devices follow without pairing again, and the hub fetches the
-folders back from them.
+### Restore { #restore }
 
-**Moving to another server**: back up, restore on the new one, point the DNS name at it. If the
+Put the backup into an **empty** data directory before the first start,
+owned by the user the server runs as (UID 65532 in the container). With Docker Compose:
+
+```bash
+docker compose create stellwerk     # creates the empty volume
+docker run --rm -v stellwerk_stellwerk:/data -v "$PWD/stellwerk-2027-01-31-0400":/backup:ro alpine \
+  sh -c 'test -z "$(ls -A /data)" && cp -a /backup/. /data/ && chown -R 65532:65532 /data'
+docker compose up -d
+```
+
+If the second command does nothing and fails, the volume isn't empty: it still holds an earlier server.
+
+The hub then fetches the files from the devices. Devices paired after the backup have to be paired
+again. If you backed up the old versions too, unpack them before the last command; they appear in the
+folders' **Versions** tab again:
+
+```bash
+docker run --rm -v stellwerk_stellwerk:/data -v "$PWD":/backup:ro debian:stable-slim \
+  sh -c 'tar xzf /backup/stellwerk-versions.tgz -C /data && chown -R 65532:65532 /data'
+```
+
+!!! danger "Never put back the old files of `folders/`"
+
+    The hub takes old files for new ones. They can then **replace newer files on the devices**, without a
+    conflict copy. The one exception is a folder whose files no device has any more; check that first,
+    also on the devices that are switched off.
+
+If the hub's identity is missing, the hub gets a new device ID. The server passes it to every agent
+with the next desired state, so those devices follow without pairing again. Android phones have no
+agent and keep the old ID: remove them in the UI and [add them again](user-guide.md#android-phone).
+
+### Moving to another server { #moving }
+
+Stop the old server for good after the backup, [restore](#restore) on the new one, and point the DNS
+name at it. Two servers with the same hub identity must not run at the same time. If the
 hub address changes, set the new `STELLWERK_HUB_ADDRESS`; the agents get it with their next
 desired state. If the web address changes, the agents keep using the old one from `agent.json`:
 pair them again, or change `server` in `agent.json` and restart the agent.

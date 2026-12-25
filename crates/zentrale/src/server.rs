@@ -17,10 +17,12 @@ use tokio::task::JoinHandle;
 use crate::app::App;
 use crate::model::Hub;
 use crate::store::Store;
-use crate::{agents, api, ca, disk, files, headers, hub, mcp, presence, web, webhook};
+use crate::{agents, api, ca, disk, files, headers, hub, hub_folders, mcp, presence, web, webhook};
 
 /// How long [`Running::stop`] waits for open HTTP requests.
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(5);
+/// How long it waits for the last queries before the database closes.
+const DATABASE_GRACE: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Clone)]
 pub struct Options {
@@ -71,29 +73,51 @@ pub async fn start(options: &Options, listener: TcpListener) -> anyhow::Result<R
     std::fs::create_dir_all(data_dir)
         .with_context(|| format!("creating {}", data_dir.display()))?;
     let store = Store::open(&data_dir.join("stellwerk.db")).await?;
+    let started = start_with(options, listener, store.clone()).await;
+    if started.is_err() {
+        store.close().await;
+    }
+    started
+}
 
+/// Startet das Hub-Syncthing auf der Adresse aus `options`, auch wenn es vorher eine andere hatte.
+async fn start_hub(options: &Options) -> anyhow::Result<(Instance, Hub)> {
+    let data_dir = &options.data_dir;
     let binary = match &options.syncthing_binary {
         Some(binary) => binary.clone(),
         None => ensure_syncthing(&data_dir.join("syncthing-bin")).await?,
     };
-    let hub = start_syncthing(&SpawnOptions {
+    let mut hub = start_syncthing(&SpawnOptions {
         binary,
         home: data_dir.join("hub"),
         listen_address: options.hub_listen.clone(),
         discovery: false,
     })
     .await?;
-    // Syncthing legt es erst mit dem ersten Ordner an; der freie Platz soll vorher schon stehen.
     let folders_dir = data_dir.join("folders");
+    if let Err(missing) = hub_folders::check(hub.client(), &folders_dir).await {
+        hub.stop().await?;
+        return Err(missing);
+    }
+    hub.listen_on(&options.hub_listen).await?;
+    // Syncthing legt es erst mit dem ersten Ordner an; der freie Platz soll vorher schon stehen.
     std::fs::create_dir_all(&folders_dir)
         .with_context(|| format!("creating {}", folders_dir.display()))?;
-    let hub_info = Hub {
+    let info = Hub {
         syncthing_id: hub.client().my_id().await?,
         address: options.hub_address.clone(),
         folders_dir: folders_dir.to_string_lossy().into_owned(),
     };
-    tracing::info!(id = %hub_info.syncthing_id, address = %hub_info.address, "hub Syncthing running");
+    tracing::info!(id = %info.syncthing_id, address = %info.address, "hub Syncthing running");
+    Ok((hub, info))
+}
 
+async fn start_with(
+    options: &Options,
+    listener: TcpListener,
+    store: Store,
+) -> anyhow::Result<Running> {
+    let (hub, hub_info) = start_hub(options).await?;
     let app = App::new(store, hub_info, hub.client().clone()).await?;
     app.set_lan_pairing(options.lan_pairing);
     if let Some(path) = &options.ca_cert {
@@ -148,8 +172,9 @@ impl Running {
             .map_or_else(|err| err.to_string(), |status| status.to_string())
     }
 
-    /// Stops serving (open requests get [`SHUTDOWN_GRACE`] to finish), then the hub Syncthing.
-    /// WebSocket sessions are no longer requests once upgraded; they end with the process.
+    /// Stops serving (open requests get [`SHUTDOWN_GRACE`] to finish), then closes the database and
+    /// stops the hub Syncthing. The database first, so it is complete even if the supervisor
+    /// loses patience. WebSocket sessions are no longer requests once upgraded; they end with the process.
     pub async fn stop(self) -> anyhow::Result<()> {
         let _ = self.shutdown.send(());
         let server = self.server.abort_handle();
@@ -161,6 +186,10 @@ impl Running {
             server.abort();
         }
         self.tasks.iter().for_each(JoinHandle::abort);
+        let closed = tokio::time::timeout(DATABASE_GRACE, self.app.store().close());
+        if closed.await.is_err() {
+            tracing::warn!("the database is still in use; its last changes stay in the -wal file");
+        }
         self.hub.stop().await?;
         Ok(())
     }

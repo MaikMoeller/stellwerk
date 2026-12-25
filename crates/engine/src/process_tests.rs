@@ -1,0 +1,105 @@
+use super::*;
+
+#[test]
+fn seed_config_listens_where_told_and_reports_nothing() {
+    let xml = seed_config("tcp://127.0.0.1:41000", false);
+    assert!(xml.contains("<listenAddress>tcp://127.0.0.1:41000</listenAddress>"));
+    assert!(xml.contains("<globalAnnounceEnabled>false</globalAnnounceEnabled>"));
+    assert!(xml.contains("<urAccepted>-1</urAccepted>"));
+    assert!(xml.contains("<autoUpgradeIntervalH>0</autoUpgradeIntervalH>"));
+}
+
+#[test]
+fn free_ports_are_never_the_standard_ones() {
+    for _ in 0..20 {
+        assert!(!STANDARD_PORTS.contains(&free_port().unwrap()));
+    }
+}
+
+#[test]
+fn the_previous_log_is_kept_once() {
+    let home = tempfile::tempdir().unwrap();
+    let write = |text: &str| std::fs::write(rotate_log(home.path()).unwrap(), text).unwrap();
+    write("first run");
+    write("crashed run");
+    write("this run");
+    let read = |name: &str| std::fs::read_to_string(home.path().join(name)).unwrap();
+    assert_eq!(read(LOG_FILE), "this run");
+    assert_eq!(read(&format!("{LOG_FILE}.1")), "crashed run");
+}
+
+#[test]
+fn api_keys_are_random() {
+    assert_ne!(random_key(), random_key());
+    assert_eq!(random_key().len(), 32);
+}
+
+/// Dauert eine Migration der Datenbank länger als 5 s, antwortet Syncthing auf jeden Pfad mit
+/// 200 und diesem Text (cmd/syncthing/main.go, `migratingAPI`); die API gibt es da noch nicht.
+#[tokio::test]
+async fn the_page_shown_during_a_migration_is_not_the_api() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        for body in [
+            "*** Database migration in progress ***\n\n",
+            r#"{"ping":"pong"}"#,
+        ] {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket.read(&mut [0; 1024]).await.unwrap();
+            let length = body.len();
+            let head =
+                format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
+            socket.write_all(head.as_bytes()).await.unwrap();
+            socket.write_all(body.as_bytes()).await.unwrap();
+        }
+    });
+    let client = Client::new(url.parse().unwrap(), "key");
+    assert!(client.ping().await.is_err(), "the page of the migration");
+    client.ping().await.unwrap();
+}
+
+/// Ein Programm, das läuft und nie eine API öffnet. Die Shell schreibt es, damit in diesem
+/// Prozess keine Datei zum Schreiben offen ist, während ein anderer Test ein Programm startet
+/// (sonst „Text file busy“).
+#[cfg(unix)]
+fn silent_syncthing(dir: &Path) -> PathBuf {
+    let binary = dir.join("syncthing");
+    let script = r#"printf '#!/bin/sh\nexec sleep 3600\n' > "$0" && chmod +x "$0""#;
+    let written = std::process::Command::new("sh")
+        .args(["-c", script])
+        .arg(&binary)
+        .status()
+        .unwrap();
+    assert!(written.success());
+    binary
+}
+
+/// Eine Migration der Datenbank läuft, bevor es die API gibt; wer Syncthing dabei beendet,
+/// macht sie rückgängig.
+#[cfg(unix)]
+#[tokio::test(start_paused = true)]
+async fn a_syncthing_that_still_runs_gets_half_an_hour() {
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let options = SpawnOptions::isolated(silent_syncthing(dir.path()), home).unwrap();
+    let starting = start(&options);
+    tokio::pin!(starting);
+    let early = tokio::time::timeout(Duration::from_secs(29 * 60), &mut starting).await;
+    assert!(early.is_err(), "gave up early: {early:?}");
+    let late = tokio::time::timeout(Duration::from_secs(2 * 60), &mut starting).await;
+    assert!(matches!(late, Ok(Err(Error::Startup(_)))), "{late:?}");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_syncthing_that_exits_fails_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let options = SpawnOptions::isolated("false".into(), dir.path().join("home")).unwrap();
+    let ended = tokio::time::timeout(Duration::from_secs(20), start(&options)).await;
+    let Ok(Err(Error::Startup(reason))) = ended else {
+        panic!("{ended:?}");
+    };
+    assert!(reason.contains("exited with"), "{reason}");
+}

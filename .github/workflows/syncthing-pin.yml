@@ -2,7 +2,7 @@ name: Syncthing pin
 
 # On a Renovate branch that raises Syncthing (.github/renovate.json5): Renovate changes only
 # SYNCTHING_VERSION in crates/engine/src/pin.rs, so this sets the SHA-256 of every platform's
-# archive from the release's sha256sum.txt.asc and the version in the file's doc link and tests,
+# archive from the release's sha256sum.txt.asc (only if Syncthing's release key signed it) and the version in the file's doc link and tests,
 # commits them and starts CI on the new commit (the integration tests download and check the new
 # release). A commit pushed with the workflow's token starts no workflow by itself, hence the
 # explicit CI run.
@@ -31,7 +31,8 @@ jobs:
           version=$(grep -oP 'SYNCTHING_VERSION: &str = "\Kv[^"]+' "$file")
           curl -fsSL -o "$RUNNER_TEMP/sha256sum.txt.asc" \
             "https://github.com/syncthing/syncthing/releases/download/$version/sha256sum.txt.asc"
-          python3 - "$file" "$version" "$RUNNER_TEMP/sha256sum.txt.asc" <<'PY'
+          scripts/verify-syncthing-sums.sh "$RUNNER_TEMP/sha256sum.txt.asc" > "$RUNNER_TEMP/sha256sum.txt"
+          python3 - "$file" "$version" "$RUNNER_TEMP/sha256sum.txt" <<'PY'
           import re, sys
           file, version, sums = sys.argv[1:]
           checksums = {}

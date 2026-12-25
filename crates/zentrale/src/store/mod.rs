@@ -3,13 +3,14 @@
 
 mod auth;
 mod conflicts;
+pub(crate) mod copy;
 mod devices;
 pub(crate) mod events;
 mod folders;
+mod schema;
 mod tokens;
 
-use std::path::Path;
-use std::str::FromStr;
+use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use sqlx::sqlite::{SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions};
@@ -17,6 +18,7 @@ use sqlx::{Sqlite, SqlitePool, Transaction};
 
 pub use auth::Session;
 pub use conflicts::InFolder;
+pub use copy::copy;
 pub use devices::{DeviceUpdate, Enrolled, NewDevice};
 pub use events::{ChangeEntry, Event};
 pub use folders::{Applied, FolderUpdate, ShareChange, default_path};
@@ -30,6 +32,39 @@ pub enum StoreError {
     Db(#[from] sqlx::Error),
     #[error("migration failed: {0}")]
     Migrate(#[from] sqlx::migrate::MigrateError),
+    #[error("could not write the copy {0}: {1}")]
+    Copy(PathBuf, #[source] std::io::Error),
+    #[error(
+        "could not copy the database to {copy} before updating it: {reason}. The database is \
+         unchanged. The copy needs up to {megabytes} MB in the data directory: free that much and \
+         start again, or start the previous version: \
+         https://speicherstadt.org/stellwerk/troubleshooting.html#no-copy-before-update"
+    )]
+    NoCopy {
+        copy: PathBuf,
+        megabytes: u64,
+        reason: Box<StoreError>,
+    },
+    #[error(
+        "the database was last used by a newer Stellwerk (schema {found}, this version knows \
+         {known}). Start the newer version again, or go back to a copy from before the \
+         update{}: https://speicherstadt.org/stellwerk/installation.html#going-back",
+        .copy.as_ref().map(|copy| format!(" ({})", copy.display())).unwrap_or_default()
+    )]
+    Newer {
+        found: i64,
+        known: i64,
+        copy: Option<PathBuf>,
+    },
+    #[error(
+        "cannot write {path}: {reason}. The data directory and every file in it must belong to \
+         the user Stellwerk runs as{user}"
+    )]
+    NotWritable {
+        path: PathBuf,
+        reason: String,
+        user: String,
+    },
     #[error("{0} not found")]
     NotFound(&'static str),
     #[error("{0}")]
@@ -47,7 +82,13 @@ pub struct Store {
 impl Store {
     /// Opens (or creates) the database file and runs the migrations embedded in the binary.
     pub async fn open(path: &Path) -> Result<Self> {
-        let options = SqliteConnectOptions::from_str("sqlite:")?
+        Self::open_and_migrate(path)
+            .await
+            .map_err(|err| explain(err, path))
+    }
+
+    async fn open_and_migrate(path: &Path) -> Result<Self> {
+        let options = SqliteConnectOptions::new()
             .filename(path)
             .create_if_missing(true)
             .foreign_keys(true)
@@ -56,8 +97,19 @@ impl Store {
             .max_connections(4)
             .connect_with(options)
             .await?;
-        sqlx::migrate!("./migrations").run(&pool).await?;
-        Ok(Self { pool })
+        let store = Self { pool };
+        if let Err(err) = schema::migrate(&store.pool, path).await {
+            store.close().await;
+            return Err(err);
+        }
+        Ok(store)
+    }
+
+    /// Schließt die Datenbank, sobald niemand sie mehr benutzt. Die letzte Verbindung schreibt die
+    /// `-wal` in die Datei zurück und löscht sie (https://sqlite.org/wal.html); ohne das bliebe in
+    /// `stellwerk.db` allein ein alter Stand.
+    pub async fn close(&self) {
+        self.pool.close().await;
     }
 
     /// The whole configuration at its current revision, read in one transaction.
@@ -90,6 +142,38 @@ impl Store {
         tx.commit().await?;
         Ok(revision)
     }
+}
+
+/// Nennt bei fehlenden Rechten den Ort und den Benutzer; SQLite sagt nur „readonly database“ oder
+/// „unable to open database file“.
+fn explain(err: StoreError, path: &Path) -> StoreError {
+    let cause = match &err {
+        StoreError::Db(err)
+        | StoreError::Migrate(
+            sqlx::migrate::MigrateError::Execute(err)
+            | sqlx::migrate::MigrateError::ExecuteMigration(err, _),
+        ) => err.as_database_error(),
+        _ => None,
+    };
+    let Some(cause) = cause.filter(|cause| refuses_writing(cause.code().as_deref())) else {
+        return err;
+    };
+    #[cfg(unix)]
+    let user = format!(" (UID {})", rustix::process::geteuid().as_raw());
+    #[cfg(not(unix))]
+    let user = String::new();
+    StoreError::NotWritable {
+        path: path.to_path_buf(),
+        reason: cause.message().to_string(),
+        user,
+    }
+}
+
+/// `SQLITE_READONLY` (8) und `SQLITE_CANTOPEN` (14); das untere Byte eines erweiterten Codes ist
+/// der einfache (https://sqlite.org/rescode.html).
+fn refuses_writing(code: Option<&str>) -> bool {
+    code.and_then(|code| code.parse::<i32>().ok())
+        .is_some_and(|code| matches!(code & 0xff, 8 | 14))
 }
 
 async fn revision(tx: &mut Transaction<'_, Sqlite>) -> Result<u64> {
@@ -152,4 +236,46 @@ pub(crate) async fn test_store() -> (Store, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let store = Store::open(&dir.path().join("stellwerk.db")).await.unwrap();
     (store, dir)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn after_closing_the_file_alone_holds_everything() {
+        let (store, dir) = test_store().await;
+        let folder = store.create_folder("Docs", 1).await.unwrap();
+        // Another part of the program still holds the store.
+        let _elsewhere = store.clone();
+        store.close().await;
+
+        let alone = dir.path().join("alone.db");
+        std::fs::copy(dir.path().join("stellwerk.db"), &alone).unwrap();
+        let copied = Store::open(&alone).await.unwrap();
+        assert_eq!(copied.config().await.unwrap().folders[0].id, folder.id);
+        copied.close().await;
+    }
+
+    #[tokio::test]
+    async fn a_database_it_cannot_open_is_named_with_the_user() {
+        let dir = tempfile::tempdir().unwrap();
+        // Ein Verzeichnis an der Stelle der Datei: das kann auch root nicht öffnen.
+        let path = dir.path().join("stellwerk.db");
+        std::fs::create_dir(&path).unwrap();
+        let text = Store::open(&path).await.unwrap_err().to_string();
+        assert!(text.contains("stellwerk.db"), "{text}");
+        assert!(text.contains("must belong to"), "{text}");
+        #[cfg(unix)]
+        assert!(text.contains("UID "), "{text}");
+    }
+
+    #[test]
+    fn only_missing_rights_are_explained_as_such() {
+        assert!(refuses_writing(Some("8")));
+        assert!(refuses_writing(Some("1544")), "SQLITE_READONLY_DIRECTORY");
+        assert!(refuses_writing(Some("14")));
+        assert!(!refuses_writing(Some("11")), "SQLITE_CORRUPT");
+        assert!(!refuses_writing(None));
+    }
 }

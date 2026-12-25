@@ -8,6 +8,7 @@ variables (in parentheses); an option on the command line wins over the variable
 ```text
 stellwerk [OPTIONS]                       start the server (the default)
 stellwerk set-password                    set the admin password
+stellwerk backup <DIR>                    back up the database and the hub's identity to a new directory
 stellwerk healthcheck                     exit 0 if the server at --listen is healthy (/api/health)
 stellwerk fetch-syncthing <DIR>           download the pinned Syncthing to DIR and verify it
 ```
@@ -16,7 +17,7 @@ stellwerk fetch-syncthing <DIR>           download the pinned Syncthing to DIR a
 |---|---|---|
 | `--data-dir` (`STELLWERK_DATA`) | `data` (`/data` in the image) | database, hub Syncthing and the hub's copy of every folder; for every command |
 | `--listen` (`STELLWERK_LISTEN`) | `0.0.0.0:8080` | address of the web UI, the API and the agents' WebSocket |
-| `--hub-listen` (`STELLWERK_HUB_LISTEN`) | `tcp://0.0.0.0:22001` | where the hub Syncthing accepts sync connections |
+| `--hub-listen` (`STELLWERK_HUB_LISTEN`) | `tcp://0.0.0.0:22001` | where the hub Syncthing accepts sync connections; applied at every start |
 | `--hub-address` (`STELLWERK_HUB_ADDRESS`) | `tcp://<hostname>:<hub port>` | where the devices reach the hub; set it in a container and behind NAT |
 | `--public-url` (`STELLWERK_PUBLIC_URL`) | – | the address the devices use for the web port, e.g. `https://sync.example.org`; announced in the LAN |
 | `--lan-pairing` (`STELLWERK_LAN_PAIRING`) | `true` | announce the server via mDNS and let devices without a code wait for approval; `false` turns both off |
@@ -29,6 +30,11 @@ stellwerk fetch-syncthing <DIR>           download the pinned Syncthing to DIR a
 `set-password` stores the password's argon2id hash and logs out every session. At a terminal it
 asks twice and doesn't show what you type; otherwise it reads one line from standard input, e.g.
 `stellwerk set-password <<< 'a long password'`.
+
+`backup` creates the directory, copies the database and the hub's `cert.pem` and `key.pem` into it and
+lets only its owner read them. It works while the server runs, and refuses a directory that exists.
+The files of the folders and the hub's index are not in it
+([Backup and restore](installation.md#sichern-und-wiederherstellen)).
 
 ### Webhook { #webhook }
 
@@ -65,7 +71,8 @@ carry a token). What was reported once is remembered in the database, so a resta
 
 | Path | Contents |
 |---|---|
-| `stellwerk.db` | SQLite database: admin, sessions, devices, folders, shares, pairing codes, activity |
+| `stellwerk.db` | SQLite database: admin, sessions, devices, folders, shares, pairing codes, activity; while the server runs also `stellwerk.db-wal` and `stellwerk.db-shm` |
+| `stellwerk.db.schema-<number>` | the database as it was before an update migrated it from this schema ([Going back](installation.md#going-back)) |
 | `hub/` | home of the hub Syncthing: `cert.pem`/`key.pem` (its identity), `config.xml`, index database, `stellwerk-syncthing.log` |
 | `folders/<Syncthing folder ID>/` | the hub's copy of every folder; old versions in `.stversions/` inside it |
 | `syncthing-bin/` | the downloaded and verified Syncthing release |

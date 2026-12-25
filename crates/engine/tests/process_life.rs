@@ -153,3 +153,45 @@ async fn the_same_error_reads_the_same_every_time() {
     assert!(errors[0].contains(".syncthing.tmp."), "{errors:?}");
     assert_eq!(errors[0], errors[1]);
 }
+
+async fn accepts(address: &str) -> bool {
+    let address = address.trim_start_matches("tcp://");
+    tokio::net::TcpStream::connect(address).await.is_ok()
+}
+
+/// Ob an `address` innerhalb von zehn Sekunden jemand Verbindungen annimmt (`true`) oder nicht mehr.
+async fn becomes(address: &str, accepting: bool) -> bool {
+    tokio::time::timeout(Duration::from_secs(10), async {
+        while accepts(address).await != accepting {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    })
+    .await
+    .is_ok()
+}
+
+/// Der Agent bekommt bei jedem Start einen anderen freien Port und soll seinen ersten behalten;
+/// die Zentrale setzt ihren ausdrücklich.
+#[tokio::test]
+async fn a_known_home_keeps_its_port_until_told_to_listen_elsewhere() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().join("home");
+    let first = options(home.clone()).await;
+    start(&first).await.unwrap().stop().await.unwrap();
+
+    let second = options(home).await;
+    let mut instance = start(&second).await.unwrap();
+    assert!(becomes(&first.listen_address, true).await);
+    assert!(!accepts(&second.listen_address).await);
+
+    instance.listen_on(&second.listen_address).await.unwrap();
+    assert_eq!(instance.listen_address(), second.listen_address);
+    assert!(becomes(&second.listen_address, true).await);
+    assert!(becomes(&first.listen_address, false).await);
+    let config = instance.client().config_raw().await.unwrap();
+    assert_eq!(
+        config["options"]["urAccepted"], -1,
+        "the other options stay"
+    );
+    instance.stop().await.unwrap();
+}

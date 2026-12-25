@@ -5,8 +5,12 @@ name: Release
 # Run by hand on a branch it publishes the image as `edge` only.
 #
 # Fast because nothing runs twice: main's CI already tested the code (the release commit only
-# raises the version, tested-on-main.yml), so the CI runs here only when it did not; the
-# agents build beside the image from the start; and the image's build cache is shared with CI.
+# raises the version, tested-on-main.yml), so the CI runs here only when it did not; and the
+# image's build cache is shared with CI.
+#
+# Erst die Agenten am Release, dann das Image: Ein Server verweist für das Koppeln und die Updates
+# der Agenten auf die Dateien am Release seiner Version. `latest` darf also erst auf eine Version
+# zeigen, deren Dateien da sind, denn manche Server holen sich das Image sofort.
 on:
   push:
     tags: ["v*"]
@@ -32,16 +36,43 @@ jobs:
   agents:
     uses: ./.github/workflows/agents.yml
 
+  # The GitHub release with the agents, the Windows installer, the install scripts and SHA256SUMS;
+  # only for a tag
+  attach:
+    needs: [tested, checks, agents]
+    # The checks passed or were not needed; a cancelled run of them is neither
+    if: >-
+      ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v')
+      && needs.tested.result == 'success'
+      && (needs.checks.result == 'success' || needs.checks.result == 'skipped')
+      && needs.agents.result == 'success' }}
+    uses: firsttris/workflows/.github/workflows/github-release.yml@v1
+    with:
+      version-file: Cargo.toml
+      release-artifact: agents
+      notes: >-
+        Docker: `tristanteu/stellwerk`, tagged with this version without the `v`
+        (also `:${{ contains(github.ref_name, '-') && 'next' || 'latest' }}`)
+    permissions:
+      contents: write
+
   docker:
-    needs: [tested, checks]
-    # The checks either passed or were not needed
-    if: ${{ !cancelled() && needs.tested.result == 'success' && needs.checks.result != 'failure' }}
+    needs: [tested, checks, agents, attach]
+    # On a tag after the files are on the release; on a branch, where nothing is attached, `edge`
+    if: >-
+      ${{ !cancelled()
+      && needs.tested.result == 'success'
+      && (needs.checks.result == 'success' || needs.checks.result == 'skipped')
+      && needs.agents.result == 'success'
+      && (needs.attach.result == 'success' || !startsWith(github.ref, 'refs/tags/v')) }}
     uses: firsttris/workflows/.github/workflows/docker-release.yml@v1
     with:
       image: tristanteu/stellwerk
       description: Central web UI to manage Syncthing on all your devices
       version-file: Cargo.toml
       ghcr: true
+      # Das Release hat schon der Job attach angelegt
+      github-release: false
     # Passed by name: "secrets: inherit" only reaches reusable workflows of the same owner, and since
     # the move to Speicherstadt firsttris/workflows is another owner (DOCKER_PAT would arrive empty and
     # "prepare" be refused before it gets a runner).
@@ -51,23 +82,11 @@ jobs:
       contents: write
       packages: write
 
-  # The agents, the Windows installer, the install scripts and SHA256SUMS on the release the
-  # image job created
-  attach:
-    needs: [docker, agents]
-    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.docker.result == 'success' && needs.agents.result == 'success' }}
-    uses: firsttris/workflows/.github/workflows/github-release.yml@v1
-    with:
-      version-file: Cargo.toml
-      release-artifact: agents
-    permissions:
-      contents: write
-
   # Eine fertige Version schließt die Issues, die seit der vorigen mit `Umgesetzt #…` gemergt wurden
   # (Werkbank); ein Lauf von Hand ohne Tag schließt nichts
   issues-schliessen:
-    needs: attach
-    if: ${{ !cancelled() && needs.attach.result == 'success' }}
+    needs: [attach, docker]
+    if: ${{ !cancelled() && needs.attach.result == 'success' && needs.docker.result == 'success' }}
     uses: Speicherstadt/werkbank/.github/workflows/issues-schliessen.yml@main
     permissions:
       contents: read

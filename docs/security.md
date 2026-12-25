@@ -162,8 +162,8 @@ publish a malicious version, and the agents would trust it.
 - [ ] The web port is reachable from outside only over HTTPS.
 - [ ] The admin password is long and isn't used anywhere else.
 - [ ] Only the API tokens in use exist, each with the narrowest scope that is enough.
-- [ ] The data directory (or volume) is backed up, and the backup is protected as well as the
-      server.
+- [ ] `stellwerk backup` runs regularly ([Backup](installation.md#sichern-und-wiederherstellen)), and
+      the backup, which holds the hub's private key, is protected as well as the server.
 - [ ] Waiting devices are approved only after comparing the fingerprint.
 - [ ] A lost or sold device is **blocked** or **removed** in the UI.
 
