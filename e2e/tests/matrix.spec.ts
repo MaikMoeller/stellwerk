@@ -16,9 +16,7 @@ test("a draft collects changes until it is applied or discarded", async ({ page 
 
   await pickMode(page, "Photos auf laptop: Aus", "Beides");
   await page.getByRole("button", { name: "Anwenden" }).click();
-  await expect(
-    page.getByText("Angewendet. Alle Geräte haben die neue Konfiguration."),
-  ).toBeVisible();
+  await expect(page.getByText("Gespeichert, wird an die Geräte übertragen.")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Photos auf laptop: Beides/ })).toBeVisible();
   await expect(page.getByText("Revision 13", { exact: true })).toBeVisible();
 });
@@ -55,7 +53,7 @@ test("changes for an offline device wait for it", async ({ page }) => {
   await page.getByRole("button", { name: "Anwenden" }).click();
   await expect(page.getByText(/1 wartet auf Offline-Geräte/)).toBeVisible();
   const music = page.getByRole("row", { name: /Music/ });
-  await expect(music.getByText("wartet")).toBeVisible();
+  await expect(music.getByText("wartet", { exact: true })).toBeVisible();
 });
 
 test("the hub column cannot be switched off", async ({ page }) => {
@@ -188,7 +186,7 @@ test("an applied draft is gone and does not undo a later change elsewhere", asyn
   await page.goto("/");
   await pickMode(page, "Photos auf laptop: Aus", "Beides");
   await page.getByRole("button", { name: "Anwenden" }).click();
-  await expect(page.getByText(/^Angewendet/)).toBeVisible();
+  await expect(page.getByText("Gespeichert, wird an die Geräte übertragen.")).toBeVisible();
 
   await page.getByRole("link", { name: "Photos", exact: true }).click();
   await page.getByRole("combobox", { name: "Modus für laptop" }).click();

@@ -1,10 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useRef } from "react";
 import type { Overview, ShareChange } from "../api/types";
 import { api } from "../backend";
 import { overviewQuery, refresh } from "../backend/queries";
+import { EMPTY_MATRIX, type MatrixDraft } from "../lib/draft-store";
 import { withoutSent } from "../lib/drafts";
-import { type CellMode, type Draft, editedCells, setCell } from "../lib/matrix";
-import { EMPTY_MATRIX, type MatrixDraft, useDrafts } from "./drafts";
+import { type CellMode, editedCells, setCell } from "../lib/matrix";
+import { useDrafts } from "./drafts";
 
 type Sent = { changes: ShareChange[]; draft: MatrixDraft; done: string };
 
@@ -13,8 +15,11 @@ export function useMatrixDraft(overview: Overview, onApplied: (done: string) => 
   const [drafts, setDrafts] = useDrafts();
   const queryClient = useQueryClient();
   const { matrix, sending } = drafts;
-  const change = (next: (now: MatrixDraft) => MatrixDraft) =>
-    setDrafts((current) => ({ ...current, matrix: next(current.matrix) }));
+  const change = useCallback(
+    (next: (now: MatrixDraft) => MatrixDraft) =>
+      setDrafts((current) => ({ ...current, matrix: next(current.matrix) })),
+    [setDrafts],
+  );
   const finish = (next: (now: MatrixDraft) => MatrixDraft) =>
     setDrafts((current) => ({
       ...current,
@@ -44,20 +49,50 @@ export function useMatrixDraft(overview: Overview, onApplied: (done: string) => 
     },
   });
 
-  const changeCells = (next: (cells: Draft) => Draft) =>
-    change((now) => ({ ...now, cells: next(now.cells) }));
-  const underWay = sending.matrix?.cells;
+  // For `setMode`, which stays the same function: with a new one, every cell would draw again.
+  const latest = useRef({ overview, apply });
+  useEffect(() => {
+    latest.current = { overview, apply };
+  });
+  /** The error was about the draft as it was. Not while sending: that would hide how it ends. */
+  const forgetError = useCallback(() => {
+    if (latest.current.apply.isError) latest.current.apply.reset();
+  }, []);
+  const setMode = useCallback(
+    (folderId: string, deviceId: string, mode: CellMode) => {
+      forgetError();
+      setDrafts((current) => ({
+        ...current,
+        matrix: {
+          ...current.matrix,
+          cells: setCell(
+            latest.current.overview,
+            current.matrix.cells,
+            folderId,
+            deviceId,
+            mode,
+            current.sending.matrix?.cells,
+          ),
+        },
+      }));
+    },
+    [setDrafts, forgetError],
+  );
 
   return {
     ...matrix,
-    sending: underWay,
+    sending: sending.matrix?.cells,
     error: apply.error,
     /** `done` is what to say once the changes are saved. */
     apply: (changes: ShareChange[], done: string) => apply.mutate({ changes, draft: matrix, done }),
-    discard: () => change(() => EMPTY_MATRIX),
-    setMode: (folderId: string, deviceId: string, mode: CellMode) =>
-      changeCells((cells) => setCell(overview, cells, folderId, deviceId, mode, underWay)),
-    setPath: (key: string, path: string) =>
-      change((now) => ({ ...now, paths: { ...now.paths, [key]: path } })),
+    discard: () => {
+      forgetError();
+      change(() => EMPTY_MATRIX);
+    },
+    setMode,
+    setPath: (key: string, path: string) => {
+      forgetError();
+      change((now) => ({ ...now, paths: { ...now.paths, [key]: path } }));
+    },
   };
 }

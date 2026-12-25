@@ -1,12 +1,14 @@
-import type { Conflict, Device, Folder, Live, Overview, WaitingDevice } from "../api/types";
+import type { Device, Folder, Live, Overview, WaitingDevice } from "../api/types";
 import { agentOutdated } from "./devices";
 import { folderErrors, unwatched } from "./live";
 import { knockAsWaiting, openInvitations } from "./phones";
+import { deviceById, folderById } from "./share-index";
 
 /** Something on the overview only the person can settle, one row each in „Braucht dich“. */
 export type Need =
   | { kind: "space"; freeBytes: number }
-  | { kind: "conflict"; folder: Folder; conflict: Conflict }
+  /** All conflicts of a folder: they are settled together on its page. */
+  | { kind: "conflict"; folder: Folder; files: string[] }
   | { kind: "waiting"; device: WaitingDevice }
   | { kind: "error"; folder: Folder; deviceId: string | null; device: string; message: string }
   | { kind: "unwatched"; folder: Folder; deviceId: string | null; device: string; message: string }
@@ -24,10 +26,10 @@ function kept(overview: Overview, live: Live | undefined) {
   return overview.shares
     .filter((s) => s.mode === "receiveOnly")
     .flatMap((share) => {
-      const folder = overview.folders.find((f) => f.id === share.folderId);
-      const device = overview.devices.find((d) => d.id === share.deviceId && d.approved);
+      const folder = folderById(overview, share.folderId);
+      const device = deviceById(overview.devices, share.deviceId);
       const status = live?.devices[share.deviceId]?.folders[share.folderId];
-      if (!folder || !device || !status) return [];
+      if (!folder || !device?.approved || !status) return [];
       const changes = status.localChangesOnHub ?? status.localChanges ?? 0;
       return changes > 0 ? [{ kind: "kept" as const, folder, device }] : [];
     });
@@ -37,7 +39,7 @@ function kept(overview: Overview, live: Live | undefined) {
 function invitations(overview: Overview, live: Live | undefined) {
   return openInvitations(overview.devices, live, overview.shares).flatMap(
     ({ device, folderId }) => {
-      const folder = overview.folders.find((f) => f.id === folderId);
+      const folder = folderById(overview, folderId);
       return folder ? [{ kind: "invitation" as const, folder, device }] : [];
     },
   );
@@ -51,13 +53,11 @@ function invitations(overview: Overview, live: Live | undefined) {
  * status line names it.
  */
 export function needs(overview: Overview, live: Live | undefined): Need[] {
-  const conflicts = overview.folders.flatMap((folder) =>
-    (live?.conflicts[folder.id] ?? []).map((conflict) => ({
-      kind: "conflict" as const,
-      folder,
-      conflict,
-    })),
-  );
+  const conflicts = overview.folders.flatMap((folder) => {
+    // A file changed on three devices has two copies, and is still one file to settle.
+    const files = [...new Set((live?.conflicts[folder.id] ?? []).map((c) => c.original))];
+    return files.length > 0 ? [{ kind: "conflict" as const, folder, files }] : [];
+  });
   const waiting = [...(live?.waiting ?? []), ...(live?.pending ?? []).map(knockAsWaiting)].map(
     (device) => ({ kind: "waiting" as const, device }),
   );
@@ -107,7 +107,7 @@ export function needKey(need: Need): string {
     case "space":
       return "space";
     case "conflict":
-      return `conflict-${need.folder.id}-${need.conflict.path}`;
+      return `conflict-${need.folder.id}`;
     case "waiting":
       return `waiting-${need.device.fingerprint}`;
     case "error":

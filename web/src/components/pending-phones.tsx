@@ -3,11 +3,11 @@ import { Smartphone } from "lucide-react";
 import type { Device, PendingPhone } from "../api/types";
 import { api } from "../backend";
 import { refresh, statusQuery } from "../backend/queries";
-import { errorMessage } from "../lib/errors";
 import { nowSeconds, since } from "../lib/format";
 import { idStart } from "../lib/phones";
 import { m } from "../paraglide/messages.js";
 import { Button } from "./ui/button";
+import { ErrorNote } from "./ui/feedback";
 
 /**
  * A phone that knocked at the hub with its Syncthing ID. It is let in after comparing the ID
@@ -61,7 +61,7 @@ export function PendingPhoneRow({
             {phone.syncthingId.slice(start.length)}
           </span>
         </span>
-        {error && <span className="text-[13px] text-danger">{errorMessage(error)}</span>}
+        <ErrorNote error={error} className="text-[13px]" />
       </div>
       <div className="flex gap-2">
         <Button

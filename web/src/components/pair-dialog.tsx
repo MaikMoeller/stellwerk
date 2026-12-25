@@ -17,6 +17,7 @@ import { PhonePairing } from "./phone-pairing";
 import { PhoneSetup } from "./phone-setup";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, type DialogState, DialogTrigger } from "./ui/dialog";
+import { ErrorNote } from "./ui/feedback";
 import { Field, Input } from "./ui/input";
 
 /** What is paired: an agent on one of these systems, or a phone with Syncthing-Fork. */
@@ -326,7 +327,7 @@ function NewDevice({ device, onDone }: { device: Device; onDone: () => void }) {
           ))}
           <span className="text-xs text-muted-foreground">{m.pair_default_mode()}</span>
         </fieldset>
-        {save.error && <p className="text-sm text-danger">{errorMessage(save.error)}</p>}
+        <ErrorNote error={save.error} />
       </div>
       <div className="flex justify-end gap-2">
         <Button variant="outline" onClick={onDone}>

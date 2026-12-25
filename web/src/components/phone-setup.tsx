@@ -4,13 +4,13 @@ import { useState } from "react";
 import type { Device, Folder, Mode, ShareChange } from "../api/types";
 import { api } from "../backend";
 import { overviewQuery, refresh } from "../backend/queries";
-import { errorMessage } from "../lib/errors";
 import { freeLabel } from "../lib/folder-list";
 import { byCount } from "../lib/i18n";
 import { namedFolder } from "../lib/new-folder";
 import { appFolderType } from "../lib/phones";
 import { m } from "../paraglide/messages.js";
 import { Button } from "./ui/button";
+import { ErrorNote } from "./ui/feedback";
 import { Field, Input } from "./ui/input";
 
 /** A folder the phone gets, with what to set in the app when accepting its invitation. */
@@ -137,7 +137,7 @@ function PhoneFolders({
           ))}
           <span className="text-xs text-muted-foreground">{m.phone_default_mode()}</span>
         </fieldset>
-        {save.error && <p className="text-sm text-danger">{errorMessage(save.error)}</p>}
+        <ErrorNote error={save.error} />
       </div>
       <div className="flex justify-end gap-2">
         <Button variant="outline" onClick={onDone}>

@@ -172,7 +172,7 @@ and a request with a token gets `403` there. A new password revokes every token.
 | `GET /api/session`, `POST /api/login`, `POST /api/logout` | login status, sign in, sign out | |
 | `GET /api/overview` | revision, hub, devices (with online state), folders, shares | R |
 | `POST /api/folders`, `PATCH /api/folders/{id}` | create; rename, set ignore patterns or how long the hub keeps versions (`versioning`, only with the browser login: shorter or off deletes old versions); `400` for a name that is empty, longer than 100 characters or taken, ignoring case | M |
-| `DELETE /api/folders/{id}` | remove a folder; with `?hubCopy=delete` also its copy on the hub, once the hub has dropped it (at most 30 s, otherwise it stays a leftover) | |
+| `DELETE /api/folders/{id}` | remove a folder; with `?hubCopy=delete` also its copy on the hub, once the hub has dropped it (at most 30 s, otherwise it stays a leftover); the answer then says whether the copy is gone (`{"hubCopyDeleted": false}`) | |
 | `GET /api/leftovers` | directories in the hub's folder directory that no folder uses, with their size | R |
 | `DELETE /api/leftovers/{name}` | delete one, with everything in it | |
 | `POST /api/shares` | apply a draft of modes and paths as one revision; `400` when two folders would share a directory on a device (`share_paths.rs`) | M |

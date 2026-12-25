@@ -3,7 +3,8 @@
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use serde::Deserialize;
+use axum::response::{IntoResponse, Response};
+use serde::{Deserialize, Serialize};
 
 use super::access::{Manager, bearer};
 use super::error::{ApiError, ApiResult};
@@ -65,12 +66,21 @@ pub struct Removal {
     hub_copy: Option<String>,
 }
 
+/// Was aus der Kopie auf dem Hub wurde, wenn sie mitgelöscht werden sollte.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Removed {
+    /// `false`: Der Ordner ist entfernt, seine Kopie liegt aber noch unter den Resten.
+    pub(super) hub_copy_deleted: bool,
+}
+
+/// `204`, oder mit `?hubCopy=delete` die Antwort, ob die Kopie weg ist ([`Removed`]).
 pub async fn delete_folder(
     State(app): State<App>,
     _: Admin,
     Path(id): Path<String>,
     Query(removal): Query<Removal>,
-) -> ApiResult<StatusCode> {
+) -> ApiResult<Response> {
     let config = app.store().config().await?;
     let folder = config.folders.into_iter().find(|folder| folder.id == id);
     app.store().delete_folder(&id).await?;
@@ -78,14 +88,20 @@ pub async fn delete_folder(
         audit::named(&app, "folder_removed", &folder.label).await;
     }
     app.changed().await?;
-    // The folder is gone either way; a copy the hub does not let go of in time stays a leftover.
-    if let (Some(folder), Some("delete")) = (folder, removal.hub_copy.as_deref()) {
-        match leftovers::delete_once_dropped(&app, &folder.syncthing_folder_id).await {
-            Ok(()) => audit::named(&app, "copy_removed", &folder.label).await,
-            Err(err) => {
-                tracing::warn!(%err, folder = %folder.syncthing_folder_id, "the copy on the hub stays a leftover");
-            }
+    let (Some(folder), Some("delete")) = (folder, removal.hub_copy.as_deref()) else {
+        return Ok(StatusCode::NO_CONTENT.into_response());
+    };
+    // The folder is gone either way, so this is no error; a copy the hub does not let go of in
+    // time stays a leftover, and the answer says so.
+    let deleted = leftovers::delete_once_dropped(&app, &folder.syncthing_folder_id).await;
+    match &deleted {
+        Ok(()) => audit::named(&app, "copy_removed", &folder.label).await,
+        Err(err) => {
+            tracing::warn!(%err, folder = %folder.syncthing_folder_id, "the copy on the hub stays a leftover");
         }
     }
-    Ok(StatusCode::NO_CONTENT)
+    let removed = Removed {
+        hub_copy_deleted: deleted.is_ok(),
+    };
+    Ok(Json(removed).into_response())
 }

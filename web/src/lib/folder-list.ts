@@ -1,5 +1,6 @@
 import type { Folder, Live, Overview } from "../api/types";
 import { folderBadge } from "./live";
+import { sharesOfFolder } from "./share-index";
 
 // Which folders a long list shows, and in which order. Pure functions.
 
@@ -8,7 +9,7 @@ export const SEARCH_FROM = 8;
 
 export type FolderFilter = {
   search: string;
-  /** Only folders that are not in sync: conflicts, errors, something still running. */
+  /** Only folders not known to be in sync; those on the server alone have nothing to sync. */
   unsettled: boolean;
 };
 
@@ -25,11 +26,13 @@ export function filterFolders(
   live: Live | undefined,
   { search, unsettled }: FolderFilter,
 ): Folder[] {
+  const open = (folder: Folder) => {
+    const { tone } = folderBadge(overview, live, folder.id);
+    return tone === "neutral" ? sharesOfFolder(overview, folder.id).length > 0 : tone !== "ok";
+  };
   const needle = search.trim().toLowerCase();
   return overview.folders.filter(
-    (folder) =>
-      folder.label.toLowerCase().includes(needle) &&
-      (!unsettled || ["warn", "info"].includes(folderBadge(overview, live, folder.id).tone)),
+    (folder) => folder.label.toLowerCase().includes(needle) && (!unsettled || open(folder)),
   );
 }
 

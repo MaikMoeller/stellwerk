@@ -23,6 +23,7 @@ import { DeviceActions } from "./device-actions";
 import { DeviceIcon } from "./device-icon";
 import { Button } from "./ui/button";
 import { Badge, Card } from "./ui/card";
+import { ErrorNote } from "./ui/feedback";
 
 // A device as a card: first its state in one word, then its name, its folders with what is
 // wrong in them, the small print, and at most one thing to do. The whole card opens the device.
@@ -171,15 +172,17 @@ function UnblockAction({ device }: { device: Device }) {
     onSuccess: () => refresh(queryClient),
   });
   return (
-    <Button
-      variant="outline"
-      size="sm"
-      className="relative z-10 self-start"
-      onClick={() => unblock.mutate()}
-      disabled={unblock.isPending}
-    >
-      {m.devices_unblock()}
-    </Button>
+    <div className="relative z-10 flex flex-wrap items-center gap-2 self-start">
+      <Button
+        variant="outline"
+        size="sm"
+        onClick={() => unblock.mutate()}
+        disabled={unblock.isPending}
+      >
+        {m.devices_unblock()}
+      </Button>
+      <ErrorNote error={unblock.error} />
+    </div>
   );
 }
 

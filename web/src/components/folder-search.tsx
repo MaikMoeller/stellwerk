@@ -1,19 +1,21 @@
 import { Search } from "lucide-react";
 import { useState } from "react";
-import type { Live, Overview } from "../api/types";
+import type { Overview } from "../api/types";
 import { type FolderFilter, filterFolders, NO_FILTER, SEARCH_FROM } from "../lib/folder-list";
 import { m } from "../paraglide/messages.js";
 import { Input } from "./ui/input";
+import { useLive } from "./use-live";
 
 /** The folders to show, and what the search above a long list needs. */
-export function useFolderSearch(overview: Overview, live: Live | undefined) {
+export function useFolderSearch(overview: Overview) {
   const [filter, setFilter] = useState<FolderFilter>(NO_FILTER);
   const searchable = overview.folders.length >= SEARCH_FROM;
+  const found = useLive((live) => filterFolders(overview, live, filter));
   return {
     searchable,
     filter,
     setFilter,
-    folders: searchable ? filterFolders(overview, live, filter) : overview.folders,
+    folders: searchable ? found : overview.folders,
   };
 }
 

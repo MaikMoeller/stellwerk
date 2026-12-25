@@ -105,6 +105,19 @@ it("loads again when the answer under way is older than the update", async () =>
   expect(result.current.overview?.revision).toBe(next + 1);
 });
 
+it("says that the page is too old for updates it cannot read, until it can again", async () => {
+  const { result, update, overview } = await setup(async (now) => now);
+  act(() => latest().onopen?.());
+  act(() => latest().say({ type: "alive" }));
+  expect(result.current.link).toBe("open");
+  act(() => latest().say({ ...update(overview.revision), online: "all" }));
+  expect(result.current.link).toBe("outdated");
+  act(() => latest().say({ type: "alive" }));
+  expect(result.current.link).toBe("outdated");
+  act(() => latest().say(update(overview.revision)));
+  expect(result.current.link).toBe("open");
+});
+
 it("notices a silent connection, reports it and connects again", async () => {
   const { result } = await setup(async (now) => now);
   act(() => latest().onopen?.());

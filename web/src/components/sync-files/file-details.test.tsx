@@ -13,7 +13,7 @@ const context: TreeContext = {
   device,
   devices: [device],
   ownChanges: 1,
-  done: undefined,
+  settled: () => false,
   onDone: () => {},
 };
 const version = { size: 145_092, modified: 1_800_000_000, deleted: false, changedBy: null };
@@ -57,7 +57,7 @@ describe("the details of a file", () => {
     const { unmount } = show(file);
     expect(screen.getAllByRole("button")).toHaveLength(2);
     unmount();
-    show(file, { done: "useServer" });
+    show(file, { settled: () => true });
     expect(screen.queryByRole("button")).toBeNull();
   });
 });

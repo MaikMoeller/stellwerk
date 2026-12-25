@@ -7,7 +7,7 @@ import { overviewQuery, statusQuery } from "../../../backend/queries";
 import { ConflictList } from "../../../components/conflict-list";
 import { FolderDevices } from "../../../components/folder-devices";
 import { FolderSettings } from "../../../components/folder-settings";
-import { LoadState } from "../../../components/load-state";
+import { LoadState, StatusError } from "../../../components/load-state";
 import { PageTitle } from "../../../components/page-title";
 import { Card } from "../../../components/ui/card";
 import { VersionsList } from "../../../components/versions-list";
@@ -149,10 +149,15 @@ function TabContent({
   folder: Folder;
 }) {
   if (tab === "devices") {
-    return <FolderDevices key={folder.id} overview={overview} live={live} folder={folder} />;
+    return (
+      <>
+        <StatusError live={live} error={liveError} />
+        <FolderDevices key={folder.id} overview={overview} live={live} folder={folder} />
+      </>
+    );
   }
   if (tab === "versions") return <VersionsList folder={folder} />;
-  if (tab === "settings") return <FolderSettings folder={folder} />;
+  if (tab === "settings") return <FolderSettings key={folder.id} folder={folder} />;
   if (!live) return <LoadState error={liveError} />;
   const conflicts = live.conflicts[folder.id] ?? [];
   if (conflicts.length === 0) {

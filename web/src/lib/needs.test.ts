@@ -92,6 +92,19 @@ describe("needs", () => {
     expect(needs({ ...overview, devices: fresh }, quiet).map((n) => n.kind)).toEqual(["never"]);
   });
 
+  it("lists the conflicts of a folder in one row, a file with two copies once", () => {
+    const [first] = state.conflicts.projects ?? [];
+    if (!first) throw new Error("demo without a conflict");
+    const many = Array.from({ length: 400 }, (_, i) => ({ ...first, original: `${i % 399}.txt` }));
+    const music = [{ ...first, original: "a.mp3" }];
+    const listed = needs(overview, { ...live, conflicts: { projects: many, music } });
+    const conflicts = listed.filter((n) => n.kind === "conflict");
+    expect(conflicts.map((n) => [n.folder.id, n.files.length])).toEqual([
+      ["projects", 399],
+      ["music", 1],
+    ]);
+  });
+
   it("keys each case apart", () => {
     const keys = needs({ ...overview, version: "99.0.0" }, live).map(needKey);
     expect(new Set(keys).size).toBe(keys.length);

@@ -13,7 +13,8 @@ import {
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { Device } from "../api/types";
-import { formatBytes } from "../lib/live";
+import { byCount } from "../lib/i18n";
+import { formatBytes, formatCount } from "../lib/live";
 import { type Need, needKey, urgent } from "../lib/needs";
 import { loadNeedsOpen, saveNeedsOpen } from "../lib/needs-open";
 import { withHint } from "../lib/problem";
@@ -98,7 +99,15 @@ function NeedRow({ need, zentrale }: { need: Need; zentrale: string }) {
       return (
         <Row
           icon={warn}
-          text={m.needs_conflict({ folder: need.folder.label, file: need.conflict.original })}
+          text={byCount(
+            need.files.length,
+            () => m.needs_conflict({ folder: need.folder.label, file: need.files[0] ?? "" }),
+            () =>
+              m.needs_conflicts({
+                folder: need.folder.label,
+                count: formatCount(need.files.length),
+              }),
+          )}
           action={
             <Link
               to="/folders/$folderId"

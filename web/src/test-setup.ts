@@ -6,6 +6,8 @@ import { overwriteGetLocale } from "./paraglide/runtime.js";
 overwriteGetLocale(() => "de");
 
 afterEach(cleanup);
+// The tab keeps unsaved changes (lib/draft-store.ts); every test starts without.
+afterEach(() => sessionStorage.clear());
 
 // jsdom knows no media queries: every test sees a wide screen, unless it says otherwise.
 window.matchMedia ??= (media: string) =>

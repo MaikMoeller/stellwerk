@@ -3,10 +3,11 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError } from "../api/types";
 import { demoApi } from "../demo/api";
 import { DeviceCard } from "./device-card";
 
-const api = vi.hoisted(() => ({ updateAgent: vi.fn() }));
+const api = vi.hoisted(() => ({ updateAgent: vi.fn(), updateDevice: vi.fn() }));
 vi.mock("../backend", () => ({ api }));
 vi.mock("@tanstack/react-router", async (load) => ({
   ...(await load<typeof import("@tanstack/react-router")>()),
@@ -18,10 +19,12 @@ async function show({
   version,
   canUpdate,
   online = true,
+  approved = true,
 }: {
   version: string;
   canUpdate: boolean;
   online?: boolean;
+  approved?: boolean;
 }) {
   const demo = demoApi();
   const overview = { ...(await demo.overview()), version };
@@ -34,7 +37,7 @@ async function show({
       <DeviceCard
         overview={overview}
         live={{ ...live, devices: { ...live.devices, steamdeck: { ...status, canUpdate } } }}
-        device={{ ...device, online }}
+        device={{ ...device, online, approved }}
         state={{ tone: "warn", text: "1 eigene Fassung", rank: 0 }}
         now={0}
       />
@@ -51,6 +54,13 @@ describe("DeviceCard", () => {
     expect(screen.getByRole("link", { name: "PAW Patrol World ansehen" })).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Aktualisieren" }));
     expect(api.updateAgent).toHaveBeenCalledWith("steamdeck");
+  });
+
+  it("says why a device could not be unblocked", async () => {
+    api.updateDevice.mockRejectedValue(new ApiError(502, "boom"));
+    await show({ version: "0.1.0", canUpdate: true, approved: false });
+    await userEvent.click(screen.getByRole("button", { name: "Entsperren" }));
+    expect((await screen.findByRole("alert")).textContent).toContain("502");
   });
 
   it("leads to the update command although a folder needs a look", async () => {

@@ -70,10 +70,12 @@ scrolls in itself, so the device names stay on top.
 - **Click a cell** and pick the mode from the menu: Both, Send, Receive or Off.
 - **Changes are a draft.** They collect at the bottom of the matrix, which says what each one does
   (“Photos is new on laptop and needs 412 GB there.”). **Apply** sends them all out as one new
-  revision; **Discard** forgets them. They stay while you look at other pages; reloading the page
-  forgets them too.
+  revision; **Discard** forgets them. The browser tab keeps them while you look at other pages, reload
+  or have to log in again; **Log out** and closing the tab forget them. A change that someone else
+  made meanwhile leaves the draft. After **Apply** the matrix says that the changes are saved and on
+  their way, and how many wait for a device that is offline; the cells show when they have arrived.
 - **Search**: from eight folders on, a field above the matrix finds folders by name, and **Only what
-  is not in sync** leaves out the rest.
+  is not in sync** leaves out the rest: what is in sync, and what no device holds.
 - **The Server column cannot be switched.** The hub holds every folder; its cells show **Stores**.
 - **waiting** in a cell means: the device is offline and has not applied the current revision yet.
   It gets the change and then the files as soon as it is back. There is nothing else to do.
@@ -82,9 +84,15 @@ scrolls in itself, so the device names stay on top.
   reads 100 %, however close it is. **own** in its place: the device keeps changes of its own that
   the others lack; that stays visible while the device is offline, as it last reported it, and a
   click shows it too.
-- **Under the folder name**: its size and a badge: *In sync*, *Syncing · 72 %*, *Error*, *Own
-  version* (a device that only receives keeps a version of its own) or the number of open
-  conflicts.
+- **setting up** in a cell: the device is online but has not taken the folder yet. That passes within
+  seconds; if it stays, **Activity** says why.
+- **Under the folder name**: its size and a badge: *In sync*, *Syncing · 72 %*, *Error* (also when
+  the server itself cannot write files), *Own version* (a device that only receives keeps a version
+  of its own), *Being set up*, *Server lacks 5 files* (the device that has them is offline, for
+  example), *Waiting for 1 device* or the number of open conflicts. *In sync* only stands there when
+  the server and every device are known to have everything, deletions included; a device that is
+  offline and lacks nothing does not hold it up. Right after the server started, or when
+  its state cannot be loaded, it is *State unknown*.
 - **Under the device name**: online or how long offline, and its operating system.
 - **On a phone held upright** the matrix turns into one block per folder with its devices as a list. Each device
   has a list to **pick its mode**; the devices without the folder are folded under **4 devices
@@ -114,8 +122,8 @@ more devices.
 - **… was changed on two devices at the same time**: a conflict ([Conflicts](#conflicts)).
 - **… is waiting for approval**: a device in the LAN wants to pair without a code
   ([Waiting devices](#waiting-devices)).
-- **Error in … on …**: Syncthing reports files it could not sync on a device, e.g. because a path
-  is not writable. For the usual ones a sentence says what helps.
+- **Error in … on …**: Syncthing reports files it could not sync on a device or on the server, e.g.
+  because a path is not writable. For the usual ones a sentence says what helps.
 - **… notices changes only at the next scan**: Syncthing cannot watch the folder there
   ([What helps](troubleshooting.md#unwatched)).
 - **… has changes of its own and does not pass them on**: a device set to Receive only changed or
@@ -143,7 +151,8 @@ day; a time stands only where it changes. **Show older** reaches back up to 500 
 
 The UI keeps a connection to the server and updates within a second when something changes; there
 is no need to reload. The box at the bottom of the sidebar shows whether the server is online and
-which revision it has.
+which revision it has. **New version – reload the page** there means that the server was updated and
+the open page can no longer read what it sends.
 
 ## Devices { #gerate }
 
@@ -154,7 +163,7 @@ ones; the server comes last. A card says, from top to bottom:
 
 - **its state in one word**: *Error in 1 folder*, *1 own version*, *Invitation open* (a phone has
   not accepted a folder in its app yet), *Update available*, *Offline for 3 days*, *Syncing · 72 %*,
-  *In sync* or *Blocked*;
+  *Being set up*, *State unknown*, *In sync* or *Blocked*;
 - its name and kind, and what it is doing now (“Receiving 18 changes · 72 %”);
 - how many folders it holds, and by name only those with a problem (“PAW Patrol World: own
   version”);
@@ -304,14 +313,15 @@ type the path instead.
   `~` is the user's home directory, on Windows too. A new path sets the folder up again on the
   device: Syncthing scans the new place, keeps files that are already there and fetches the rest.
   The files at the old path stay where they are; Stellwerk never moves or deletes them.
-- **Status**: in sync, syncing with progress, error, or how much is waiting for a device that is
-  offline. **View files** next to it opens the
+- **Status**: in sync, syncing with progress, being set up, error, unknown, or how much is waiting for
+  a device that is offline (*Offline · deletions pending* when only deletions are left). **View files** next to it opens the
   [files that are not in sync](#why-not-100).
 
 Changes to modes and paths are a draft as [in the matrix](#the-matrix): **Save** applies them as one
 revision, **Discard** forgets them.
 
-The **Server** row shows the hub's full copy with versions.
+The **Server** row shows the hub's copy with versions, or what is wrong with it: an error, or how many
+files it lacks.
 
 **Versions** tab: every file the hub has older versions of, as a tree of its directories. When a
 device changes or deletes a file, the hub keeps the previous version; the line above the tree says
@@ -358,7 +368,9 @@ The devices get restored files with the next sync.
   **Game (Proton)**, **System files** (such as `.DS_Store`, `Thumbs.db` and trash folders),
   **Development** (such as `node_modules` and `target`) and **Temporary files** (lock files of
   Word and LibreOffice, `*.tmp`, unfinished downloads). The templates only fill in the
-  field; **Save patterns** applies it. The last three apply in every subfolder, and exceptions of
+  field; **Save patterns** applies it. If someone else changed the patterns while you
+  were editing them, the page says what they added and removed; load their patterns or keep your
+  text, then save. The last three apply in every subfolder, and exceptions of
   your own (`!…`) stay in front of them and win.
 - **Game (Proton)** ignores Proton prefixes: a prefix holds the game's settings, drivers and
   shader cache for the device that created it, so a PC's resolution or frame limit would
@@ -381,8 +393,8 @@ The devices get restored files with the next sync.
   stays, with its versions, and shows up under [Leftovers on the server](#leftovers), so a folder
   removed by mistake can still be fetched from there. Ticking **Also delete the copy on the server
   with all versions** deletes it once the server's Syncthing has let go of the folder; if that takes
-  longer than 30 seconds, the folder is removed all the same and the copy stays under Leftovers on
-  the server.
+  longer than 30 seconds, the folder is removed all the same, the copy stays under Leftovers on the
+  server, and a message says so.
 
 ### Files that are not in sync { #why-not-100 }
 

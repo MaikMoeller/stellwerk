@@ -3,10 +3,10 @@ import { useState } from "react";
 import type { WhyItem } from "../../api/types";
 import { api } from "../../backend";
 import { refresh, statusQuery } from "../../backend/queries";
-import { errorMessage } from "../../lib/errors";
 import { type Action, actionLabel, actionsFor, confirmLabel, consequence } from "../../lib/why";
 import { m } from "../../paraglide/messages.js";
 import { Button } from "../ui/button";
+import { ErrorNote } from "../ui/feedback";
 import type { TreeContext } from "./context";
 
 /** Was sich an einer eigenen Änderung des Geräts tun lässt; ein Klick fragt erst nach. */
@@ -30,7 +30,7 @@ export function FileActions({ item, context }: { item: WhyItem; context: TreeCon
     },
   });
   const actions = actionsFor(item, why);
-  if (actions.length === 0 || context.done) return null;
+  if (actions.length === 0 || context.settled(item)) return null;
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap gap-2">
@@ -56,11 +56,7 @@ export function FileActions({ item, context }: { item: WhyItem; context: TreeCon
           className="flex max-w-2xl flex-col gap-3 rounded-lg border border-warn-border bg-card p-3 text-[13px]"
         >
           <p>{consequence(asked, why, device.name, context.ownChanges)}</p>
-          {run.error && (
-            <p role="alert" className="text-danger">
-              {errorMessage(run.error)}
-            </p>
-          )}
+          <ErrorNote error={run.error} />
           <div className="flex flex-wrap gap-2">
             <Button size="sm" disabled={run.isPending} onClick={() => run.mutate(asked)}>
               {confirmLabel(asked)}

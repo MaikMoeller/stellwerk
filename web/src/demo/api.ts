@@ -21,6 +21,8 @@ import {
 } from "./fixtures";
 import { demoDirectory } from "./folders";
 import { demoPhoneApi } from "./phones";
+import { collision } from "./share-paths";
+import { demoStatus } from "./status";
 import { demoVersionsApi } from "./versions";
 import { demoWhy } from "./why";
 
@@ -119,6 +121,7 @@ const demoRemovals = (
       leftovers: deleteHubCopy ? state.leftovers : [...state.leftovers, kept],
     });
     bump();
+    return { hubCopyDeleted: deleteHubCopy ?? false };
   },
   leftovers: async () => structuredClone(current().leftovers),
   deleteLeftover: async (name) => {
@@ -256,6 +259,8 @@ export function demoApi(seed: DemoState = demoState(nowSeconds())): Api {
           shares = [...shares, { ...change, mode: change.mode, path }];
         }
       }
+      const refused = collision(state.devices, state.folders, state.shares, shares);
+      if (refused) throw new ApiError(400, refused);
       state = { ...state, shares };
       return { revision: changes.length > 0 ? bump() : state.revision };
     },
@@ -316,12 +321,7 @@ export function demoApi(seed: DemoState = demoState(nowSeconds())): Api {
       bump,
     ),
     events: async (limit = 20) => state.events.slice(0, limit),
-    status: async () => ({
-      ...demoLive(nowSeconds()),
-      conflicts: structuredClone(state.conflicts),
-      waiting: structuredClone(state.waiting),
-      pending: structuredClone(state.pending),
-    }),
+    status: async () => demoStatus(state, nowSeconds()),
     conflictContent: async (folderId, path) => {
       if (!state.conflicts[folderId]?.some((c) => c.path === path)) {
         throw new ApiError(404, "conflict copy not found");

@@ -795,6 +795,8 @@ async fn removing_a_folder_with_its_copy_is_not_reported_as_failed_once_the_fold
         status.is_success(),
         "the folder is gone, but the removal answered {status}: {body}"
     );
+    // Die Kopie liegt noch da: Die Oberfläche muss das sagen können.
+    assert_eq!(body, json!({ "hubCopyDeleted": false }));
 }
 
 /// Angriff: „Fassung vom Server übernehmen“ löscht auf dem Gerät, was nur dort liegt, und

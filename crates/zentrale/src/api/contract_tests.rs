@@ -15,6 +15,7 @@ use stellwerk_protocol::status::{ShareState, SyncState};
 use stellwerk_protocol::{FolderMode, Versioning};
 
 use super::devices::DeviceView;
+use super::folders::Removed;
 use super::live::UiMessage;
 use super::routes::{Enrollment, EnrollmentStatus, HubView, Overview, Revision};
 use super::session::SessionInfo;
@@ -309,6 +310,7 @@ fn contract() -> Value {
         },
         "enrollmentStatus": EnrollmentStatus { device: Some(device(DeviceKind::Laptop, true)) },
         "leftovers": [Leftover { name: "k3j9x-2mwqa".into(), bytes: 1 }],
+        "removed": Removed { hub_copy_deleted: true },
         "conflictContent": ConflictContent { original: None, copy: content(Some("text")) },
         "versions": [FileVersions {
             path: "a.txt".into(),

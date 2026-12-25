@@ -1,5 +1,6 @@
 import type { Live, Overview, ShareChange } from "../api/types";
 import { m } from "../paraglide/messages.js";
+import { byCount } from "./i18n";
 import { formatBytes } from "./live";
 import { modeLabel, storedMode } from "./matrix";
 
@@ -32,4 +33,16 @@ function changeText(
   return bytes > 0
     ? m.draft_new_size({ folder, device, size: formatBytes(bytes) })
     : m.draft_new({ folder, device });
+}
+
+/** What to say once `count` changes are saved, `waiting` of them for offline devices. */
+export function appliedText(count: number, waiting: number): string {
+  const now = count - waiting;
+  return waiting === 0
+    ? m.matrix_applied_all()
+    : byCount(
+        waiting,
+        () => m.matrix_applied_waiting_one({ now }),
+        () => m.matrix_applied_waiting_other({ now, waiting }),
+      );
 }

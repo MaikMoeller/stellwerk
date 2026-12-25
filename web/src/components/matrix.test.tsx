@@ -56,7 +56,7 @@ function Page({ folder }: { folder?: string | undefined }) {
       {away ? null : shown ? (
         <FolderDevices overview={overview} live={undefined} folder={shown} />
       ) : (
-        <Matrix overview={overview} live={undefined} />
+        <Matrix overview={overview} />
       )}
     </>
   );

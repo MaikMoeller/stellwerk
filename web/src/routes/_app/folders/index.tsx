@@ -6,7 +6,7 @@ import { overviewQuery, statusQuery } from "../../../backend/queries";
 import { FolderSearch, useFolderSearch } from "../../../components/folder-search";
 import { PageHeader } from "../../../components/layout";
 import { LeftoversCard } from "../../../components/leftovers-card";
-import { LoadState } from "../../../components/load-state";
+import { LoadState, StatusError } from "../../../components/load-state";
 import { NewFolderDialog } from "../../../components/new-folder-dialog";
 import { Badge, Card } from "../../../components/ui/card";
 import { byCount } from "../../../lib/i18n";
@@ -17,7 +17,7 @@ export const Route = createFileRoute("/_app/folders/")({ component: Folders });
 
 function Folders() {
   const { data: overview, error } = useQuery(overviewQuery);
-  const { data: live } = useQuery(statusQuery);
+  const { data: live, error: liveError } = useQuery(statusQuery);
   return (
     <>
       <PageHeader
@@ -25,6 +25,7 @@ function Folders() {
         description={m.folders_description()}
         actions={<NewFolderDialog />}
       />
+      {overview && <StatusError live={live} error={liveError} />}
       {overview ? <FolderList overview={overview} live={live} /> : <LoadState error={error} />}
       <LeftoversCard />
     </>
@@ -32,7 +33,7 @@ function Folders() {
 }
 
 function FolderList({ overview, live }: { overview: Overview; live: Live | undefined }) {
-  const { folders, searchable, filter, setFilter } = useFolderSearch(overview, live);
+  const { folders, searchable, filter, setFilter } = useFolderSearch(overview);
   return (
     <>
       {searchable && <FolderSearch filter={filter} onFilter={setFilter} />}

@@ -9,9 +9,9 @@ import { CopyableCode } from "../../components/copyable-code";
 import { PageHeader } from "../../components/layout";
 import { Button } from "../../components/ui/button";
 import { Badge, Card } from "../../components/ui/card";
+import { ErrorNote } from "../../components/ui/feedback";
 import { Field, Input } from "../../components/ui/input";
 import { Select } from "../../components/ui/select";
-import { errorMessage } from "../../lib/errors";
 import { nowSeconds } from "../../lib/format";
 import { claudeCommand, scopeLabel, TOKEN_SCOPES, tokenUsage } from "../../lib/tokens";
 import { m } from "../../paraglide/messages.js";
@@ -27,7 +27,7 @@ function Tokens() {
       <PageHeader title={m.tokens_title()} description={m.tokens_description()} />
       <NewToken onCreated={setCreated} />
       {created && <NewSecret token={created} />}
-      {error && <p className="text-sm text-danger">{errorMessage(error)}</p>}
+      <ErrorNote error={error} />
       {tokens && tokens.length === 0 && (
         <Card className="p-5 text-muted-foreground">{m.tokens_none()}</Card>
       )}
@@ -93,7 +93,7 @@ function NewToken({ onCreated }: { onCreated: (token: CreatedToken) => void }) {
         <p className="text-sm text-muted-foreground">
           {scope === "manage" ? m.tokens_scope_manage_hint() : m.tokens_scope_read_hint()}
         </p>
-        {create.error && <p className="text-sm text-danger">{errorMessage(create.error)}</p>}
+        <ErrorNote error={create.error} />
         <div className="flex justify-end">
           <Button type="submit" disabled={!name.trim() || create.isPending}>
             <Plus aria-hidden="true" />
@@ -146,11 +146,7 @@ function TokenRow({ token, onRevoked }: { token: ApiToken; onRevoked: () => void
           </Badge>
         </span>
         <span className="text-[13px] text-muted-foreground">{tokenUsage(token, nowSeconds())}</span>
-        {revoke.error && (
-          <span role="alert" className="text-xs text-danger">
-            {errorMessage(revoke.error)}
-          </span>
-        )}
+        <ErrorNote error={revoke.error} className="text-xs" />
       </div>
       <Button
         variant="destructive"

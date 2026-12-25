@@ -14,8 +14,15 @@ const EVENTS_EVERY_MS = 5_000;
 
 const onlineKey = (ids: readonly string[]) => [...ids].sort().join(",");
 
-/** Whether the live link to the Zentrale is up; the demo has no server and is always "open". */
-export type LinkState = "connecting" | "open" | "closed";
+/**
+ * Whether the live link to the Zentrale is up; the demo has no server and is always "open".
+ * `outdated`: it is, but this page cannot read the updates, as the server is a newer version.
+ */
+export type LinkState = "connecting" | "open" | "closed" | "outdated";
+
+/** An update by its type, whatever else is in it. */
+const isUpdate = (message: unknown) =>
+  typeof message === "object" && message !== null && "type" in message && message.type === "update";
 
 /** Whether the overview does not show the revision or who is online as the update says. */
 function outdated(overview: Overview | undefined, update: UiMessage): boolean {
@@ -101,8 +108,11 @@ function connectLive(queryClient: QueryClient, onLink: (link: LinkState) => void
     timers.set("events", load, timers.left("eventsPause"));
   };
   const receive = (text: string) => {
-    const parsed = uiMessageSchema.safeParse(JSON.parse(text));
+    const message: unknown = JSON.parse(text);
     // Anything else, such as "alive", only shows that the connection works.
+    if (!isUpdate(message)) return;
+    const parsed = uiMessageSchema.safeParse(message);
+    onLink(parsed.success ? "open" : "outdated");
     if (!parsed.success) return;
     const update = parsed.data;
     // A poll still in flight would overwrite this newer state with its older answer: cancel

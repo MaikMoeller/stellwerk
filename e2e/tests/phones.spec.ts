@@ -91,9 +91,7 @@ test("a phone gets a folder in the matrix without being asked for a path", async
   await pickMode(page, "Music auf pixel-9: Aus", "Beides");
   await expect(page.getByText("Wo soll es auf dem Gerät liegen?")).toBeHidden();
   await page.getByRole("button", { name: "Anwenden" }).click();
-  await expect(
-    page.getByText("Angewendet. Alle Geräte haben die neue Konfiguration."),
-  ).toBeVisible();
+  await expect(page.getByText("Gespeichert, wird an die Geräte übertragen.")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Music auf pixel-9: Beides/ })).toBeVisible();
 });
 

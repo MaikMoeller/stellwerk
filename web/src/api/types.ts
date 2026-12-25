@@ -83,6 +83,10 @@ export const leftoverSchema = z.object({ name: z.string(), bytes: z.number() });
 export type Leftover = z.infer<typeof leftoverSchema>;
 export const leftoversSchema = z.array(leftoverSchema);
 
+/** What became of a removed folder's copy on the hub, if it was to go too. */
+export const removedSchema = z.object({ hubCopyDeleted: z.boolean() });
+export type Removed = z.infer<typeof removedSchema>;
+
 /** The answer to a change of shares: the revision it became. */
 export const revisionSchema = z.object({ revision: z.number() });
 
@@ -332,8 +336,11 @@ export type Api = {
   overview(): Promise<Overview>;
   createFolder(label: string): Promise<Folder>;
   updateFolder(id: string, patch: FolderPatch): Promise<void>;
-  /** With `deleteHubCopy`, the copy on the hub goes too, with all its versions. */
-  deleteFolder(id: string, deleteHubCopy?: boolean): Promise<void>;
+  /**
+   * With `deleteHubCopy`, the copy on the hub goes too, with all its versions; if the hub does not
+   * let go of it in time, the folder is removed all the same and the copy stays a leftover.
+   */
+  deleteFolder(id: string, deleteHubCopy?: boolean): Promise<Removed>;
   /** Directories on the hub that no folder uses any more. */
   leftovers(): Promise<Leftover[]>;
   deleteLeftover(name: string): Promise<void>;

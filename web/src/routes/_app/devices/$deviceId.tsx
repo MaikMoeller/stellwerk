@@ -8,8 +8,8 @@ import { AgentUpdate } from "../../../components/agent-update";
 import { DeviceActions } from "../../../components/device-actions";
 import { lastSeen, StateBadge, statusLine } from "../../../components/device-card";
 import { DeviceIcon } from "../../../components/device-icon";
-import { LoadState } from "../../../components/load-state";
-import { ModeIcon } from "../../../components/matrix-cell";
+import { LoadState, StatusError } from "../../../components/load-state";
+import { ModeIcon } from "../../../components/mode-menu";
 import { PageTitle } from "../../../components/page-title";
 import { Card } from "../../../components/ui/card";
 import { deviceMeta, deviceState } from "../../../lib/device-state";
@@ -24,7 +24,7 @@ export const Route = createFileRoute("/_app/devices/$deviceId")({ component: Dev
 function DevicePage() {
   const { deviceId } = Route.useParams();
   const { data: overview, error } = useQuery(overviewQuery);
-  const { data: live } = useQuery(statusQuery);
+  const { data: live, error: liveError } = useQuery(statusQuery);
   if (!overview) return <LoadState error={error} />;
   const device = overview.devices.find((d) => d.id === deviceId);
   if (!device) {
@@ -66,6 +66,7 @@ function DevicePage() {
         </div>
         <DeviceActions device={device} />
       </div>
+      <StatusError live={live} error={liveError} />
       {device.managed ? (
         <AgentUpdate overview={overview} live={live} device={device} />
       ) : (

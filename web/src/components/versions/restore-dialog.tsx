@@ -24,7 +24,11 @@ export function useRun(action: () => Promise<unknown>, onDone: () => void) {
 }
 
 export function RunError({ error }: { error: Error | null }) {
-  return error ? <p className="text-sm text-danger">{errorMessage(error)}</p> : null;
+  return error ? (
+    <p role="alert" className="text-sm text-danger">
+      {errorMessage(error)}
+    </p>
+  ) : null;
 }
 
 /** Fragt vor dem Wiederherstellen nach und schließt sich erst, wenn es geklappt hat. */

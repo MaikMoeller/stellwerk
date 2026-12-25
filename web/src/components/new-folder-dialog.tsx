@@ -4,7 +4,6 @@ import { type FormEvent, useState } from "react";
 import type { Folder } from "../api/types";
 import { api } from "../backend";
 import { overviewQuery, refresh } from "../backend/queries";
-import { errorMessage } from "../lib/errors";
 import { MAX_LABEL, sameLabel } from "../lib/folder-list";
 import type { TemplateId } from "../lib/ignore-templates";
 import { matrixDevices } from "../lib/matrix";
@@ -15,6 +14,7 @@ import { patternsOf, TemplateChoices } from "./ignore-templates";
 import { PathField } from "./path-field";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, type DialogState, DialogTrigger } from "./ui/dialog";
+import { ErrorNote } from "./ui/feedback";
 import { Field, Input } from "./ui/input";
 import { Select } from "./ui/select";
 
@@ -112,7 +112,7 @@ function NewFolderForm({ onDone }: { onDone: () => void }) {
         </Field>
         {taken && <p className="text-sm text-danger">{m.folder_name_taken()}</p>}
         <TemplateChoices picked={templates} onChange={setTemplates} />
-        {create.error && <p className="text-sm text-danger">{errorMessage(create.error)}</p>}
+        <ErrorNote error={create.error} />
         <div className="flex justify-end gap-2">
           <Button type="button" variant="outline" onClick={onDone}>
             {m.cancel()}

@@ -3,8 +3,17 @@ import { m } from "../paraglide/messages.js";
 import { agentOutdated } from "./devices";
 import { osLabel, since } from "./format";
 import { byCount } from "./i18n";
-import { deviceProgress, keepsOwn, type Tone, waitingChanges } from "./live";
+import {
+  deviceFailure,
+  deviceProgress,
+  keepsOwn,
+  type Tone,
+  unknownText,
+  waitingChanges,
+} from "./live";
 import { invitation } from "./phones";
+import { standing } from "./progress";
+import { folderById, sharesOfDevice } from "./share-index";
 
 // A device in one word, for its card and its line in the list: does someone have to do
 // something? Pure functions, tested without React.
@@ -38,16 +47,12 @@ export function folderIssues(
   device: Device,
 ): FolderIssue[] {
   if (!device.approved) return [];
-  return overview.shares
-    .filter((s) => s.deviceId === device.id)
+  return sharesOfDevice(overview, device.id)
     .flatMap((share): FolderIssue[] => {
-      const folder = overview.folders.find((f) => f.id === share.folderId);
+      const folder = folderById(overview, share.folderId);
       if (!folder) return [];
-      const status = live?.devices[device.id]?.folders[folder.id];
-      // Errors count only while the device is online, as in `folderErrors`: an old report of
-      // an offline device says nothing about now.
-      const failed = device.online && (Boolean(status?.error) || (status?.errors ?? 0) > 0);
-      if (failed) return [{ folderId: folder.id, label: folder.label, kind: "error" }];
+      if (deviceFailure(live, folder.id, device))
+        return [{ folderId: folder.id, label: folder.label, kind: "error" }];
       if (keepsOwn(live, folder.id, device.id)) {
         return [{ folderId: folder.id, label: folder.label, kind: "own" }];
       }
@@ -105,6 +110,11 @@ export function deviceState(
   if (percent !== undefined && waitingChanges(overview, live, device.id) > 0) {
     return { tone: "info", text: m.badge_running_percent({ percent }), rank: 1 };
   }
+  const standings = sharesOfDevice(overview, device.id).map((s) =>
+    standing(live, s.folderId, device, overview.revision),
+  );
+  if (standings.includes("unknown")) return { tone: "neutral", text: unknownText(live), rank: 1 };
+  if (standings.includes("setup")) return { tone: "info", text: m.badge_setup(), rank: 1 };
   return { tone: "ok", text: m.device_in_sync(), rank: 1 };
 }
 

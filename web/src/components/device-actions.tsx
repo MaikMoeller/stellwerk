@@ -4,10 +4,10 @@ import { DropdownMenu } from "radix-ui";
 import type { Device } from "../api/types";
 import { api } from "../backend";
 import { refresh } from "../backend/queries";
-import { errorMessage } from "../lib/errors";
 import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
 import { Button } from "./ui/button";
+import { ErrorNote } from "./ui/feedback";
 
 /** Rename, block or remove a device; a failure shows under the menu. */
 export function DeviceActions({ device }: { device: Device }) {
@@ -68,11 +68,7 @@ export function DeviceActions({ device }: { device: Device }) {
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
-      {error && (
-        <span role="alert" className="max-w-48 text-right text-xs text-danger">
-          {errorMessage(error)}
-        </span>
-      )}
+      <ErrorNote error={error} className="max-w-48 text-right text-xs" />
     </div>
   );
 }

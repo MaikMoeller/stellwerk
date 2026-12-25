@@ -3,12 +3,12 @@ import { useState } from "react";
 import type { Conflict, Folder, Keep } from "../api/types";
 import { api } from "../backend";
 import { eventsQuery, statusQuery } from "../backend/queries";
-import { errorMessage } from "../lib/errors";
 import { byCount } from "../lib/i18n";
 import { RULES, toResolve } from "../lib/resolve-all";
 import { m } from "../paraglide/messages.js";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
+import { ErrorNote } from "./ui/feedback";
 import { Select } from "./ui/select";
 
 const ruleLabel = (rule: Keep) =>
@@ -72,11 +72,7 @@ export function ResolveAll({
       <Button onClick={start} disabled={resolve.isPending || planned.length === 0}>
         {resolve.isPending ? m.resolve_progress({ done, total }) : m.resolve_all()}
       </Button>
-      {resolve.error && (
-        <p role="alert" className="w-full text-sm text-danger">
-          {errorMessage(resolve.error)}
-        </p>
-      )}
+      <ErrorNote error={resolve.error} className="w-full" />
     </Card>
   );
 }

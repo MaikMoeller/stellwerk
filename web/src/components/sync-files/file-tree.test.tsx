@@ -13,7 +13,7 @@ const context: TreeContext = {
   device,
   devices: [device],
   ownChanges: 1,
-  done: undefined,
+  settled: () => false,
   onDone: () => {},
 };
 const version = { size: 1, modified: 1, deleted: false, changedBy: null };

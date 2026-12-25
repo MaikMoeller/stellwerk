@@ -1,6 +1,9 @@
 import type { Device, Mode, Overview, ShareChange } from "../api/types";
 import { m } from "../paraglide/messages.js";
 import { onlyEdits } from "./drafts";
+import { cellKey, deviceById, folderById, shareOf } from "./share-index";
+
+export { cellKey } from "./share-index";
 
 // The folder × device matrix as data: what is stored, what the draft changes, what "Apply"
 // sends. Pure functions, tested without React.
@@ -40,8 +43,6 @@ export function cellName(folder: string, device: string, mode: CellMode, badge?:
 /** Changed cells only, by [`cellKey`]. */
 export type Draft = ReadonlyMap<string, CellMode>;
 
-export const cellKey = (folderId: string, deviceId: string) => `${folderId}\u0000${deviceId}`;
-
 /** The folder and device of a [`cellKey`]. */
 function cellIds(key: string): [folderId: string, deviceId: string] {
   const [folderId = "", deviceId = ""] = key.split("\u0000");
@@ -49,8 +50,7 @@ function cellIds(key: string): [folderId: string, deviceId: string] {
 }
 
 export function storedMode(overview: Overview, folderId: string, deviceId: string): CellMode {
-  const share = overview.shares.find((s) => s.folderId === folderId && s.deviceId === deviceId);
-  return share?.mode ?? "off";
+  return shareOf(overview, folderId, deviceId)?.mode ?? "off";
 }
 
 export function cellMode(
@@ -94,9 +94,7 @@ export function draftChanges(
 ): ShareChange[] {
   return [...draft].flatMap(([key, mode]): ShareChange[] => {
     const [folderId, deviceId] = cellIds(key);
-    const known =
-      overview.folders.some((f) => f.id === folderId) &&
-      overview.devices.some((d) => d.id === deviceId);
+    const known = folderById(overview, folderId) && deviceById(overview.devices, deviceId);
     if (!known || mode === storedMode(overview, folderId, deviceId)) return [];
     if (mode === "off") return [{ folderId, deviceId, mode: null }];
     const path = storedMode(overview, folderId, deviceId) === "off" ? paths[key]?.trim() : "";
@@ -106,7 +104,7 @@ export function draftChanges(
 
 /** Whether the agent runs on the device; a phone without it takes folders in its app. */
 const hasAgent = (overview: Overview, deviceId: string) =>
-  overview.devices.find((d) => d.id === deviceId)?.managed ?? true;
+  deviceById(overview.devices, deviceId)?.managed ?? true;
 
 /**
  * Draft cells that put a folder on a device that does not hold it yet: they need a path. Not
@@ -122,13 +120,17 @@ export function newShares(
     .map(({ folderId, deviceId }) => ({ folderId, deviceId }));
 }
 
+/** [`waitingFor`] with a draft. */
+export const offlineChanges = (overview: Overview, draft: Draft): number =>
+  waitingFor(overview, draftChanges(overview, draft));
+
 /**
- * How many draft changes touch devices that are offline now. A phone without an agent waits
- * for nothing: the hub takes the change at once and offers it when the phone comes.
+ * How many changes touch devices that are offline now. A phone without an agent waits for
+ * nothing: the hub takes the change at once and offers it when the phone comes.
  */
-export function offlineChanges(overview: Overview, draft: Draft): number {
-  return draftChanges(overview, draft).filter((change) => {
-    const device = overview.devices.find((d) => d.id === change.deviceId);
+export function waitingFor(overview: Overview, changes: readonly ShareChange[]): number {
+  return changes.filter((change) => {
+    const device = deviceById(overview.devices, change.deviceId);
     return device?.managed !== false && !device?.online;
   }).length;
 }
@@ -142,4 +144,12 @@ export function isWaiting(device: Device, revision: number): boolean {
 /** Devices shown as columns: approved ones, in the order the Zentrale lists them. */
 export function matrixDevices(overview: Overview): Device[] {
   return overview.devices.filter((d) => d.approved);
+}
+
+const UNTOUCHED: Draft = new Map();
+
+/** The draft of one folder; always the same empty one if it has none, so its row stays as it is. */
+export function draftOf(draft: Draft, folderId: string): Draft {
+  const own = [...draft].filter(([key]) => key.startsWith(cellKey(folderId, "")));
+  return own.length > 0 ? new Map(own) : UNTOUCHED;
 }

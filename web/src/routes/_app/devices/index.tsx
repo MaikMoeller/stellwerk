@@ -7,7 +7,7 @@ import { overviewQuery, statusQuery } from "../../../backend/queries";
 import { DeviceCard, HubCard } from "../../../components/device-card";
 import { DeviceList } from "../../../components/device-list";
 import { PageHeader } from "../../../components/layout";
-import { LoadState } from "../../../components/load-state";
+import { LoadState, StatusError } from "../../../components/load-state";
 import { PairDialog } from "../../../components/pair-dialog";
 import { UpdateAll } from "../../../components/update-all";
 import { WaitingDevices } from "../../../components/waiting-devices";
@@ -28,7 +28,7 @@ const segment = (active: boolean) =>
 
 function Devices() {
   const { data: overview, error } = useQuery(overviewQuery);
-  const { data: live } = useQuery(statusQuery);
+  const { data: live, error: liveError } = useQuery(statusQuery);
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<DeviceFilter>("all");
   const [view, setView] = useState<DeviceView>(() => loadDeviceView(localStorage));
@@ -79,6 +79,7 @@ function Devices() {
       ) : (
         <LoadState error={error} />
       )}
+      {overview && <StatusError live={live} error={liveError} />}
       <WaitingDevices waiting={live?.waiting ?? []} phones={live?.pending ?? []} />
       {overview &&
         (view === "cards" ? (

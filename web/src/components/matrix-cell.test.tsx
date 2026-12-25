@@ -1,6 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import type { Device, Folder, Live, Overview } from "../api/types";
+import { matrixRow } from "../lib/cell";
 import { MatrixCell } from "./matrix-cell";
 
 const folder = { id: "f1", label: "Projekte" } as Folder;
@@ -16,6 +17,7 @@ const overview = (d: Device) =>
 // Der Hub teilt den Ordner, das Gerät hat ihn (noch) nicht in seiner Konfiguration.
 const live = {
   devices: {},
+  conflicts: {},
   hub: {
     folders: {},
     completion: {
@@ -24,23 +26,19 @@ const live = {
   },
 } as unknown as Live;
 
-const show = (d: Device) =>
-  render(
+const show = (d: Device) => {
+  const [cell] = matrixRow(overview(d), live, new Map(), folder, [d]).cells;
+  if (!cell) throw new Error("no cell");
+  return render(
     <table>
       <tbody>
         <tr>
-          <MatrixCell
-            overview={overview(d)}
-            live={live}
-            folder={folder}
-            device={d}
-            draft={new Map()}
-            onSet={() => {}}
-          />
+          <MatrixCell folderId={folder.id} folder={folder.label} cell={cell} onSet={() => {}} />
         </tr>
       </tbody>
     </table>,
   );
+};
 
 describe("MatrixCell", () => {
   it("marks an open invitation on a phone without an agent", () => {

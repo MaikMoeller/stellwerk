@@ -12,7 +12,7 @@ test("a change made elsewhere shows at once", async ({ page }) => {
 
 test("a lost connection is shown, and what was missed comes once it is back", async ({ page }) => {
   const server = await fakeServer(page);
-  const link = page.getByRole("status");
+  const link = page.getByRole("complementary").getByRole("status");
   await page.goto("/");
   await expect(link).toHaveText("Server online");
   server.drop();

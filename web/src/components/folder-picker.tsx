@@ -3,10 +3,10 @@ import { ArrowUp, Folder, FolderOpen, House } from "lucide-react";
 import { type FormEvent, useState } from "react";
 import type { Device } from "../api/types";
 import { api } from "../backend";
-import { errorMessage } from "../lib/errors";
 import { m } from "../paraglide/messages.js";
 import { Button } from "./ui/button";
 import { Dialog, DialogContent, DialogTrigger } from "./ui/dialog";
+import { ErrorNote } from "./ui/feedback";
 import { Input } from "./ui/input";
 
 /**
@@ -133,7 +133,7 @@ function Browser({
         {listing.isPending && (
           <p className="p-3 text-sm text-muted-foreground">{m.picker_loading()}</p>
         )}
-        {listing.error && <p className="p-3 text-sm text-danger">{errorMessage(listing.error)}</p>}
+        <ErrorNote error={listing.error} className="p-3" />
         {directory?.dirs.length === 0 && (
           <p className="p-3 text-sm text-muted-foreground">{m.picker_empty()}</p>
         )}

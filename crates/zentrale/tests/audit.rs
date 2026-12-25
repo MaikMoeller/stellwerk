@@ -221,8 +221,9 @@ async fn deleted_copies_and_a_new_pairing_code_are_logged() {
     let folder = app.store().create_folder("Weg", 1).await.unwrap();
     std::fs::create_dir_all(dir.path().join("folders").join(&folder.syncthing_folder_id)).unwrap();
     let with_copy = format!("/api/folders/{}?hubCopy=delete", folder.id);
-    let (status, _) = admin.send(&router, "DELETE", &with_copy, None).await;
-    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, answer) = admin.send(&router, "DELETE", &with_copy, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(answer, json!({ "hubCopyDeleted": true }));
 
     let uri = "/api/leftovers/abcde-12345";
     let (status, answer) = admin.send(&router, "DELETE", uri, None).await;
