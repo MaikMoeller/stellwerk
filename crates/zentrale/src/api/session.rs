@@ -164,8 +164,9 @@ pub async fn login(
             "no password set yet; run `stellwerk set-password` on the server",
         )
     })?;
-    if !password_accepted(&app, login.password, hash).await {
-        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "wrong password"));
+    let wrong_password = || ApiError::new(StatusCode::UNAUTHORIZED, "wrong password");
+    if !password_accepted(&app, login.password, hash.clone()).await {
+        return Err(wrong_password());
     }
     let token = new_token();
     let session = Session {
@@ -173,7 +174,9 @@ pub async fn login(
         csrf_token: new_token(),
         expires_at: now() + SESSION_LIFETIME_SECS,
     };
-    app.store().create_session(&session).await?;
+    if !app.store().create_session(&session, &hash).await? {
+        return Err(wrong_password());
+    }
     let body = SessionInfo {
         logged_in: true,
         password_set: true,

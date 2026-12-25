@@ -473,6 +473,24 @@ async fn timed_login(router: Router, password: &'static str) -> (StatusCode, Dur
     (status, started.elapsed())
 }
 
+/// Wird das Passwort gewechselt, während eine Anmeldung noch wartet, gilt für sie das neue.
+#[tokio::test]
+async fn a_login_still_waiting_does_not_get_in_with_the_old_password() {
+    let (router, app, _dir) = app().await;
+    logged_in(&router, &app).await;
+
+    let others = app.login_failures().lock().await;
+    let mut waiting = tokio::spawn(timed_login(router, PASSWORD));
+    // Lange genug, um das gespeicherte Passwort zu lesen; dann hält sie die Prüfung davor auf.
+    let early = tokio::time::timeout(Duration::from_millis(500), &mut waiting).await;
+    assert!(early.is_err(), "the login did not wait");
+    let new = hash_password("another long password").unwrap();
+    app.store().set_admin_password_hash(&new).await.unwrap();
+    drop(others);
+
+    assert_eq!(waiting.await.unwrap().0, StatusCode::UNAUTHORIZED);
+}
+
 #[tokio::test]
 async fn parallel_wrong_logins_are_no_faster_than_serial_ones() {
     let (router, app, _dir) = app().await;

@@ -44,14 +44,20 @@ impl Store {
         Ok(())
     }
 
-    pub async fn create_session(&self, session: &Session) -> Result<()> {
-        sqlx::query("INSERT INTO sessions (token_hash, csrf_token, expires_at) VALUES (?, ?, ?)")
-            .bind(&session.token_hash)
-            .bind(&session.csrf_token)
-            .bind(session.expires_at)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
+    /// Legt die Sitzung an, wenn `password_hash`, gegen den die Anmeldung geprüft wurde, noch der
+    /// gespeicherte ist; ein neues Passwort beendet auch Anmeldungen, die gerade noch warten.
+    pub async fn create_session(&self, session: &Session, password_hash: &str) -> Result<bool> {
+        let created = sqlx::query(
+            "INSERT INTO sessions (token_hash, csrf_token, expires_at) \
+             SELECT ?, ?, ? FROM admin WHERE id = 1 AND password_hash = ?",
+        )
+        .bind(&session.token_hash)
+        .bind(&session.csrf_token)
+        .bind(session.expires_at)
+        .bind(password_hash)
+        .execute(&self.pool)
+        .await?;
+        Ok(created.rows_affected() == 1)
     }
 
     /// The session if it exists and has not expired; expired ones are cleared on the way.
@@ -128,8 +134,10 @@ mod tests {
             csrf_token: "csrf".into(),
             expires_at,
         };
-        store.create_session(&session("live", 100)).await.unwrap();
-        store.create_session(&session("old", 10)).await.unwrap();
+        store.set_admin_password_hash("first").await.unwrap();
+        for session in [session("live", 100), session("old", 10)] {
+            assert!(store.create_session(&session, "first").await.unwrap());
+        }
 
         assert_eq!(store.session("old", 50).await.unwrap(), None);
         assert_eq!(
@@ -143,5 +151,7 @@ mod tests {
             store.admin_password_hash().await.unwrap().as_deref(),
             Some("hash")
         );
+        let late = store.create_session(&session("late", 100), "first").await;
+        assert!(!late.unwrap());
     }
 }
