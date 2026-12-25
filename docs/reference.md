@@ -123,7 +123,7 @@ agent.
 is given, and starts it. Run it again after moving the binary, or to restart the agent.
 
 On Windows there is a second program, `stellwerk-agent-background.exe`: the same agent without a
-console window, which the task starts at login. It runs `run` and writes its log to `agent.log`.
+console window, which the task starts at login and whenever it doesn't run. It runs `run` and writes its log to `agent.log`.
 
 ### Agent data directory { #agent-data-directory }
 
@@ -142,6 +142,8 @@ By default:
 | `syncthing-bin/` | the downloaded and verified Syncthing release |
 | `agent.log` | the log on macOS and Windows (on Linux it goes to the journal) |
 | `status.json` | the running agent's status for `stellwerk-agent status`; rewritten on every change and once a minute, removed when the agent stops |
+| `agent.lock` | locked while an agent runs, so that no second one starts with this directory |
+| `update.json` | after an update, until the new version has proved itself: the versions and the number of starts |
 | `stop` | written by `service uninstall` to ask a running agent to stop; removed by the agent |
 | `ignore.d/*.list` | exclusions that other programs on this device write (below) |
 
@@ -161,8 +163,12 @@ pattern from the folder's root that matches exactly that path (characters that S
 read specially are escaped, with `\` or `|` on Windows). A path that reaches the folder through a
 link counts as inside it. The pattern goes before the first line with `!` or `#include`, because
 Syncthing stops at the first matching pattern. The agent applies the lists with every desired state
-and rereads them every 10 seconds, so a changed list takes effect without the server; if applying
-fails, it tries again after a pause that grows up to an hour. The lists stay on the device: the
+and rereads them every 10 seconds, so a changed list takes effect without the server, once two
+readings in a row are the same; if applying fails, it tries again after a pause that grows up to an
+hour. While a list cannot be read, the exclusions stay as they were. If the agent has not read the
+lists since it last connected, it changes nothing in Syncthing and shows the reason as an error on
+the device. Programs should write a list to another name and rename it, so that the agent never sees
+half of it. The lists stay on the device: the
 patterns from the server are unchanged, and every other device gets the same exclusions from its
 own list.
 

@@ -342,7 +342,8 @@ service starts it from that location.
 `stellwerk-agent-setup-windows-x86_64.exe` does all of that in one go, for the current user and
 without administrator rights: it installs both programs to `%LOCALAPPDATA%\Programs\Stellwerk`,
 asks for the server's address and the code (empty for pairing on the LAN), pairs the device and
-sets up the task. **Settings → Apps → Stellwerk Agent → Uninstall** stops and removes it; the
+sets up the task. If pairing fails, an agent that is already installed keeps running unchanged.
+**Settings → Apps → Stellwerk Agent → Uninstall** stops and removes it; the
 data directory stays, so the pairing is kept when you install again.
 
 Without prompts, e.g. for a deployment script:
@@ -365,6 +366,10 @@ stays. `stellwerk-agent run` runs it in the foreground instead, e.g. to follow i
 | Linux | systemd user unit `~/.config/systemd/user/stellwerk-agent.service` | `journalctl --user -u stellwerk-agent` |
 | macOS | launchd agent `~/Library/LaunchAgents/io.github.firsttris.stellwerk.agent.plist` | `agent.log` in the data directory |
 | Windows | task `Stellwerk\Agent` in Task Scheduler at login, starts `stellwerk-agent-background.exe` (without a window) | `agent.log` in the data directory |
+
+On Windows the task also tries every minute to start the agent, which does nothing while it runs. So
+an agent you end in Task Manager or Task Scheduler comes back; to keep it off, disable the task or run
+`service uninstall`.
 
 The service remembers the binary path and the data directory it was installed with. If you moved
 the binary, run `service install` again from the new location.
@@ -393,8 +398,25 @@ fails, nothing is replaced and the old agent keeps running.
 On Windows the agent takes the release's zip with both programs. Windows does not let a running
 program be overwritten, but renamed: the running files move aside as `stellwerk-agent.old.exe` and
 `stellwerk-agent-background.old.exe`, the new ones take their place, and the agent exits. The
-task starts it again within a minute (its restart interval), and the new agent removes the `.old`
-files. The entry under **Settings → Apps** keeps showing the version of the installer.
+task starts it again within a minute. The entry under **Settings → Apps** keeps showing the version
+of the installer.
+
+**Once, when updating from v0.5.0 or older on Windows:** the task of these versions may not start the
+agent again after the update, and until it starts, nothing syncs there. So update one Windows device
+first and wait until it is back before you use **Update all**. If it stays offline, sign out and in
+again on it, or run the installer; the new agent then renews the task itself.
+
+**If the new version doesn't run**, the previous one comes back by itself: until the server has
+accepted the new agent, the old program stays next to it (`stellwerk-agent.previous`, on Windows the
+`.old.exe` files), and after five failed starts in a row it takes its place again. **Devices** then
+shows the old version and “Update available”, and the agent's log the reason. A server that cannot be
+reached doesn't count as a failure. If the new version brings a newer Syncthing, the old one cannot
+come back, because its Syncthing can't read the newer data; install a later, repaired version as
+described below. Updating from v0.5.0 or older keeps no old program yet.
+
+To go back by hand after a welcome, stop the agent with `service uninstall`, put the older release's
+program in its place and run `service install`. This too works only between versions with the same
+Syncthing; a device's page under **Devices** shows its version.
 
 Agents before v0.1.12, and on Windows before v0.1.17, cannot update themselves. For them
 **Devices** shows the command to copy instead: the install script of the server's version, given

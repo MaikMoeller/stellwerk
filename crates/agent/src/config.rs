@@ -57,7 +57,11 @@ fn write_private(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     options.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
-    options.open(path)?.write_all(contents)
+    let mut file = options.open(path)?;
+    file.write_all(contents)?;
+    // Vor dem Umbenennen auf der Platte: Nach einem Stromausfall stünde sonst je nach Dateisystem
+    // eine leere Datei unter dem Namen, und der Schlüssel des Geräts wäre weg.
+    file.sync_all()
 }
 
 /// The WebSocket URL for a Zentrale base URL: `https://x` → `wss://x/api/agent/ws`.

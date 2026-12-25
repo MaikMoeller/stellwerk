@@ -19,13 +19,39 @@ use crate::local_ignores;
 /// das niemand kürzt.
 const RETRY_MAX: Duration = Duration::from_secs(3600);
 
+/// Zwischen zwei Lesungen der Listen, die gleich ausfallen müssen, damit sie gelten: Ein Programm,
+/// das seine Liste erst leert und dann schreibt, ist dazwischen fertig.
+const SETTLE: Duration = Duration::from_millis(500);
+
+/// So oft wird vor dem ersten Anwenden gelesen, bis zwei Lesungen gleich sind.
+const READS: usize = 10;
+
+/// So lange darf das Auflösen der Ordnerpfade dauern; auf einem toten Netzlaufwerk endet es nie.
+const RESOLVE_LIMIT: Duration = Duration::from_secs(30);
+
 /// Ein Anwenden, das läuft. Ein neuer Zustand bricht es nicht ab: Syncthing führt eine angefangene
 /// Anfrage auch ohne Empfänger aus, und sie könnte nach denen des nächsten ankommen. Nur am Ende der
 /// Sitzung ist das Warten begrenzt ([`Applying::settle`]).
 struct Attempt {
     /// Dem Server melden, auch wenn die Fehler dieselben sind: ein neuer Zustand oder neue Listen.
     announce: bool,
-    running: Pin<Box<dyn Future<Output = Applied> + Send>>,
+    running: Pin<Box<dyn Future<Output = Outcome> + Send>>,
+}
+
+/// Woher ein Versuch die Listen nimmt.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Lists {
+    /// Frisch gelesen: Mit dem neuen Zustand kann ein Ordner kommen, dessen Ausschlüsse eben erst
+    /// dazukamen, und ohne sie würde er gleich eingelesen.
+    Read,
+    /// Die geltenden, wenn diese Sitzung schon welche hat.
+    Known,
+}
+
+/// Was ein Versuch ergab, und die Listen, mit denen er lief; `None`: nicht lesbar.
+struct Outcome {
+    applied: Applied,
+    lists: Option<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -48,8 +74,12 @@ pub struct Applying {
     state: Option<DesiredState>,
     /// Er kam, während noch ein Versuch lief.
     waiting: bool,
-    /// Die Listen beim letzten Versuch.
-    lists: String,
+    /// Die Listen, die gelten; `None`, solange diese Sitzung sie noch nicht lesen konnte.
+    lists: Option<String>,
+    /// Geänderte Listen, einmal gelesen: Sie gelten, wenn die nächste Lesung gleich ist.
+    changed: Option<String>,
+    /// Warum die Listen zuletzt nicht lesbar waren; nur einmal im Log.
+    unreadable: Option<String>,
     attempt: Option<Attempt>,
     retry: Option<Retry>,
     /// Die Fehler, die der Server kennt.
@@ -65,7 +95,9 @@ impl Applying {
             first_pause,
             state: None,
             waiting: false,
-            lists: String::new(),
+            lists: None,
+            changed: None,
+            unreadable: None,
             attempt: None,
             retry: None,
             reported: Vec::new(),
@@ -81,7 +113,7 @@ impl Applying {
         self.state = Some(state);
         self.waiting = self.attempt.is_some();
         if !self.waiting {
-            self.begin(local_ignores::read_lists(&self.lists_dir), true);
+            self.begin(true, Lists::Read);
         }
     }
 
@@ -91,28 +123,67 @@ impl Applying {
         if self.state.is_none() || self.attempt.is_some() {
             return;
         }
-        let lists = local_ignores::read_lists(&self.lists_dir);
-        if lists != self.lists {
+        if self.lists_changed() {
             tracing::info!("exclusion lists changed; applying them");
-            self.begin(lists, true);
-        } else if self.retry.is_some_and(|retry| Instant::now() >= retry.at) {
+            self.begin(true, Lists::Known);
+        } else if self.lists_readable_again()
+            || self.retry.is_some_and(|retry| Instant::now() >= retry.at)
+        {
             tracing::info!("trying again to apply the desired state");
-            self.begin(lists, false);
+            self.begin(false, Lists::Known);
         }
     }
 
+    /// Liest die Listen und übernimmt geänderte, sobald zwei Lesungen gleich ausfallen. Sind sie
+    /// nicht lesbar, gelten die letzten weiter: Ohne sie würden die ausgenommenen Dateien
+    /// synchronisiert.
+    fn lists_changed(&mut self) -> bool {
+        let lists = match local_ignores::read_lists(&self.lists_dir) {
+            Ok(lists) => lists,
+            Err(err) => {
+                let reason = format!("{err:#}");
+                if self.unreadable.as_ref() != Some(&reason) {
+                    tracing::warn!("keeping the exclusions as they are: {reason}");
+                }
+                self.unreadable = Some(reason);
+                self.changed = None;
+                return false;
+            }
+        };
+        self.unreadable = None;
+        if self.lists.is_none() || self.lists.as_ref() == Some(&lists) {
+            self.changed = None;
+            return false;
+        }
+        if self.changed.as_ref() == Some(&lists) {
+            self.changed = None;
+            self.lists = Some(lists);
+            return true;
+        }
+        self.changed = Some(lists);
+        false
+    }
+
+    /// Der erste Versuch scheiterte an den Listen, und jetzt lassen sie sich lesen; er wartet
+    /// selbst, bis sie sich nicht mehr ändern.
+    fn lists_readable_again(&self) -> bool {
+        self.lists.is_none() && self.unreadable.is_none()
+    }
+
     /// `announce`: ein neuer Anlass, kein weiterer Versuch; die Pausen beginnen von vorn.
-    fn begin(&mut self, lists: String, announce: bool) {
-        let Some(state) = &self.state else { return };
-        let state = with_lists(state, &lists);
-        let syncthing = self.syncthing.clone();
+    fn begin(&mut self, announce: bool, lists: Lists) {
+        let Some(state) = self.state.clone() else {
+            return;
+        };
         if announce {
             self.retry = None;
         }
-        self.lists = lists;
+        let syncthing = self.syncthing.clone();
+        let known = self.lists.clone();
+        let dir = self.lists_dir.clone();
         self.attempt = Some(Attempt {
             announce,
-            running: Box::pin(async move { apply(&syncthing, &state).await }),
+            running: Box::pin(attempt(syncthing, state, known, lists, dir)),
         });
     }
 
@@ -122,15 +193,16 @@ impl Applying {
         let Some(attempt) = &mut self.attempt else {
             return std::future::pending().await;
         };
-        let applied = attempt.running.as_mut().await;
+        let Outcome { applied, lists } = attempt.running.as_mut().await;
         let report = attempt.announce || !same_errors(&applied.errors, &self.reported);
         self.attempt = None;
+        self.lists = lists;
         self.retry = (!applied.errors.is_empty()).then(|| self.next_retry());
         if report {
             self.reported.clone_from(&applied.errors);
         }
         if std::mem::take(&mut self.waiting) {
-            self.begin(local_ignores::read_lists(&self.lists_dir), true);
+            self.begin(true, Lists::Read);
         }
         Finished { applied, report }
     }
@@ -157,6 +229,82 @@ impl Applying {
 /// Dieselben Fehler, gleich in welcher Reihenfolge.
 fn same_errors(a: &[ApplyError], b: &[ApplyError]) -> bool {
     a.iter().all(|error| b.contains(error)) && b.iter().all(|error| a.contains(error))
+}
+
+/// Ein Versuch. Sind die Listen gerade nicht lesbar, gelten die der Sitzung weiter; ohne lesbare
+/// Listen und ohne bekannte ändert er nichts und meldet das: Syncthing behält die Muster von vorher.
+async fn attempt(
+    syncthing: Client,
+    state: DesiredState,
+    known: Option<String>,
+    from: Lists,
+    dir: PathBuf,
+) -> Outcome {
+    let lists = match known {
+        Some(lists) if from == Lists::Known => Ok(lists),
+        known => settled_lists(&dir, known.as_deref()).await.or_else(|err| {
+            known
+                .inspect(|_| tracing::warn!("keeping the exclusions as they are: {err:#}"))
+                .ok_or(err)
+        }),
+    };
+    let lists = match lists {
+        Ok(lists) => lists,
+        Err(err) => {
+            return Outcome {
+                applied: failed(state.revision, format!("exclusion lists: {err:#}")),
+                lists: None,
+            };
+        }
+    };
+    let applied = match resolved(state.clone(), lists.clone()).await {
+        Ok(state) => apply(&syncthing, &state).await,
+        Err(message) => failed(state.revision, message),
+    };
+    Outcome {
+        applied,
+        lists: Some(lists),
+    }
+}
+
+/// Die Listen, zweimal gleich gelesen; `known` ist schon eine Lesung.
+async fn settled_lists(dir: &Path, known: Option<&str>) -> anyhow::Result<String> {
+    let mut last = local_ignores::read_lists(dir)?;
+    if known == Some(&last) || !dir.exists() {
+        return Ok(last);
+    }
+    for _ in 1..READS {
+        tokio::time::sleep(SETTLE).await;
+        let lists = local_ignores::read_lists(dir)?;
+        if lists == last {
+            return Ok(lists);
+        }
+        last = lists;
+    }
+    anyhow::bail!("{} keeps changing", dir.display())
+}
+
+/// Ein Versuch, der nicht bis zu Syncthing kam.
+fn failed(revision: u64, message: String) -> Applied {
+    tracing::warn!("{message}");
+    let folder = None;
+    Applied {
+        revision,
+        errors: vec![ApplyError { folder, message }],
+    }
+}
+
+/// [`with_lists`] neben der Laufzeit: Es löst Pfade im Dateisystem auf, und eins, das nicht
+/// antwortet, darf den Agenten nicht anhalten.
+async fn resolved(state: DesiredState, lists: String) -> Result<DesiredState, String> {
+    if local_ignores::paths(&lists).is_empty() {
+        return Ok(state);
+    }
+    let resolving = tokio::task::spawn_blocking(move || with_lists(&state, &lists));
+    match tokio::time::timeout(RESOLVE_LIMIT, resolving).await {
+        Ok(state) => state.map_err(|err| err.to_string()),
+        Err(_) => Err("exclusion lists: a folder's file system does not answer".into()),
+    }
 }
 
 /// The desired state with the exclusions of other programs on this device added.

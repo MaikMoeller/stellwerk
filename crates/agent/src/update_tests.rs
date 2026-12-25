@@ -81,6 +81,9 @@ async fn a_binary_that_runs_as_the_wanted_agent_replaces_the_old_one() {
     replace(&exe, &new, "0.2.0").await.unwrap();
     assert_eq!(std::fs::read(&exe).unwrap(), new);
     assert!(!exe.with_extension("new").exists());
+
+    go_back(&exe).unwrap();
+    assert_eq!(std::fs::read(&exe).unwrap(), b"old");
 }
 
 #[cfg(unix)]
@@ -213,8 +216,82 @@ async fn a_stalled_download_ends_before_the_zentrale_stops_waiting() {
     assert_eq!(std::fs::read(&exe).unwrap(), b"old");
 }
 
+/// Jede Antwort für sich bleibt unter der Grenze, das ganze Update nicht.
+#[tokio::test]
+async fn the_limit_covers_the_whole_update() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((mut socket, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let _ = socket.read(&mut [0; 1024]).await;
+                tokio::time::sleep(Duration::from_millis(1500)).await;
+                let reply =
+                    "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nabcd  x";
+                let _ = socket.write_all(reply.as_bytes()).await;
+            });
+        }
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("stellwerk-agent");
+    std::fs::write(&exe, "old").unwrap();
+    let limit = Duration::from_secs(2);
+    let error = install_within(limit, &base, &exe, "0.2.0", "x")
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("longer"), "{error:#}");
+}
+
+/// Ein Programm, das bei `--version` hängt, hielte sonst jedes weitere Update auf.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_new_program_that_hangs_is_ended_with_the_update() {
+    let dir = tempfile::tempdir().unwrap();
+    let exe = dir.path().join("stellwerk-agent");
+    std::fs::write(&exe, "old").unwrap();
+    let name = "stellwerk-agent-linux-x86_64";
+    let pid_file = dir.path().join("pid");
+    let body = format!("echo $$ > '{}'\nexec sleep 600", pid_file.display());
+    let hanging = script(dir.path(), "hanging", &body);
+    let base = release(vec![
+        (
+            "/v0.2.0/SHA256SUMS".into(),
+            format!("{}  {name}\n", sha256(&hanging)).into_bytes(),
+        ),
+        (format!("/v0.2.0/{name}"), hanging),
+    ])
+    .await;
+    let limit = Duration::from_secs(3);
+    let error = install_within(limit, &base, &exe, "0.2.0", name)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("longer"), "{error:#}");
+    assert_eq!(std::fs::read(&exe).unwrap(), b"old");
+    assert!(!exe.with_extension("new").exists());
+
+    let pid = std::fs::read_to_string(pid_file).unwrap();
+    let runs = || {
+        std::process::Command::new("kill")
+            .args(["-0", pid.trim()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    for _ in 0..50 {
+        if !runs() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!runs(), "the new program is still running");
+    let next = script(dir.path(), "next", "echo stellwerk-agent 0.2.0");
+    replace(&exe, &next, "0.2.0").await.unwrap();
+}
+
 /// A session that drops during a download leaves that update running, and the next session
-/// takes a new request: two can be at this point at once.
+/// takes a new request: two can be at this point at once. [`crate::updates::Updates`] lets one after the other in.
 #[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn two_updates_at_the_same_time_both_get_through() {
@@ -223,8 +300,13 @@ async fn two_updates_at_the_same_time_both_get_through() {
     let new = script(dir.path(), "new", "echo stellwerk-agent 0.2.0");
     for round in 0..50 {
         std::fs::write(&exe, "old").unwrap();
-        let (first, second) =
-            tokio::join!(replace(&exe, &new, "0.2.0"), replace(&exe, &new, "0.2.0"));
+        let updates = crate::updates::Updates::default();
+        let update = || {
+            let (updates, exe, new) = (updates.clone(), exe.clone(), new.clone());
+            tokio::spawn(async move { updates.run(replace(&exe, &new, "0.2.0")).await })
+        };
+        let (first, second) = tokio::join!(update(), update());
+        let (first, second) = (first.unwrap(), second.unwrap());
         assert!(
             first.is_ok() && second.is_ok(),
             "round {round}: {first:?} {second:?}"

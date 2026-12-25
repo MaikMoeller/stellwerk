@@ -5,8 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context;
-use futures_util::stream::{SplitSink, SplitStream};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::StreamExt;
 use stellwerk_engine::home::{expand_tilde, home_dir};
 use stellwerk_engine::monitor::Snapshot;
 use stellwerk_engine::{Client, files, out_of_sync};
@@ -22,6 +21,8 @@ use tokio_tungstenite::tungstenite::Message;
 use crate::applying::Applying;
 use crate::config::{self, AgentConfig};
 use crate::status::{self, Feed, Link};
+use crate::updates::Updates;
+use crate::wire::{Frame, Outgoing, next_frame, receive};
 use crate::{identity, update};
 
 /// What the agent tells the Zentrale about itself besides its key.
@@ -31,6 +32,17 @@ pub struct Report {
     pub os: String,
     pub syncthing_id: String,
     pub syncthing_version: String,
+}
+
+/// Was jede Sitzung braucht und sich zwischen ihnen nicht ändert.
+#[derive(Clone, Copy)]
+pub struct Agent<'a> {
+    pub data_dir: &'a Path,
+    pub syncthing: &'a Client,
+    pub report: &'a Report,
+    /// Erfährt, was das Tray-Icon zeigt.
+    pub feed: &'a Feed,
+    pub updates: &'a Updates,
 }
 
 /// How a session ended without an error.
@@ -69,27 +81,16 @@ pub const HEARTBEAT: Heartbeat = Heartbeat {
 };
 
 /// Runs one connection until it closes. `status` is the monitor's latest snapshot, sent on
-/// connecting and on change; `feed` erfährt, was das Tray-Icon zeigt.
+/// connecting and on change.
 pub async fn run(
-    data_dir: &Path,
+    agent: Agent<'_>,
     config: &mut AgentConfig,
-    syncthing: &Client,
-    report: &Report,
     status: &mut watch::Receiver<Snapshot>,
-    feed: &Feed,
     heartbeat: Heartbeat,
 ) -> Ended {
-    let mut applying = Applying::new(syncthing.clone(), data_dir, heartbeat.lists);
-    let how = follow(
-        data_dir,
-        config,
-        &mut applying,
-        report,
-        status,
-        feed,
-        heartbeat,
-    )
-    .await;
+    let feed = agent.feed;
+    let mut applying = Applying::new(agent.syncthing.clone(), agent.data_dir, heartbeat.lists);
+    let how = follow(agent, config, &mut applying, status, heartbeat).await;
     let welcomed = feed.link() == Link::Connected;
     // Vor dem Warten: Tray und Statusdatei sollen die Trennung gleich zeigen.
     feed.update(|shown| shown.link = link_after(how.as_ref().ok()));
@@ -113,14 +114,13 @@ fn link_after(ended: Option<&End>) -> Link {
     reason = "von vor der Regel; wird in einem eigenen Pull Request geteilt"
 )]
 async fn follow(
-    data_dir: &Path,
+    agent: Agent<'_>,
     config: &mut AgentConfig,
     applying: &mut Applying,
-    report: &Report,
     status: &mut watch::Receiver<Snapshot>,
-    feed: &Feed,
     heartbeat: Heartbeat,
 ) -> anyhow::Result<End> {
+    let feed = agent.feed;
     let url = config::ws_url(&config.server)?;
     let connector = crate::ca::connector(config.ca.as_deref())?;
     let connecting =
@@ -132,7 +132,8 @@ async fn follow(
             anyhow::anyhow!("connecting to {url}: no answer for {seconds} s")
         })?
         .with_context(|| format!("connecting to {url}"))?;
-    let (mut sink, mut stream) = socket.split();
+    let (sink, mut stream) = socket.split();
+    let mut sink = Outgoing::new(sink, heartbeat.silence);
 
     let challenge = tokio::time::timeout(heartbeat.silence, receive(&mut stream))
         .await
@@ -142,8 +143,8 @@ async fn follow(
         Some(ServerMessage::Rejected { reason }) => return Ok(End::Rejected(reason)),
         _ => anyhow::bail!("the Zentrale did not send a challenge"),
     };
-    let hello = hello(config, report, &nonce)?;
-    send(&mut sink, &AgentMessage::Hello(hello)).await?;
+    let hello = hello(config, agent.report, &nonce)?;
+    sink.send(&AgentMessage::Hello(hello)).await?;
 
     let mut ping = tokio::time::interval_at(Instant::now() + heartbeat.every, heartbeat.every);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -152,7 +153,6 @@ async fn follow(
     // Folder listings and searches run on their own and send their answer through here, so a
     // search of up to 10 s holds up neither the desired state nor the folder picker.
     let (answer_tx, mut answers) = tokio::sync::mpsc::unbounded_channel();
-    let mut updating = false;
     let mut lists_tick =
         tokio::time::interval_at(Instant::now() + heartbeat.lists, heartbeat.lists);
     lists_tick.set_missed_tick_behavior(MissedTickBehavior::Delay);
@@ -172,7 +172,7 @@ async fn follow(
                     ServerMessage::Welcome { device } => {
                         tracing::info!(%device, "connected to the Zentrale");
                         if config.enrollment_code.take().is_some() {
-                            config::save(data_dir, config)?;
+                            config::save(agent.data_dir, config)?;
                             tracing::info!("paired");
                         }
                         welcomed = true;
@@ -202,18 +202,13 @@ async fn follow(
                         });
                     }
                     // A download takes a while: heartbeat and desired state go on meanwhile.
-                    ServerMessage::Update { id, version } if !updating => {
-                        updating = true;
-                        let answer = answer_tx.clone();
+                    ServerMessage::Update { id, version } => {
+                        let (answer, updates) = (answer_tx.clone(), agent.updates.clone());
+                        let data_dir = agent.data_dir.to_path_buf();
                         tokio::spawn(async move {
-                            tracing::info!(%version, "updating the agent");
-                            let result = update::to(&version).await.map_err(|err| format!("{err:#}"));
+                            let result = replace_agent(&updates, &version, &data_dir).await;
                             let _ = answer.send(AgentMessage::Updated { id, result });
                         });
-                    }
-                    ServerMessage::Update { id, .. } => {
-                        let result = Err("an update is already running".to_string());
-                        send(&mut sink, &AgentMessage::Updated { id, result }).await?;
                     }
                     ServerMessage::OutOfSync { id, folder, paths, limit } => {
                         let (answer, syncthing) = (answer_tx.clone(), applying.syncthing().clone());
@@ -234,22 +229,17 @@ async fn follow(
                 }
             }
             Some(answer) = answers.recv() => {
-                send(&mut sink, &answer).await?;
-                match answer {
-                    AgentMessage::Updated { result: Ok(()), .. } => return Ok(End::Updated),
-                    AgentMessage::Updated { result: Err(reason), .. } => {
-                        tracing::warn!("update failed: {reason}");
-                        updating = false;
-                    }
-                    _ => {}
+                sink.send(&answer).await?;
+                if matches!(answer, AgentMessage::Updated { result: Ok(()), .. }) {
+                    return Ok(End::Updated);
                 }
             }
-            _ = ping.tick() => sink.send(Message::Ping(Default::default())).await?,
+            _ = ping.tick() => sink.frame(Message::Ping(Default::default())).await?,
             _ = lists_tick.tick() => applying.check(),
             finished = applying.finished() => {
                 feed.update(|shown| shown.errors.clone_from(&finished.applied.errors));
                 if finished.report {
-                    send(&mut sink, &AgentMessage::Applied(finished.applied)).await?;
+                    sink.send(&AgentMessage::Applied(finished.applied)).await?;
                 }
             }
             changed = status.changed(), if welcomed => {
@@ -258,7 +248,7 @@ async fn follow(
                 }
                 let folders = status.borrow_and_update().folders.clone();
                 let status = Status { folders, can_update: update::SUPPORTED, can_explain: true };
-                send(&mut sink, &AgentMessage::Status(status)).await?;
+                sink.send(&AgentMessage::Status(status)).await?;
             }
         }
     }
@@ -278,6 +268,19 @@ fn hello(config: &AgentConfig, report: &Report, nonce: &str) -> anyhow::Result<H
         syncthing_id: DeviceId::new(&report.syncthing_id),
     };
     Ok(identity::sign_hello(&key, nonce, hello))
+}
+
+/// Tauscht den Agenten gegen `version`. Vor der Antwort steht fest, dass er ersetzt ist: Ist die
+/// Sitzung inzwischen weg, endet der Agent trotzdem.
+async fn replace_agent(updates: &Updates, version: &str, data_dir: &Path) -> Result<(), String> {
+    tracing::info!(%version, "updating the agent");
+    updates
+        .run(update::to(version, data_dir))
+        .await
+        .map_err(|err| {
+            tracing::warn!("update failed: {err:#}");
+            format!("{err:#}")
+        })
 }
 
 /// A directory for the UI's folder picker, read off the async runtime.
@@ -332,52 +335,6 @@ async fn revert(syncthing: &Client, folder: &str) -> Result<Reverted, String> {
     out_of_sync::revert(syncthing, folder, &root, files::now(), files::utc)
         .await
         .map_err(|err| err.to_string())
-}
-
-type Socket =
-    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
-type Sink = SplitSink<Socket, Message>;
-type Stream = SplitStream<Socket>;
-
-async fn send(sink: &mut Sink, message: &AgentMessage) -> anyhow::Result<()> {
-    let text = serde_json::to_string(message)?;
-    sink.send(Message::text(text)).await?;
-    Ok(())
-}
-
-/// One frame from the Zentrale, as far as the agent cares.
-enum Frame {
-    Message(ServerMessage),
-    /// A pong, a ping or a message this agent cannot read; it still shows the link is alive.
-    Other,
-    Closed,
-}
-
-/// The next frame. Unreadable messages are skipped, so a newer Zentrale does not break an
-/// older agent.
-async fn next_frame(stream: &mut Stream) -> anyhow::Result<Frame> {
-    Ok(match stream.next().await.transpose()? {
-        None | Some(Message::Close(_)) => Frame::Closed,
-        Some(Message::Text(text)) => match serde_json::from_str(&text) {
-            Ok(message) => Frame::Message(message),
-            Err(err) => {
-                tracing::warn!(%err, "unreadable message from the Zentrale");
-                Frame::Other
-            }
-        },
-        Some(_) => Frame::Other,
-    })
-}
-
-/// The next message from the Zentrale; `None` when the connection closed.
-async fn receive(stream: &mut Stream) -> anyhow::Result<Option<ServerMessage>> {
-    loop {
-        match next_frame(stream).await? {
-            Frame::Message(message) => return Ok(Some(message)),
-            Frame::Other => {}
-            Frame::Closed => return Ok(None),
-        }
-    }
 }
 
 #[cfg(test)]

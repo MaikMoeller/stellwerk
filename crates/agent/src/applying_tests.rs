@@ -61,6 +61,102 @@ async fn a_new_state_starts_the_pauses_over() {
     assert_eq!(applying.retry.unwrap().pause, Duration::from_secs(10));
 }
 
+/// Ein Datenverzeichnis mit einer Liste, und der Agent dazu, der sie schon angewendet hat.
+async fn with_a_list(text: &str) -> (tempfile::TempDir, PathBuf, Applying) {
+    let data = tempfile::tempdir().unwrap();
+    let dir = local_ignores::dir(data.path());
+    std::fs::create_dir(&dir).unwrap();
+    let list = dir.join("spielstand.list");
+    std::fs::write(&list, text).unwrap();
+    let mut applying = Applying::new(failing().syncthing, data.path(), RETRY_MAX);
+    applying.desire(state(1));
+    applying.finished().await;
+    assert_eq!(applying.lists.as_deref(), Some(text));
+    (data, list, applying)
+}
+
+/// Ein Programm leert seine Liste und schreibt sie dann neu: Die leere darf nie gelten.
+#[tokio::test(start_paused = true)]
+async fn a_list_caught_while_it_is_written_changes_nothing() {
+    let (_data, list, mut applying) = with_a_list("/g/x.sav\n").await;
+    std::fs::write(&list, "").unwrap();
+    applying.check();
+    assert!(applying.attempt.is_none(), "applied without the exclusions");
+    std::fs::write(&list, "/g/x.sav\n").unwrap();
+    applying.check();
+    assert!(applying.attempt.is_none());
+
+    std::fs::write(&list, "/g/y.sav\n").unwrap();
+    applying.check();
+    applying.check();
+    assert!(applying.attempt.is_some(), "a change that stays is applied");
+    assert_eq!(applying.lists.as_deref(), Some("/g/y.sav\n"));
+}
+
+/// Ein neuer Ordner kommt, und seine Ausschlüsse stehen seit eben in der Liste: Ohne sie läse
+/// Syncthing ihn ein.
+#[tokio::test(start_paused = true)]
+async fn a_new_state_uses_the_lists_as_they_are_now() {
+    let (_data, list, mut applying) = with_a_list("/g/x.sav\n").await;
+    std::fs::write(&list, "/g/x.sav\n/new/y.sav\n").unwrap();
+    applying.desire(state(2));
+    applying.finished().await;
+    assert_eq!(applying.lists.as_deref(), Some("/g/x.sav\n/new/y.sav\n"));
+}
+
+/// Eine Liste, die da ist, sich aber nicht lesen lässt, auch nicht für root: ein Link auf sich
+/// selbst. Die Datei, die der Test festhält, braucht nur Windows.
+#[cfg(unix)]
+fn unreadable(list: &Path) -> std::fs::File {
+    let _ = std::fs::remove_file(list);
+    std::os::unix::fs::symlink(list, list).unwrap();
+    std::fs::File::open("/dev/null").unwrap()
+}
+
+/// Unter Windows eine Datei, die ein anderes Programm für sich allein offen hat.
+#[cfg(windows)]
+fn unreadable(list: &Path) -> std::fs::File {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    options.share_mode(0).open(list).unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_list_that_cannot_be_read_keeps_its_exclusions() {
+    let (_data, list, mut applying) = with_a_list("/g/x.sav\n").await;
+    let _held = unreadable(&list);
+    applying.check();
+    applying.check();
+    assert!(applying.attempt.is_none(), "applied without the exclusions");
+    applying.desire(state(2));
+    applying.finished().await;
+    assert_eq!(applying.lists.as_deref(), Some("/g/x.sav\n"));
+}
+
+/// Beim ersten Mal ist nicht bekannt, was ausgenommen ist: dann lieber nichts ändern und es sagen.
+#[tokio::test(start_paused = true)]
+async fn an_unreadable_list_at_the_start_is_reported_and_applied_once_readable() {
+    let data = tempfile::tempdir().unwrap();
+    let dir = local_ignores::dir(data.path());
+    std::fs::create_dir(&dir).unwrap();
+    let list = dir.join("spielstand.list");
+    let held = unreadable(&list);
+    let mut applying = Applying::new(failing().syncthing, data.path(), RETRY_MAX);
+    applying.desire(state(1));
+    let finished = applying.finished().await;
+    assert!(finished.report);
+    let message = &finished.applied.errors[0].message;
+    assert!(message.contains("spielstand.list"), "{message}");
+
+    drop(held);
+    std::fs::remove_file(&list).unwrap();
+    std::fs::write(&list, "/g/x.sav\n").unwrap();
+    applying.check();
+    applying.finished().await;
+    assert_eq!(applying.lists.as_deref(), Some("/g/x.sav\n"));
+}
+
 /// 10 s und dann doppelt, höchstens eine Stunde.
 #[test]
 fn the_pauses_after_failures_grow_up_to_an_hour() {

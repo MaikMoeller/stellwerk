@@ -5,7 +5,9 @@ use stellwerk_agent::discover::discover;
 use stellwerk_agent::service::{self, Service};
 use stellwerk_agent::status_file::{self, Reading};
 use stellwerk_agent::text;
-use stellwerk_agent::{Network, Options, default_data_dir, run_until_stopped, tray_wanted};
+use stellwerk_agent::{
+    Network, Options, default_data_dir, run_until_stopped, runtime, tray_wanted,
+};
 
 /// How long `join` listens for a Zentrale in the LAN.
 const DISCOVERY_TIME: std::time::Duration = std::time::Duration::from_secs(4);
@@ -69,14 +71,16 @@ enum ServiceCommand {
     Uninstall,
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
-    let cli = Cli::parse();
+    runtime::block_on(run_command(Cli::parse()))?
+}
+
+async fn run_command(cli: Cli) -> anyhow::Result<()> {
     let data_dir = match cli.data_dir {
         Some(dir) => dir,
         None => default_data_dir()?,

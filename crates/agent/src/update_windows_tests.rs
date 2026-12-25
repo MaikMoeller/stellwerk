@@ -51,6 +51,50 @@ fn programs_moved_aside_are_removed_at_the_next_start() {
     assert!(dir.path().join("stellwerk-agent.exe").exists());
 }
 
+/// Beide Programme in der Version `current`, die vorige beiseitegelegt.
+fn updated() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    for name in WINDOWS_EXES {
+        std::fs::write(dir.path().join(name), "current").unwrap();
+        std::fs::write(tagged(dir.path(), name, "old"), "previous").unwrap();
+    }
+    dir
+}
+
+#[test]
+fn the_previous_programs_come_back_and_the_next_start_cleans_up() {
+    let dir = updated();
+    go_back(dir.path()).unwrap();
+    for name in WINDOWS_EXES {
+        assert_eq!(
+            std::fs::read(dir.path().join(name)).unwrap(),
+            b"previous",
+            "{name}"
+        );
+    }
+    clean_up(dir.path());
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+#[test]
+fn both_previous_programs_come_back_or_none() {
+    let dir = updated();
+    let missing = tagged(dir.path(), WINDOWS_EXES[1], "old");
+    std::fs::remove_file(&missing).unwrap();
+    assert!(go_back(dir.path()).is_err());
+    // Auch wenn erst der zweite Tausch scheitert: Ein Verzeichnis hält den Namen besetzt.
+    std::fs::write(&missing, "previous").unwrap();
+    let blocker = tagged(dir.path(), WINDOWS_EXES[1], "new");
+    std::fs::create_dir(&blocker).unwrap();
+    std::fs::write(blocker.join("keep"), "x").unwrap();
+    assert!(go_back(dir.path()).is_err());
+    for name in WINDOWS_EXES {
+        let read = |path: PathBuf| std::fs::read(path).unwrap();
+        assert_eq!(read(dir.path().join(name)), b"current", "{name}");
+        assert_eq!(read(tagged(dir.path(), name, "old")), b"previous", "{name}");
+    }
+}
+
 #[cfg(unix)]
 mod unix {
     use super::*;

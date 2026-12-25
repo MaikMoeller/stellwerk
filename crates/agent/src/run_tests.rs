@@ -1,5 +1,6 @@
 use super::*;
 use crate::status::Link;
+use stellwerk_engine::Client;
 
 fn offline_config(server: String) -> AgentConfig {
     AgentConfig {
@@ -17,6 +18,7 @@ struct Offline {
     client: Client,
     report: Report,
     feed: Feed,
+    updates: Updates,
 }
 
 impl Offline {
@@ -32,15 +34,17 @@ impl Offline {
                 syncthing_version: "v2".into(),
             },
             feed: Feed::default(),
+            updates: Updates::default(),
         }
     }
 
-    fn session(&self) -> Session<'_> {
-        Session {
+    fn session(&self) -> Agent<'_> {
+        Agent {
             data_dir: self.dir.path(),
-            client: &self.client,
+            syncthing: &self.client,
             report: &self.report,
             feed: &self.feed,
+            updates: &self.updates,
         }
     }
 }
@@ -155,6 +159,47 @@ async fn a_session_that_was_welcomed_starts_the_pauses_over() {
         pause = zentrale => pause,
     };
     assert!(pause < Duration::from_secs(5), "waited {pause:?}");
+}
+
+/// Das Update läuft weiter, wenn seine Sitzung abbricht; danach muss der Agent enden, obwohl
+/// niemand mehr die Antwort bekommt.
+#[tokio::test]
+async fn an_update_that_outlives_its_session_still_ends_the_agent() {
+    let agent = Offline::new("http://127.0.0.1:9".into());
+    let mut config = agent.config.clone();
+    let (_snapshots, mut status) = watch::channel(Snapshot::default());
+    let mut shown = agent.feed.subscribe();
+    let finish = async {
+        // Die erste Sitzung ist gescheitert.
+        let offline = shown.wait_for(|status| status.link == Link::Offline);
+        assert!(offline.await.is_ok());
+        agent.updates.run(async { Ok(()) }).await.unwrap();
+        std::future::pending::<()>().await;
+    };
+    tokio::select! {
+        () = follow_zentrale(agent.session(), &mut config, &mut status) => {}
+        () = finish => unreachable!(),
+        () = tokio::time::sleep(Duration::from_secs(20)) => panic!("the old agent keeps running"),
+    }
+}
+
+/// Dasselbe mit einer Sitzung, die steht und von dem Update nichts weiß.
+#[tokio::test]
+async fn an_update_from_an_earlier_session_ends_a_running_one() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let agent = Offline::new(format!("http://{}", listener.local_addr().unwrap()));
+    let mut config = agent.config.clone();
+    let (_snapshots, mut status) = watch::channel(Snapshot::default());
+    let silent = async {
+        let _open = listener.accept().await.unwrap();
+        agent.updates.run(async { Ok(()) }).await.unwrap();
+        std::future::pending::<()>().await;
+    };
+    tokio::select! {
+        () = follow_zentrale(agent.session(), &mut config, &mut status) => {}
+        () = silent => unreachable!(),
+        () = tokio::time::sleep(ANSWER_TIME * 4) => panic!("the old agent keeps running"),
+    }
 }
 
 /// Syncthing kann nach einem Update lange starten; der Agent muss sich dabei stoppen lassen.

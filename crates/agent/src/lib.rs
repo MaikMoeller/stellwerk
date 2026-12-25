@@ -9,7 +9,9 @@ pub mod discover;
 pub mod health;
 pub mod identity;
 pub mod local_ignores;
+pub mod lock;
 pub mod run;
+pub mod runtime;
 pub mod search;
 pub mod service;
 pub mod session;
@@ -18,7 +20,10 @@ pub mod status_file;
 pub mod text;
 #[cfg(target_os = "linux")]
 pub mod tray;
+pub mod trial;
 pub mod update;
+pub mod updates;
+mod wire;
 
 use anyhow::Context;
 
@@ -35,15 +40,24 @@ pub fn default_data_dir() -> anyhow::Result<std::path::PathBuf> {
 
 /// Runs until Ctrl-C, SIGTERM or the stop file of `service uninstall`.
 pub async fn run_until_stopped(options: Options) -> anyhow::Result<()> {
-    update::clean_up();
-    let stop = service::stop_requested(options.data_dir.clone(), std::time::SystemTime::now());
-    run(options, async {
+    let data_dir = options.data_dir.clone();
+    let lock = lock::acquire(&data_dir)?;
+    let stop = service::stop_requested(data_dir.clone(), std::time::SystemTime::now());
+    let trial = trial::begin(&data_dir, trial::Me::current()?, trial::TIMES)?;
+    if lock.is_some() {
+        service::prepare(&data_dir).await;
+    }
+    let shutdown = async {
         tokio::select! {
             () = stellwerk_engine::process::shutdown_signal() => {}
             () = stop => {}
         }
-    })
-    .await
+    };
+    run::run_on_trial(options, trial.clone(), shutdown).await?;
+    if let Some(trial) = trial {
+        trial.stopped();
+    }
+    Ok(())
 }
 
 /// Stores what pairing needs: the Zentrale's URL, the device's key (kept if it has one), the

@@ -1,3 +1,4 @@
+use futures_util::SinkExt;
 use tokio::net::TcpListener;
 use tokio_tungstenite::WebSocketStream;
 
@@ -73,17 +74,14 @@ async fn session_feeding(
         syncthing_version: "v2".into(),
     };
     let (_snapshots, mut status) = watch::channel(Snapshot::default());
-    run(
-        dir,
-        &mut config,
-        &syncthing,
-        &report,
-        &mut status,
+    let agent = Agent {
+        data_dir: dir,
+        syncthing: &syncthing,
+        report: &report,
         feed,
-        heartbeat,
-    )
-    .await
-    .how
+        updates: &Updates::default(),
+    };
+    run(agent, &mut config, &mut status, heartbeat).await.how
 }
 
 #[tokio::test]
@@ -96,6 +94,56 @@ async fn a_silent_zentrale_counts_as_lost() {
     .await;
     let ended = tokio::time::timeout(Duration::from_secs(5), session(url)).await;
     assert!(ended.expect("the session noticed the silence").is_err());
+}
+
+/// Eine Meldung, größer als alle Puffer, an eine Zentrale, die nicht liest: Das Senden hängt, und
+/// die Frist für das Schweigen muss trotzdem gelten. Windows nimmt die eine Meldung ganz an, dort
+/// endet die Sitzung an der Frist des Lesens.
+#[tokio::test]
+async fn a_zentrale_that_takes_nothing_counts_as_lost() {
+    use stellwerk_protocol::status::FolderStatus;
+
+    let url = zentrale(|socket| async move {
+        tokio::time::sleep(Duration::from_secs(60)).await;
+        drop(socket);
+    })
+    .await;
+    let dir = tempfile::tempdir().unwrap();
+    let syncthing = Client::new("http://127.0.0.1:9".parse().unwrap(), "unused");
+    let mut config = AgentConfig {
+        server: url,
+        secret_key: identity::new_secret(),
+        enrollment_code: None,
+        ca: None,
+    };
+    let report = Report {
+        name: "laptop".into(),
+        os: "linux".into(),
+        syncthing_id: "AAAA".into(),
+        syncthing_version: "v2".into(),
+    };
+    let folder: FolderStatus = serde_json::from_value(serde_json::json!({
+        "folder": "f".repeat(64 << 20), "state": "idle", "global_files": 0,
+        "global_bytes": 0, "need_files": 0, "need_bytes": 0, "errors": 0
+    }))
+    .unwrap();
+    let (_snapshots, mut status) = watch::channel(Snapshot {
+        folders: vec![folder],
+        ..Snapshot::default()
+    });
+    let agent = Agent {
+        data_dir: dir.path(),
+        syncthing: &syncthing,
+        report: &report,
+        feed: &Feed::default(),
+        updates: &Updates::default(),
+    };
+    let session = run(agent, &mut config, &mut status, QUICK);
+    let ended = tokio::time::timeout(Duration::from_secs(20), session).await;
+    let how = ended
+        .expect("the session noticed that nothing goes out")
+        .how;
+    assert!(how.is_err());
 }
 
 /// Takes the connection and never answers the WebSocket handshake, like a proxy whose Zentrale

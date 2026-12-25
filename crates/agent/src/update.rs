@@ -1,7 +1,8 @@
 //! Updating the agent when the UI asks: the release of the Zentrale's version replaces this
 //! binary, and the service manager starts the new one. On Windows the release is a zip with both
 //! programs ([`WINDOWS_EXES`]); Windows locks a running program, but lets it be renamed, so the
-//! running files move aside as `*.old.exe` and the next start removes them ([`clean_up`]).
+//! running files move aside as `*.old.exe`. The previous version stays next to the new one until
+//! that has proved itself ([`crate::trial`]).
 //!
 //! The Zentrale only names a version. The file comes from the project's GitHub release over
 //! HTTPS, the same place and checksums as `installer/install.sh`, so a compromised Zentrale can
@@ -13,11 +14,13 @@ use std::time::Duration;
 use anyhow::Context;
 use sha2::{Digest, Sha256};
 
+use crate::trial::{self, Me};
+
 const RELEASES: &str = "https://github.com/Speicherstadt/stellwerk/releases/download";
 
-/// Below the Zentrale's `UPDATE_TIMEOUT`, so a download that hangs is reported in time. Without
-/// an end the session would refuse every further update until the agent restarts.
-const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(170);
+/// For the whole update. Below the Zentrale's `UPDATE_TIMEOUT`, so one that hangs is reported in
+/// time; without an end the agent would refuse every further update until it restarts.
+const TIME_LIMIT: Duration = Duration::from_secs(170);
 
 /// Whether this agent can update itself.
 pub const SUPPORTED: bool = cfg!(any(unix, windows));
@@ -80,7 +83,7 @@ fn verify(binary: &[u8], expected: &str) -> anyhow::Result<()> {
 
 /// The running binary. After an earlier update replaced the file, Linux reports the path with
 /// " (deleted)" appended; the file there now is the one to replace.
-fn current_exe() -> anyhow::Result<PathBuf> {
+pub fn current_exe() -> anyhow::Result<PathBuf> {
     let exe = std::env::current_exe()?;
     Ok(
         match exe.to_str().and_then(|s| s.strip_suffix(" (deleted)")) {
@@ -90,23 +93,70 @@ fn current_exe() -> anyhow::Result<PathBuf> {
     )
 }
 
-/// One at a time: an update keeps running when its session ends, and the next session can start
-/// another, which would write to the same `.new` file while the first runs or renames it.
-static REPLACING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// Schreibt ein Programm so, dass es nach einem Stromausfall nicht leer unter seinem Namen steht.
+async fn write_program(path: &Path, contents: Vec<u8>) -> anyhow::Result<()> {
+    let file = path.to_path_buf();
+    let written = tokio::task::spawn_blocking(move || {
+        use std::io::Write;
+        let mut file = std::fs::File::create(file)?;
+        file.write_all(&contents)?;
+        file.sync_all()
+    });
+    written
+        .await?
+        .with_context(|| format!("writing {}", path.display()))
+}
+
+/// Wo die vorige Version unter Linux und macOS liegt, solange die neue auf Probe läuft.
+fn previous(exe: &Path) -> PathBuf {
+    exe.with_extension("previous")
+}
+
+/// Hält die laufende Version fest. Ohne sie gibt es keinen Rückfall, aber das Update geht weiter.
+fn keep_previous(exe: &Path) {
+    let previous = previous(exe);
+    let _ = std::fs::remove_file(&previous);
+    let kept =
+        std::fs::hard_link(exe, &previous).or_else(|_| std::fs::copy(exe, &previous).map(|_| ()));
+    if let Err(err) = kept {
+        tracing::warn!(%err, "cannot keep the previous version");
+    }
+}
 
 /// Puts `binary` in place of `exe` if it runs and reports `version`; anything else changes
 /// nothing. The rename is atomic, and the running process keeps its old file until it exits.
 async fn replace(exe: &Path, binary: &[u8], version: &str) -> anyhow::Result<()> {
-    let _replacing = REPLACING.lock().await;
     let new = exe.with_extension("new");
-    tokio::fs::write(&new, binary).await?;
+    write_program(&new, binary.to_vec()).await?;
     let checked = check(&new, version).await;
     if checked.is_err() {
         let _ = tokio::fs::remove_file(&new).await;
     }
     checked?;
-    tokio::fs::rename(&new, exe).await?;
+    keep_previous(exe);
+    // Ohne `await`: Läuft gerade jetzt die Frist ab, ist beides getan oder nichts.
+    std::fs::rename(&new, exe)?;
     Ok(())
+}
+
+/// Ein Programm, das ein anderer Thread gerade in diesem Moment startet, erbt für einen Augenblick
+/// die Datei, die eben noch zum Schreiben offen war, und Linux führt sie so lange nicht aus.
+const BUSY_TRIES: usize = 20;
+
+async fn version_output(new: &Path) -> std::io::Result<std::process::Output> {
+    let mut command = tokio::process::Command::new(new);
+    command.arg("--version").kill_on_drop(true);
+    #[cfg(windows)]
+    command.creation_flags(crate::service::NO_WINDOW);
+    for _ in 1..BUSY_TRIES {
+        match command.output().await {
+            Err(err) if err.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+            done => return done,
+        }
+    }
+    command.output().await
 }
 
 async fn check(new: &Path, version: &str) -> anyhow::Result<()> {
@@ -115,9 +165,7 @@ async fn check(new: &Path, version: &str) -> anyhow::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         tokio::fs::set_permissions(new, std::fs::Permissions::from_mode(0o755)).await?;
     }
-    let output = tokio::process::Command::new(new)
-        .arg("--version")
-        .output()
+    let output = version_output(new)
         .await
         .context("the download does not run")?;
     let text = String::from_utf8_lossy(&output.stdout);
@@ -145,10 +193,32 @@ async fn fetch(client: &reqwest::Client, url: &str) -> anyhow::Result<Vec<u8>> {
 /// Downloads `version` from `releases`, checks it and replaces `exe`; for a zip, the programs in
 /// [`WINDOWS_EXES`] next to `exe`. `releases` is a parameter for the tests' local release.
 pub async fn install(releases: &str, exe: &Path, version: &str, asset: &str) -> anyhow::Result<()> {
+    install_within(TIME_LIMIT, releases, exe, version, asset).await
+}
+
+async fn install_within(
+    limit: Duration,
+    releases: &str,
+    exe: &Path,
+    version: &str,
+    asset: &str,
+) -> anyhow::Result<()> {
+    tokio::time::timeout(limit, download_and_replace(releases, exe, version, asset))
+        .await
+        .unwrap_or_else(|_| {
+            let _ = std::fs::remove_file(exe.with_extension("new"));
+            anyhow::bail!("the update took longer than {} s", limit.as_secs())
+        })
+}
+
+async fn download_and_replace(
+    releases: &str,
+    exe: &Path,
+    version: &str,
+    asset: &str,
+) -> anyhow::Result<()> {
     let base = format!("{}/v{version}", releases.trim_end_matches('/'));
-    let client = reqwest::Client::builder()
-        .timeout(DOWNLOAD_TIMEOUT)
-        .build()?;
+    let client = reqwest::Client::new();
     let sums = fetch(&client, &format!("{base}/SHA256SUMS")).await?;
     let sums = String::from_utf8(sums).context("SHA256SUMS is not text")?;
     let expected = checksum(&sums, asset)?;
@@ -163,18 +233,40 @@ pub async fn install(releases: &str, exe: &Path, version: &str, asset: &str) -> 
 }
 
 /// Replaces this agent with `version`; the caller then exits so that the service restarts it.
-pub async fn to(version: &str) -> anyhow::Result<()> {
+pub async fn to(version: &str, data_dir: &Path) -> anyhow::Result<()> {
     anyhow::ensure!(SUPPORTED, "no self-update on this platform");
     check_newer(version, env!("CARGO_PKG_VERSION"))?;
     let asset = asset(std::env::consts::OS, std::env::consts::ARCH)?;
-    install(RELEASES, &current_exe()?, version, &asset).await
+    let me = Me::current()?;
+    trial::expect(data_dir, &me, version)?;
+    install(RELEASES, &me.exe, version, &asset)
+        .await
+        .inspect_err(|_| trial::withdraw(data_dir))
 }
 
-/// Removes what an earlier update moved aside next to the running agent; at start, once the old
-/// programs have exited. Whatever is still in use stays for the next start.
-pub fn clean_up() {
-    if let Some(dir) = current_exe().ok().as_deref().and_then(Path::parent) {
+/// Entfernt die Reste früherer Updates neben `exe`, wenn keine Version auf Probe läuft. Nur unter
+/// Windows: Anderswo bleiben keine, und eine Datei dieses Namens gehörte jemand anderem.
+pub fn clean_up(exe: &Path) {
+    if cfg!(windows) {
+        remove_previous(exe);
+    }
+}
+
+/// Entfernt die vorige Version; was unter Windows noch läuft, bleibt bis zum nächsten Start.
+pub fn remove_previous(exe: &Path) {
+    let _ = std::fs::remove_file(previous(exe));
+    if let Some(dir) = exe.parent() {
         windows::clean_up(dir);
+    }
+}
+
+/// Stellt die vorige Version wieder an ihren Platz.
+pub fn go_back(exe: &Path) -> anyhow::Result<()> {
+    if cfg!(windows) {
+        windows::go_back(exe.parent().context("the agent has no directory")?)
+    } else {
+        let previous = previous(exe);
+        std::fs::rename(&previous, exe).with_context(|| format!("restoring {}", previous.display()))
     }
 }
 
