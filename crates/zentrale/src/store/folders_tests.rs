@@ -344,7 +344,7 @@ async fn a_device_with_an_agent_takes_only_paths_from_its_home_or_the_root() {
 
     // Was schon so gespeichert ist, bleibt; nur ein neuer Pfad wird geprüft.
     sqlx::query("UPDATE shares SET path = 'Fotos'")
-        .execute(&store.pool)
+        .execute(&store.writer)
         .await
         .unwrap();
     let mode = ShareChange {
@@ -384,7 +384,7 @@ async fn an_include_stays_inside_the_folder() {
     assert_eq!(kept.len(), 3);
     // Was schon so in der Datenbank steht, bleibt änderbar.
     sqlx::query("UPDATE folders SET ignore_patterns = '#include ../shared.txt'")
-        .execute(&store.pool)
+        .execute(&store.writer)
         .await
         .unwrap();
     set(&["#include ../shared.txt", "*.tmp"]).await.unwrap();

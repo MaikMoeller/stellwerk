@@ -156,11 +156,9 @@ impl App {
     /// Call after every change: agents and hub get the new desired state.
     pub async fn changed(&self) -> Result<()> {
         let revision = self.inner.store.revision().await?;
-        self.inner.revision.send_if_modified(|current| {
-            let modified = *current != revision;
-            *current = revision;
-            modified
-        });
+        self.inner
+            .revision
+            .send_if_modified(|reported| advance(reported, revision));
         self.tick();
         Ok(())
     }
@@ -369,4 +367,28 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Setzt die gemeldete Revision, aber nie zurück: Von zwei Änderungen, die sich überholen, kann die
+/// spätere ihre schon gemeldet haben. Sagt, ob sie neu ist.
+fn advance(reported: &mut u64, revision: u64) -> bool {
+    let newer = revision > *reported;
+    if newer {
+        *reported = revision;
+    }
+    newer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::advance;
+
+    #[test]
+    fn the_reported_revision_never_goes_back() {
+        let mut reported = 78;
+        assert!(advance(&mut reported, 80));
+        assert!(!advance(&mut reported, 79), "overtaken by 80");
+        assert_eq!(reported, 80);
+        assert!(!advance(&mut reported, 80), "nothing new");
+    }
 }

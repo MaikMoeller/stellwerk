@@ -24,9 +24,9 @@ type Place = Option<String>;
 /// Die angehaltenen Ordner je Ort: Ordner-ID und warum.
 type Stopped = BTreeMap<Place, BTreeMap<String, String>>;
 
-/// Was gemeldet ist.
+/// Was gemeldet ist, von einem [`check`] zum nächsten.
 #[derive(Debug, Default)]
-struct Told {
+pub struct Told {
     /// Was beim letzten Nachsehen stand.
     before: Stopped,
     told: BTreeSet<(Place, String)>,
@@ -111,7 +111,8 @@ pub async fn watch(app: App, every: Duration) {
     }
 }
 
-async fn check(app: &App, told: &mut Told) -> store::Result<()> {
+/// Sieht einmal nach und meldet, was schon beim vorigen Mal stand.
+pub async fn check(app: &App, told: &mut Told) -> store::Result<()> {
     let config = app.store().config().await?;
     let online = app.online_everywhere(&config).into_keys().collect();
     let new = told.next(stopped(&config, &app.live(), &online), &online);
@@ -137,10 +138,10 @@ async fn tell(app: &App, device: Option<&str>, folders: &BTreeMap<String, String
     };
     let kind = device.map_or("hub_error", |_| "error");
     for (folder, text) in entries {
-        let _ = app
-            .store()
-            .add_event(now(), device, folder, kind, &text)
-            .await;
+        let store = app.store();
+        if let Err(err) = store.add_event(now(), device, folder, kind, &text).await {
+            tracing::warn!(%err, "could not log a stopped folder");
+        }
         webhook::notify(app, Event::Error, device, folder, &text).await;
     }
 }

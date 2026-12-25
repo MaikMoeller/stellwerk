@@ -219,7 +219,7 @@ impl Store {
         sqlx::query("UPDATE devices SET last_seen = ? WHERE id = ?")
             .bind(now)
             .bind(id)
-            .execute(&self.pool)
+            .execute(&self.writer)
             .await?;
         Ok(())
     }
@@ -235,7 +235,7 @@ impl Store {
         )
         .bind(now)
         .bind(ids)
-        .execute(&self.pool)
+        .execute(&self.writer)
         .await?;
         Ok(())
     }
@@ -245,7 +245,7 @@ impl Store {
             .bind(i64::try_from(revision).unwrap_or(i64::MAX))
             .bind(now)
             .bind(id)
-            .execute(&self.pool)
+            .execute(&self.writer)
             .await?;
         Ok(())
     }

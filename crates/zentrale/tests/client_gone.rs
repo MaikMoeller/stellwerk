@@ -7,7 +7,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Request, header};
 use common::browser::logged_in;
-use common::{app_without_syncthing, wait_for};
+use common::{TIMEOUT, app_without_syncthing};
 use serde_json::json;
 use stellwerk_zentrale::app::App;
 use stellwerk_zentrale::auth::token_hash;
@@ -18,14 +18,22 @@ use tower::ServiceExt;
 /// Wartet, bis die abgebrochenen Änderungen zu Ende gelaufen sind: Jede gespeicherte ist verteilt
 /// und steht im Verlauf, bis auf `unlogged`. Geht eine verloren, holt das keine spätere auf.
 async fn all_passed_on(app: &App, unlogged: u64) {
-    let stored = wait_for("every change to be passed on and logged", || async {
+    let deadline = tokio::time::Instant::now() + TIMEOUT;
+    loop {
         let stored = app.store().revision().await.unwrap();
+        let passed_on = *app.revisions().borrow();
         let logged = app.store().events(500).await.unwrap().len();
-        let logged = u64::try_from(logged).unwrap();
-        (*app.revisions().borrow() == stored && logged + unlogged == stored).then_some(stored)
-    })
-    .await;
-    assert!(stored > 10, "only {stored} changes got through");
+        let logged = u64::try_from(logged).unwrap() + unlogged;
+        if passed_on == stored && logged == stored {
+            assert!(stored > 10, "only {stored} changes got through");
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "{stored} changes stored, {passed_on} passed on, {logged} logged"
+        );
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
 }
 
 /// Der Server verwirft einen Handler, sobald der Client die Verbindung trennt; hier wird die

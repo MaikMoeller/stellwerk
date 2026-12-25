@@ -78,7 +78,12 @@ pub type Result<T, E = StoreError> = std::result::Result<T, E>;
 /// The database, cheap to clone.
 #[derive(Debug, Clone)]
 pub struct Store {
+    /// Zum Lesen, mehrere gleichzeitig.
     pool: SqlitePool,
+    /// Eine einzige Verbindung zum Schreiben, um die sich alle der Reihe nach anstellen. SQLite
+    /// vergibt die Schreibsperre ohne Reihenfolge: Bei vielen Schreibern ging einer immer wieder
+    /// leer aus, nach 5 Sekunden mit „database is locked“.
+    writer: SqlitePool,
 }
 
 impl Store {
@@ -96,12 +101,15 @@ impl Store {
             .foreign_keys(true)
             .journal_mode(SqliteJournalMode::Wal);
         data_dir::close_database(path);
+        let writer = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(options.clone())
+            .await?;
         let pool = SqlitePoolOptions::new()
             .max_connections(4)
-            .connect_with(options)
-            .await?;
-        let store = Self { pool };
-        if let Err(err) = schema::migrate(&store.pool, path).await {
+            .connect_lazy_with(options);
+        let store = Self { pool, writer };
+        if let Err(err) = schema::migrate(&store.writer, path).await {
             store.close().await;
             return Err(err);
         }
@@ -113,6 +121,7 @@ impl Store {
     /// `stellwerk.db` allein ein alter Stand.
     pub async fn close(&self) {
         self.pool.close().await;
+        self.writer.close().await;
     }
 
     /// The whole configuration at its current revision, read in one transaction.
@@ -134,9 +143,10 @@ impl Store {
     /// deferred transaction that reads first and writes later fails at once with "database is
     /// locked" when another connection wrote in between, without waiting for the busy timeout
     /// (https://sqlite.org/lang_transaction.html, "Read transactions versus write
-    /// transactions"). Found by the tests on macOS.
+    /// transactions"). Found by the tests on macOS. Only for another process, such as
+    /// `set-password`; in this one, writers queue for the one connection.
     async fn write(&self) -> Result<Transaction<'static, Sqlite>> {
-        Ok(self.pool.begin_with("BEGIN IMMEDIATE").await?)
+        Ok(self.writer.begin_with("BEGIN IMMEDIATE").await?)
     }
 
     pub async fn revision(&self) -> Result<u64> {
@@ -258,6 +268,31 @@ mod tests {
         let copied = Store::open(&alone).await.unwrap();
         assert_eq!(copied.config().await.unwrap().folders[0].id, folder.id);
         copied.close().await;
+    }
+
+    /// Länger als SQLite selbst auf die Schreibsperre wartet (5 Sekunden).
+    #[tokio::test]
+    async fn a_write_waits_its_turn_instead_of_failing_as_locked() {
+        let (store, _dir) = test_store().await;
+        let first = store.write().await.unwrap();
+        let waiting = [
+            tokio::spawn({
+                let store = store.clone();
+                async move { store.add_event(1, None, None, "error", "").await }
+            }),
+            tokio::spawn({
+                let store = store.clone();
+                async move { store.create_folder("Docs", 1).await.map(|_| ()) }
+            }),
+        ];
+        tokio::time::sleep(std::time::Duration::from_secs(6)).await;
+        assert_eq!(store.revision().await.unwrap(), 0, "reading goes on");
+        first.commit().await.unwrap();
+        for write in waiting {
+            write.await.unwrap().unwrap();
+        }
+        assert_eq!(store.events(5).await.unwrap().len(), 1);
+        assert_eq!(store.revision().await.unwrap(), 1);
     }
 
     #[tokio::test]

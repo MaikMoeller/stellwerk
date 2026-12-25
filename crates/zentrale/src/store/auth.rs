@@ -55,7 +55,7 @@ impl Store {
         .bind(&session.csrf_token)
         .bind(session.expires_at)
         .bind(password_hash)
-        .execute(&self.pool)
+        .execute(&self.writer)
         .await?;
         Ok(created.rows_affected() == 1)
     }
@@ -64,7 +64,7 @@ impl Store {
     pub async fn session(&self, token_hash: &str, now: i64) -> Result<Option<Session>> {
         sqlx::query("DELETE FROM sessions WHERE expires_at <= ?")
             .bind(now)
-            .execute(&self.pool)
+            .execute(&self.writer)
             .await?;
         Ok(sqlx::query_as(
             "SELECT token_hash, csrf_token, expires_at FROM sessions WHERE token_hash = ?",
@@ -77,7 +77,7 @@ impl Store {
     pub async fn delete_session(&self, token_hash: &str) -> Result<()> {
         sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
             .bind(token_hash)
-            .execute(&self.pool)
+            .execute(&self.writer)
             .await?;
         Ok(())
     }
@@ -87,12 +87,12 @@ impl Store {
     pub async fn create_enrollment(&self, code_hash: &str, expires_at: i64) -> Result<()> {
         sqlx::query("DELETE FROM enrollments WHERE expires_at < ?")
             .bind(expires_at.saturating_sub(KEEP_CODES_SECS))
-            .execute(&self.pool)
+            .execute(&self.writer)
             .await?;
         sqlx::query("INSERT INTO enrollments (code_hash, expires_at) VALUES (?, ?)")
             .bind(code_hash)
             .bind(expires_at)
-            .execute(&self.pool)
+            .execute(&self.writer)
             .await?;
         Ok(())
     }

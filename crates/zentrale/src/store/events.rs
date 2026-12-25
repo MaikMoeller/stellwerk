@@ -84,7 +84,7 @@ impl Store {
         .bind(entry.kind)
         .bind(shortened(entry.text))
         .bind(token)
-        .execute(&self.pool)
+        .execute(&self.writer)
         .await?
         .last_insert_rowid();
         if id % PRUNE_EVERY == 0 {
@@ -101,7 +101,7 @@ impl Store {
         )
         .bind(now - MAX_AGE_SECS)
         .bind(MAX_EVENTS)
-        .execute(&self.pool)
+        .execute(&self.writer)
         .await?;
         Ok(())
     }
@@ -190,7 +190,7 @@ mod tests {
         )
         .bind(total)
         .bind(now)
-        .execute(&store.pool)
+        .execute(&store.writer)
         .await
         .unwrap();
         store.prune_events(now).await.unwrap();
