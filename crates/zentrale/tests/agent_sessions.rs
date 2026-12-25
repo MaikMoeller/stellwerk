@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
+use common::browser::logged_in;
 use common::receiver::{events, receiver};
 use common::{app_without_syncthing, start_zentrale, wait_for};
 use ed25519_dalek::{Signer, SigningKey};
@@ -27,7 +28,7 @@ use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-const SYNCTHING_ID: &str = "LAPTOP";
+const SYNCTHING_ID: &str = "P56IOI7-MZJNU2Y-IQGDREY-DM2MGTI-MGL3BXN-PQ6W5BM-TBBZ4TJ-XZWICQ2";
 
 /// Eine Zentrale mit der Datenbank in `dir`, ohne Syncthing dahinter.
 async fn serve(dir: &Path) -> (App, SocketAddr) {
@@ -287,4 +288,42 @@ async fn a_running_zentrale_keeps_noting_who_is_online() {
         .expect("last_seen should be noted while connected");
     agent.close().await;
     zentrale.stop().await.unwrap();
+}
+
+/// Ein Update des Agenten steht im Verlauf, wenn er es bestätigt, und nicht, wenn es scheitert.
+#[tokio::test]
+async fn an_agent_update_is_logged_once_it_worked() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, addr) = serve(dir.path()).await;
+    let device = add_laptop(&app).await;
+    let router = router(app.clone());
+    let mut admin = logged_in(&router, &app).await;
+    let mut agent = FakeAgent::connect(addr).await;
+    agent
+        .send(&AgentMessage::Status(Status {
+            can_update: true,
+            ..Status::default()
+        }))
+        .await;
+    wait_for("the agent to say it can update", || async {
+        app.live().devices.get(&device)?.can_update.then_some(())
+    })
+    .await;
+
+    let uri = format!("/api/devices/{device}/update");
+    for (result, logged) in [(Err("no space left".to_string()), 0), (Ok(()), 1)] {
+        let worked = result.is_ok();
+        let answer = async {
+            loop {
+                if let ServerMessage::Update { id, .. } = agent.receive().await {
+                    return agent.send(&AgentMessage::Updated { id, result }).await;
+                }
+            }
+        };
+        let ((status, body), ()) = tokio::join!(admin.send(&router, "POST", &uri, None), answer);
+        assert_eq!(status.is_success(), worked, "{body}");
+        let updates = log(&app, "agent_updated").await;
+        assert_eq!(updates.len(), logged, "{updates:?}");
+    }
+    agent.close().await;
 }

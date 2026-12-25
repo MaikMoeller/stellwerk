@@ -146,9 +146,11 @@ fn find<'a, T>(
     if let Some(item) = items.iter().find(|item| id(item) == wanted) {
         return Ok(item);
     }
+    // Wie im Store (`folders.rs`, `new_label`): Kleinschreibung nach Unicode, nicht nur ASCII.
+    let lower = wanted.to_lowercase();
     let named: Vec<&T> = items
         .iter()
-        .filter(|item| name(item).eq_ignore_ascii_case(wanted))
+        .filter(|item| name(item).to_lowercase() == lower)
         .collect();
     match named.as_slice() {
         [item] => Ok(item),
@@ -315,81 +317,6 @@ fn plan_one(
         before,
         after,
     })
-}
-
-fn mode_words(mode: FolderMode) -> &'static str {
-    match mode {
-        FolderMode::SendReceive => "sends and receives",
-        FolderMode::SendOnly => "only sends",
-        FolderMode::ReceiveOnly => "only receives",
-    }
-}
-
-/// The draft in sentences, with what the person should know before applying it.
-pub fn describe(planned: &[PlannedChange], live: &LiveView, config: &Config) -> Vec<String> {
-    let mut lines: Vec<String> = planned.iter().map(describe_one).collect();
-    for folder in touched_folders(planned, config) {
-        let size = live.hub.folders.get(&folder.id).map(|h| h.global_bytes);
-        lines.push(match size {
-            Some(bytes) => format!(
-                "{}: about {} now; the server keeps a full copy plus a year of versions, and \
-                 every receiving device needs the same space.",
-                folder.label,
-                human_bytes(bytes)
-            ),
-            None => format!(
-                "{}: size not known yet (the server learns it once a sending device has \
-                 scanned it); the server keeps a full copy plus a year of versions.",
-                folder.label
-            ),
-        });
-    }
-    lines
-}
-
-fn describe_one(change: &PlannedChange) -> String {
-    let what = match (&change.before, &change.after) {
-        (before, Some(after)) if before.as_ref() == Some(after) => {
-            format!("unchanged ({} at {})", mode_words(after.mode), after.path)
-        }
-        (_, Some(after)) => format!("{} at {}", mode_words(after.mode), after.path),
-        (Some(_), None) => "stops syncing it (its files stay)".to_string(),
-        (None, None) => "unchanged (not syncing it)".to_string(),
-    };
-    let offline = if change.device_online || !change.changes_something() {
-        ""
-    } else {
-        " – offline, applies when it is back"
-    };
-    format!("{} on {}: {what}{offline}", change.folder, change.device)
-}
-
-fn touched_folders<'a>(planned: &[PlannedChange], config: &'a Config) -> Vec<&'a Folder> {
-    config
-        .folders
-        .iter()
-        .filter(|folder| {
-            planned
-                .iter()
-                .any(|p| p.change.folder_id == folder.id && p.after.is_some())
-        })
-        .collect()
-}
-
-/// "1.4 GB", in powers of 1000 as file managers show sizes.
-pub fn human_bytes(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1000.0 && unit < UNITS.len() - 1 {
-        value /= 1000.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} B")
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
 }
 
 #[cfg(test)]

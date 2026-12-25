@@ -10,6 +10,7 @@ use tokio::time::Instant;
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{State, WebSocketUpgrade};
 use axum::response::Response;
+use stellwerk_engine::device_id::canonical;
 use stellwerk_protocol::messages::{AgentMessage, Hello, ServerMessage};
 
 use crate::activity::record_applied;
@@ -18,7 +19,7 @@ use crate::browse::{Answer, Job, Pending};
 use crate::desired;
 use crate::model::{Device, DeviceKind};
 use crate::pairing::{code_hash, new_nonce, verify_hello};
-use crate::store::{self, Enrolled, NewDevice, now};
+use crate::store::{self, Enrolled, NewDevice, StoreError, now};
 use crate::waiting::{Decision, Refused};
 
 /// How long an agent has to answer the challenge.
@@ -47,7 +48,7 @@ async fn session(app: App, mut socket: WebSocket) {
     };
     let device = match identify(&app, &nonce, &hello).await {
         Ok(Some(device)) => device,
-        Ok(None) if app.lan_pairing() => match approval(&app, &mut socket, report(&hello)).await {
+        Ok(None) if app.lan_pairing() => match approval(&app, &mut socket, &hello).await {
             Ok(Some(device)) => device,
             Ok(None) => return,
             Err(reason) => return reject(&mut socket, &reason).await,
@@ -149,9 +150,9 @@ async fn identify(app: &App, nonce: &str, hello: &Hello) -> Result<Option<Device
 
     if let Some(code) = &hello.enrollment_code {
         let enrolled = store
-            .enroll(&code_hash(code), report(hello), at)
+            .enroll(&code_hash(code), report(hello)?, at)
             .await
-            .map_err(|err| err.to_string())?;
+            .map_err(told)?;
         if let Some(Enrolled { device, new }) = enrolled {
             if new {
                 paired(app, &device).await;
@@ -160,10 +161,7 @@ async fn identify(app: &App, nonce: &str, hello: &Hello) -> Result<Option<Device
         }
     }
     // An agent that was paired but lost the answer still has its key: let it in.
-    let known = store
-        .device_by_key(&hello.public_key)
-        .await
-        .map_err(|err| err.to_string())?;
+    let known = store.device_by_key(&hello.public_key).await.map_err(told)?;
     match (known, &hello.enrollment_code) {
         (Some(device), _) => Ok(Some(device)),
         (None, Some(_)) => Err("the pairing code is unknown, expired or used".into()),
@@ -177,10 +175,10 @@ async fn admit(app: &App, device: &Device, hello: &Hello) -> Result<(), String> 
         return Err("this device is blocked".into());
     }
     app.store()
-        .device_seen(&device.id, &report(hello), now())
+        .device_seen(&device.id, &report(hello)?, now())
         .await
-        .map_err(|err| err.to_string())?;
-    app.changed().await.map_err(|err| err.to_string())
+        .map_err(told)?;
+    app.changed().await.map_err(told)
 }
 
 /// Waits on the open socket until the UI decides about the agent. `Ok(None)` when the agent
@@ -188,8 +186,9 @@ async fn admit(app: &App, device: &Device, hello: &Hello) -> Result<(), String> 
 async fn approval(
     app: &App,
     socket: &mut WebSocket,
-    device: NewDevice,
+    hello: &Hello,
 ) -> Result<Option<Device>, String> {
+    let device = report(hello)?;
     let public_key = device.public_key.clone();
     let name = device.name.clone();
     let place = app
@@ -209,11 +208,7 @@ async fn approval(
     };
     app.stop_waiting(&place.fingerprint, place.ticket);
     match decision {
-        Some(Decision::Approve) => app
-            .store()
-            .device_by_key(&public_key)
-            .await
-            .map_err(|err| err.to_string()),
+        Some(Decision::Approve) => app.store().device_by_key(&public_key).await.map_err(told),
         Some(Decision::Reject) => Err(Refused::Rejected.reason().into()),
         None => Ok(None),
     }
@@ -248,8 +243,12 @@ async fn closed(socket: &mut WebSocket) {
     while receive_alive(socket, &mut heartbeat).await.is_some() {}
 }
 
-fn report(hello: &Hello) -> NewDevice {
-    NewDevice {
+/// Was der Agent über sich meldet, mit der Syncthing-ID in Normalform. Eine ungültige ließe den Hub
+/// jede Änderung an den Ordnern dieses Geräts ablehnen, auch die für die anderen Geräte.
+fn report(hello: &Hello) -> Result<NewDevice, String> {
+    let syncthing_id = canonical(hello.syncthing_id.as_str())
+        .ok_or("this agent reported an invalid Syncthing device ID")?;
+    Ok(NewDevice {
         name: hello.name.clone(),
         kind: match hello.os.as_str() {
             "android" | "ios" => DeviceKind::Phone,
@@ -257,9 +256,20 @@ fn report(hello: &Hello) -> NewDevice {
         },
         os: hello.os.clone(),
         public_key: hello.public_key.clone(),
-        syncthing_id: hello.syncthing_id.to_string(),
+        syncthing_id,
         agent_version: hello.agent_version.clone(),
         syncthing_version: hello.syncthing_version.clone(),
+    })
+}
+
+/// Was der Agent von einem Fehler erfährt: nur, was für ihn gedacht ist; der Rest steht im Log.
+fn told(err: StoreError) -> String {
+    match err {
+        StoreError::NotFound(_) | StoreError::Invalid(_) => err.to_string(),
+        _ => {
+            tracing::error!(%err, "store error while an agent signed in");
+            "internal error on the server".to_string()
+        }
     }
 }
 
@@ -366,5 +376,12 @@ mod tests {
         assert!(!gone_silent(PING_EVERY * 2));
         assert!(!gone_silent(SILENCE_LIMIT - Duration::from_secs(1)));
         assert!(gone_silent(SILENCE_LIMIT));
+    }
+
+    #[test]
+    fn an_agent_does_not_see_database_errors() {
+        let internal = told(StoreError::Db(sqlx::Error::Protocol("secret".into())));
+        assert_eq!(internal, "internal error on the server");
+        assert_eq!(told(StoreError::Invalid("taken".into())), "taken");
     }
 }

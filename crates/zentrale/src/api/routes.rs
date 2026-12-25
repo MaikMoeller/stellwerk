@@ -160,6 +160,7 @@ pub async fn update_agent(
         ));
     }
     app.update_agent(&id).await?;
+    audit::agent_updated(&app, &id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -250,6 +251,7 @@ pub async fn create_enrollment(
     app.store()
         .create_enrollment(&code_hash(&code), expires_at)
         .await?;
+    audit::named(&app, "code_created", "").await;
     Ok((
         StatusCode::CREATED,
         Json(Enrollment {

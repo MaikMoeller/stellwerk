@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 
 use super::access::bearer;
 use super::error::{ApiError, ApiResult};
+use super::origin::forwarded_https;
 use crate::app::App;
 use crate::auth::{new_token, same_token, token_hash, verify_password};
 use crate::store::{Session, now};
@@ -99,10 +100,7 @@ fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
 
 /// `Secure` only behind HTTPS, so a first look over plain HTTP in the LAN still works.
 fn session_cookie(headers: &HeaderMap, value: &str, max_age: i64) -> String {
-    let https = headers
-        .get("x-forwarded-proto")
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|proto| proto.eq_ignore_ascii_case("https"));
+    let https = forwarded_https(headers).unwrap_or(false);
     let secure = if https { "; Secure" } else { "" };
     format!("{COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}")
 }
@@ -222,5 +220,19 @@ mod tests {
         let cookie = session_cookie(&headers, "t", 10);
         assert!(cookie.contains("HttpOnly; SameSite=Strict"));
         assert!(cookie.ends_with("; Secure"));
+    }
+
+    #[test]
+    fn behind_two_proxies_the_first_one_says_whether_it_is_https() {
+        for (proto, secure) in [
+            ("https, http", true),
+            ("https,https", true),
+            ("http, https", false),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("x-forwarded-proto", HeaderValue::from_static(proto));
+            let cookie = session_cookie(&headers, "t", 10);
+            assert_eq!(cookie.contains("Secure"), secure, "{proto}");
+        }
     }
 }

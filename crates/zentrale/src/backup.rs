@@ -11,7 +11,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use anyhow::{Context, ensure};
+use anyhow::{Context, anyhow};
 
 use crate::store::{self, copy::create_private};
 
@@ -23,12 +23,9 @@ const IDENTITY: [&str; 2] = ["hub/cert.pem", "hub/key.pem"];
 pub async fn backup(data_dir: &Path, target: &Path) -> anyhow::Result<()> {
     for name in [DATABASE].iter().chain(&IDENTITY) {
         let file = data_dir.join(name);
-        ensure!(
-            file.is_file(),
-            "{} is missing: is {} the data directory of a server that has run?",
-            file.display(),
-            data_dir.display()
-        );
+        if let Err(err) = readable(&file) {
+            return Err(refused(&file, data_dir, &err));
+        }
     }
     create_private_dir(target).with_context(|| format!("creating {}", target.display()))?;
     let written = write(data_dir, target).await;
@@ -36,6 +33,28 @@ pub async fn backup(data_dir: &Path, target: &Path) -> anyhow::Result<()> {
         let _ = fs::remove_dir_all(target);
     }
     written
+}
+
+fn readable(file: &Path) -> io::Result<()> {
+    if fs::File::open(file)?.metadata()?.is_file() {
+        return Ok(());
+    }
+    Err(io::ErrorKind::NotFound.into())
+}
+
+/// Ohne Rechte am Datenordner sähe es sonst so aus, als fehlten die Dateien.
+fn refused(file: &Path, data_dir: &Path, err: &io::Error) -> anyhow::Error {
+    if err.kind() == io::ErrorKind::PermissionDenied {
+        return anyhow!(
+            "cannot read {}: {err}. Run the backup as the user the server runs as",
+            file.display()
+        );
+    }
+    anyhow!(
+        "{} is missing: is {} the data directory of a server that has run?",
+        file.display(),
+        data_dir.display()
+    )
 }
 
 async fn write(data_dir: &Path, target: &Path) -> anyhow::Result<()> {
@@ -116,5 +135,13 @@ mod tests {
         let err = backup(dir.path(), &target).await.unwrap_err().to_string();
         assert!(err.contains("stellwerk.db is missing"), "{err}");
         assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn a_file_another_user_owns_is_not_called_missing() {
+        let (data, file) = (Path::new("/data"), Path::new("/data/stellwerk.db"));
+        let err = refused(file, data, &io::ErrorKind::PermissionDenied.into()).to_string();
+        assert!(!err.contains("missing"), "{err}");
+        assert!(err.contains("as the user the server runs as"), "{err}");
     }
 }

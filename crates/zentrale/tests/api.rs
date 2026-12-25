@@ -378,7 +378,9 @@ async fn the_private_ca_is_served_and_named_in_new_codes() {
         .pem();
     let ca = stellwerk_zentrale::ca::from_pem(pem.clone()).unwrap();
     app.set_ca(ca.clone());
-    assert_eq!(get_ca().await, (StatusCode::OK, pem));
+    // rcgen schreibt unter Windows `\r\n`, die Zentrale überall `\n`.
+    let served = pem.replace("\r\n", "\n");
+    assert_eq!(get_ca().await, (StatusCode::OK, served));
     let (_, enrollment) = browser
         .send(&router, "POST", "/api/enrollments", None)
         .await;

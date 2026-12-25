@@ -17,6 +17,7 @@ use super::devices::needs_agent;
 use super::error::{ApiError, ApiResult};
 use super::session::Admin;
 use crate::app::App;
+use crate::audit;
 use crate::model::{Config, Device, Folder};
 use crate::why::{Facts, HubMissing, Why, explain};
 
@@ -165,6 +166,7 @@ pub async fn revert(
     let reverted = app
         .revert(&device.id, folder.syncthing_folder_id.clone())
         .await?;
+    audit::reverted(&app, &device.id, &folder.id).await;
     Ok(Json(RevertView {
         backups: reverted.backups,
     }))

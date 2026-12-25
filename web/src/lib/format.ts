@@ -96,6 +96,10 @@ export function describeEvent(
       return event.folderId
         ? m.event_error_in({ device, folder, text: withHint(event.text) })
         : m.event_error({ device, text: withHint(event.text) });
+    case "hub_error":
+      return event.folderId
+        ? m.event_hub_error_in({ folder, text: event.text })
+        : m.event_hub_error({ text: event.text });
     case "space":
       return m.event_space({ size: formatBytes(Number(event.text)) });
     case "conflict":

@@ -7,6 +7,7 @@ pub(crate) mod copy;
 mod devices;
 pub(crate) mod events;
 mod folders;
+mod patterns;
 mod schema;
 mod tokens;
 
@@ -24,6 +25,7 @@ pub use events::{ChangeEntry, Event};
 pub use folders::{Applied, FolderUpdate, ShareChange, default_path};
 pub use tokens::{ApiToken, Scope};
 
+use crate::data_dir;
 use crate::model::Config;
 
 #[derive(Debug, thiserror::Error)]
@@ -93,6 +95,7 @@ impl Store {
             .create_if_missing(true)
             .foreign_keys(true)
             .journal_mode(SqliteJournalMode::Wal);
+        data_dir::close_database(path);
         let pool = SqlitePoolOptions::new()
             .max_connections(4)
             .connect_with(options)

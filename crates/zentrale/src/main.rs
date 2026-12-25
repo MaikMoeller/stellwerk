@@ -200,7 +200,7 @@ async fn fetch_syncthing(dir: &std::path::Path) -> anyhow::Result<()> {
 async fn set_password(data_dir: &std::path::Path) -> anyhow::Result<()> {
     let password = read_password()?;
     let hash = hash_password(&password)?;
-    std::fs::create_dir_all(data_dir)?;
+    stellwerk_zentrale::data_dir::create(data_dir)?;
     let store = Store::open(&data_dir.join("stellwerk.db")).await?;
     let set = store.set_admin_password_hash(&hash).await;
     store.close().await;

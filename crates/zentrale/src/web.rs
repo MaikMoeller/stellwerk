@@ -25,6 +25,9 @@ pub async fn serve(uri: Uri, headers: HeaderMap) -> Response {
     }
     let gzip = takes_gzip(&headers);
     match file(path, gzip).or_else(|| file("index.html", gzip)) {
+        Some(_) if is_missing_asset(path, |path| Assets::get(path).is_some()) => {
+            StatusCode::NOT_FOUND.into_response()
+        }
         Some(response) => response,
         None => (
             StatusCode::NOT_FOUND,
@@ -32,6 +35,13 @@ pub async fn serve(uri: Uri, headers: HeaderMap) -> Response {
         )
             .into_response(),
     }
+}
+
+/// Ob `path` nach einer Datei der Oberfläche fragt, die es nicht gibt, etwa weil ein offener Tab
+/// nach einem Update einen Teil der alten Version nachlädt. Die Startseite wäre da keine Antwort,
+/// sondern HTML, wo der Browser ein Skript erwartet.
+fn is_missing_asset(path: &str, exists: impl Fn(&str) -> bool) -> bool {
+    path.starts_with("assets/") && !exists(path)
 }
 
 /// Files from this size on are worth compressing.
@@ -103,6 +113,17 @@ fn compressed(hash: [u8; 32], data: &[u8]) -> Bytes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_part_of_the_ui_is_not_answered_with_the_start_page() {
+        let exists = |path: &str| path == "assets/a.js";
+        assert!(is_missing_asset("assets/old.js", exists));
+        assert!(!is_missing_asset("assets/a.js", exists));
+        assert!(
+            !is_missing_asset("folders/abc", exists),
+            "a route of the UI"
+        );
+    }
 
     fn accepting(value: &'static str) -> HeaderMap {
         HeaderMap::from_iter([(header::ACCEPT_ENCODING, value.parse().unwrap())])

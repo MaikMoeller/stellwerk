@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::path::PathBuf;
 
 use crate::reconcile::PlanError;
@@ -75,6 +76,35 @@ pub(crate) fn repeatable(text: &str) -> String {
     })
 }
 
+/// Wie Syncthing einen Fehler in einer Datei einleitet, die ein `#include` nennt; dann kommt ihr
+/// Name (lib/ignore/ignore.go, `parseIgnoreFile`).
+const INCLUDE: &str = "failed to load include file ";
+/// Ab hier kann ein solcher Fehler etwas aus der Datei wiedergeben: ein Muster, eine
+/// `#escape=`-Zeile oder den Namen in einem weiteren `#include` (ebendort).
+const FROM_THE_FILE: [&str; 4] = [
+    "parse error: ",
+    "invalid pattern ",
+    "failed to parse ",
+    INCLUDE,
+];
+
+/// Ein Fehlertext von Syncthing, ohne was aus einer eingebundenen Datei stammt: Sie kann über einen
+/// Link oder ein weiteres `#include` außerhalb des Ordners liegen, und den Text sieht jeder, der
+/// den Status lesen darf. Selbst eingetragene Muster bleiben stehen, damit man den Fehler findet.
+pub(crate) fn without_included_lines(text: &str) -> Cow<'_, str> {
+    let Some(start) = text.find(INCLUDE).map(|at| at + INCLUDE.len()) else {
+        return text.into();
+    };
+    let quoted = FROM_THE_FILE
+        .iter()
+        .filter_map(|marker| text[start..].find(marker))
+        .min();
+    match quoted {
+        Some(at) => format!("{}a line in it is not valid", &text[..start + at]).into(),
+        None => text.into(),
+    }
+}
+
 pub(crate) fn io_at(path: impl Into<PathBuf>) -> impl FnOnce(std::io::Error) -> Error {
     let path = path.into();
     move |source| Error::Io { path, source }
@@ -82,7 +112,7 @@ pub(crate) fn io_at(path: impl Into<PathBuf>) -> impl FnOnce(std::io::Error) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::repeatable;
+    use super::{repeatable, without_included_lines};
     use crate::client::Client;
     use crate::process::free_port;
 
@@ -94,6 +124,27 @@ mod tests {
         let named = "open /d/.syncthing.tmp.notes/2026: no such file";
         assert_eq!(repeatable(named), named);
         assert_eq!(repeatable("folder 7 is missing"), "folder 7 is missing");
+    }
+
+    #[test]
+    fn a_line_from_an_included_file_is_not_repeated() {
+        let own = "loading ignores: parse error: ";
+        let shown = format!("{own}failed to load include file a.txt: a line in it is not valid");
+        for from_the_file in [
+            r#"invalid pattern "x: [" in ignore file: parse error: unexpected end of input"#,
+            r##"failed to parse #escape= line in ignore file: "#escape=xy""##,
+            "parse error: failed to load include file ../x: file not found",
+            "failed to load include file ../x: invalid pattern",
+        ] {
+            let text = format!("{own}failed to load include file a.txt: {from_the_file}");
+            assert_eq!(without_included_lines(&text), shown);
+        }
+        for harmless in [
+            "loading ignores: parse error: failed to load include file a.txt: file not found",
+            r#"loading ignores: invalid pattern "x[" in ignore file: parse error: unexpected end"#,
+        ] {
+            assert_eq!(without_included_lines(harmless), harmless);
+        }
     }
 
     /// Der Port der API ist bei jedem Start ein anderer; der Fehler ist derselbe.

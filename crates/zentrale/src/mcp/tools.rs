@@ -5,6 +5,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::activity;
+use super::describe::describe;
 use super::schemas::{
     activity_input, browse_input, create_folder_input, draft_input, no_input, search_input,
     update_folder_input,
@@ -326,7 +327,7 @@ async fn planned(
     let planned = views::plan(&config, &app.online_everywhere(&config), &draft.changes)
         .map_err(CallError::Failed)?;
     let live = view(&config, &app.live(), &app.conflicts());
-    let summary = views::describe(&planned, &live, &config);
+    let summary = describe(&planned, &live, &config);
     let described = json!({ "summary": summary, "changes": planned });
     Ok((planned, described))
 }

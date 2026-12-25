@@ -43,6 +43,18 @@ pub fn exclusion_position(patterns: &[String]) -> usize {
         .unwrap_or(patterns.len())
 }
 
+/// Whether a line may include a file outside the folder. Syncthing joins the path to the folder's
+/// and opens the result wherever it leads (`lib/ignore/ignore.go`, `loadParseIncludeFile`: "Allow
+/// escaping the folders filesystem"), and it repeats a line it cannot parse in its error
+/// (`parseIgnoreFile`). An absolute path is joined too and stays inside; only `..` leads out. It
+/// counts wherever it stands: on Windows the escape character, which `#escape=` sets, becomes a
+/// backslash and so separates paths. A link in the folder or an `#include` in the included file can
+/// still lead out; `error::without_included_lines` keeps what is in such a file out of the errors.
+pub fn includes_outside(line: &str) -> bool {
+    let line = line.trim();
+    line.starts_with("#include") && line.contains("..")
+}
+
 /// A `!` pattern, whichever way its prefixes are ordered (`parseLine`), or an `#include`, whose
 /// file may hold one.
 fn can_keep_files(line: &str) -> bool {
@@ -70,6 +82,26 @@ mod tests {
         assert_eq!(at(&["*.tmp", "!*.sav", "*"]), 1);
         assert_eq!(at(&["(?d)(?i)!*.sav"]), 0);
         assert_eq!(at(&["*.tmp", "#include more.txt"]), 1);
+    }
+
+    #[test]
+    fn only_an_include_with_two_dots_can_leave_the_folder() {
+        for line in [
+            "#include ../x",
+            " #include sub/../../x",
+            r"#include ..\x",
+            "#include ..|x",
+        ] {
+            assert!(includes_outside(line), "{line}");
+        }
+        for line in [
+            "#include .stglobalignore",
+            "#include /sub/x",
+            "../x",
+            "a..b",
+        ] {
+            assert!(!includes_outside(line), "{line}");
+        }
     }
 
     /// The same table as Spielstand's `foreign::anchored_pattern` (Linux), which reads these

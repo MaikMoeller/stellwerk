@@ -6,13 +6,14 @@
 //! `initialize`). Only API tokens get in, with the tools their scope allows.
 
 mod activity;
+mod describe;
 mod modern;
 mod rpc;
 mod schemas;
 mod tools;
 mod views;
 
-pub(crate) use views::human_bytes;
+pub(crate) use describe::human_bytes;
 
 use axum::body::Bytes;
 use axum::extract::State;

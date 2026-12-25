@@ -166,6 +166,13 @@ async fn a_newer_save_on_a_receiving_device_is_explained_and_reverted() {
         "played on the deck\n"
     );
     wait_for_file(&deck_dir.join(SAVE), "from the PC\n").await;
+    let logged = store.events(500).await.unwrap();
+    assert!(
+        logged.iter().any(|e| e.kind == "reverted"
+            && e.device_id.as_deref() == Some(deck.id.as_str())
+            && e.folder_id.as_deref() == Some(folder.id.as_str())),
+        "{logged:?}"
+    );
     wait_for("nothing left to explain", || async {
         let (_, json) = send(&router, Some(&session), "GET", &why).await;
         json["items"].as_array()?.is_empty().then_some(())

@@ -47,7 +47,7 @@ pub fn error_texts(errors: &[ApplyError], reported: &BTreeSet<String>) -> Vec<St
 /// Syncthings eigene Meldung ohne die Anfrage davor: aus „Syncthing answered POST /rest/… with
 /// 500 …: open .stignore: permission denied“ wird „open .stignore: permission denied“
 /// (`stellwerk_engine::Error::Api`).
-fn readable(message: &str) -> &str {
+pub(crate) fn readable(message: &str) -> &str {
     message
         .strip_prefix("Syncthing answered ")
         .and_then(|rest| rest.split_once(": "))
@@ -57,7 +57,11 @@ fn readable(message: &str) -> &str {
 }
 
 /// Was von einem gemeldeten Fehler im Verlauf steht: der Ordner, wenn es ihn gibt, und der Text.
-fn entry(errors: &[ApplyError], folders: &[Folder], reported: &str) -> (Option<String>, String) {
+pub(crate) fn entry(
+    errors: &[ApplyError],
+    folders: &[Folder],
+    reported: &str,
+) -> (Option<String>, String) {
     let Some(error) = errors.iter().find(|error| error_text(error) == reported) else {
         return (None, reported.to_string());
     };

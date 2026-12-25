@@ -39,8 +39,9 @@ pub struct Settings {
 impl Settings {
     /// Settings for `url`, checked to be an `http` or `https` address.
     pub fn new(url: &str, away: Duration) -> anyhow::Result<Self> {
+        // Ohne die Adresse selbst: Sie kann ein Token enthalten, und der Fehler landet im Log.
         let url = reqwest::Url::parse(url)
-            .map_err(|err| anyhow::anyhow!("webhook address {url:?}: {err}"))?;
+            .map_err(|err| anyhow::anyhow!("the webhook address is not a valid URL: {err}"))?;
         anyhow::ensure!(
             matches!(url.scheme(), "http" | "https"),
             "webhook address must start with http:// or https://"
@@ -96,7 +97,10 @@ pub struct Notice {
 
 impl Webhook {
     pub fn new(settings: Settings) -> anyhow::Result<Self> {
-        let client = reqwest::Client::builder().timeout(SEND_TIMEOUT).build()?;
+        let client = reqwest::Client::builder()
+            .timeout(SEND_TIMEOUT)
+            .redirect(keeping_the_notice())
+            .build()?;
         Ok(Self { settings, client })
     }
 
@@ -109,6 +113,10 @@ impl Webhook {
                 .await
                 .and_then(reqwest::Response::error_for_status)
             {
+                Ok(answer) if answer.status().is_redirection() => {
+                    let status = answer.status();
+                    tracing::warn!(event = ?notice.event, %status, "webhook failed: the receiver redirects; set the address it redirects to");
+                }
                 Ok(_) => tracing::debug!(event = ?notice.event, "webhook sent"),
                 Err(err) => {
                     tracing::warn!(event = ?notice.event, err = %without_url(&err), "webhook failed");
@@ -116,6 +124,22 @@ impl Webhook {
             }
         });
     }
+}
+
+/// So vielen Weiterleitungen folgt eine Meldung höchstens.
+const MAX_REDIRECTS: usize = 5;
+
+/// Folgt nur 307 und 308: Bei 301 bis 303 wird aus dem POST ein GET ohne Inhalt (reqwest,
+/// `redirect.rs`), und die Meldung ginge still verloren.
+fn keeping_the_notice() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let keeps = matches!(attempt.status().as_u16(), 307 | 308);
+        if keeps && attempt.previous().len() <= MAX_REDIRECTS {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    })
 }
 
 /// The error without the address, which may carry a token in its path or query.
@@ -338,5 +362,18 @@ mod tests {
         assert_eq!(json["event"], "away");
         assert_eq!(json["lastSeen"], 1);
         assert_eq!(json["folder"], serde_json::Value::Null);
+    }
+
+    /// Die Adresse kann ein Token enthalten; die Fehlermeldung landet im Log.
+    #[test]
+    fn an_unreadable_address_is_not_repeated_in_the_error() {
+        for url in [
+            "https://[ntfy.sh/geheim",
+            "ntfy.sh/geheim",
+            "ftp://x/geheim",
+        ] {
+            let error = Settings::new(url, Duration::from_secs(60)).unwrap_err();
+            assert!(!format!("{error:#}").contains("geheim"), "{error:#}");
+        }
     }
 }

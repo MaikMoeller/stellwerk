@@ -11,9 +11,12 @@ pub const DESCRIPTION: &str = "What happened recently, newest first, with device
 Kinds: online, offline, paired, error (applying the configuration failed on the device; text \
 says why), changes (text: how many files arrived from the device), deletions (text: how many files the device deleted), conflict (text: the file), \
 resolved, restored, space (text: how many bytes are left on the server, too few), \
+hub_error (the server itself could not apply the configuration; text says why), \
 and changes of the configuration: share (text: the mode now), shares (text: how many), \
 folder_created, folder_renamed (text: the old name), folder_ignore, folder_versions, \
-folder_removed (text: its name), device_renamed (text: the old name), device_blocked, \
+folder_removed (text: its name), copy_removed (the copy on the server was deleted; text: the \
+folder's name or directory), reverted (the device gave up its own changes), agent_updated, \
+code_created (a pairing code), device_renamed (text: the old name), device_blocked, \
 device_unblocked, device_removed, token_created, token_revoked (text: the name). token names \
 the API token that made the change; without one it was made in the browser.";
 

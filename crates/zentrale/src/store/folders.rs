@@ -7,7 +7,7 @@ use serde::Deserialize;
 use sqlx::{FromRow, Sqlite, Transaction};
 use stellwerk_protocol::{FolderMode, Versioning};
 
-use super::{Result, Store, StoreError, bump, new_id};
+use super::{Result, Store, StoreError, bump, new_id, patterns};
 use crate::model::{DEFAULT_HUB_VERSIONING, Folder, Share, mode_from_str, mode_to_str};
 use crate::share_paths::collision;
 
@@ -241,15 +241,11 @@ impl Store {
                 "versions need to be kept at least one day".into(),
             ));
         }
-        let patterns = update.ignore_patterns.as_ref().map(|lines| {
-            lines
-                .iter()
-                .map(|line| line.trim_end())
-                .filter(|line| !line.is_empty())
-                .collect::<Vec<_>>()
-                .join("\n")
-        });
+        let patterns = update.ignore_patterns.as_deref().map(patterns::joined);
         let mut tx = self.write().await?;
+        if let Some(lines) = &patterns {
+            patterns::refuse_outside_includes(&mut tx, lines, id).await?;
+        }
         let label = match &update.label {
             Some(label) => new_label(&mut tx, label, id).await?,
             None => None,

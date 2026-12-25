@@ -41,7 +41,9 @@ Browser ──HTTPS (proxy)──▶ Server ◀──WSS (proxy)── Agent
   certificate against the system's root certificates, plus a private CA if the server has one
   (`--ca-cert`): the agent fetched it during pairing without trusting the connection, and kept it
   only because its SHA-256 matched the fingerprint in the pairing command, which the admin copied
-  from the UI over a connection they already trust. A server address with `http://` is fine on a
+  from the UI over a connection they already trust. `/ca.crt` needs no login and serves only the
+  first certificate in the file. Versions up to 0.5.0 served the whole file: if yours also held the
+  CA's private key, replace that key. A server address with `http://` is fine on a
   trusted LAN, but then nothing is encrypted, not even the pairing code.
 - **Devices ↔ hub.** Syncthing's own protocol: TLS with each side's certificate, and each side
   accepts only the device IDs (hashes of the certificates) it was given. The server gives every
@@ -53,12 +55,26 @@ Browser ──HTTPS (proxy)──▶ Server ◀──WSS (proxy)── Agent
   environment, not the command line, where any local user could read it (`ps`). Other users on
   the machine could reach the port, but not without the key.
 
+## The data directory { #data-directory }
+
+- A data directory the server creates is readable only by its user (`700`), and so is a new
+  `folders/` inside it. The database `stellwerk.db`, with the password hash and the activity log,
+  gets `600` on every start, in older installations too.
+- A directory that already exists keeps its mode, so other programs on the server that read the
+  hub's copies in `folders/` keep working. If nothing else needs them, close an older one yourself:
+  `chmod 700 /srv/stellwerk`.
+- To let another program read the copies in a new installation, open the data directory and
+  `folders/` to it (`chmod 755` on both, or a common group), and leave `UMask=0077` out of the
+  [systemd unit](installation.md#zentrale-als-programmdatei): otherwise the directory of each new
+  folder is closed to everyone but the server's user. The database stays closed either way.
+
 ## Admin login { #admin-anmeldung }
 
 - One admin, with a password stored as an **argon2id** hash. It is only set on the server
   (`stellwerk set-password`), never over the web.
 - A login creates a random session token. The browser gets it in a cookie that is `HttpOnly`,
-  `SameSite=Strict` and, behind HTTPS (`X-Forwarded-Proto: https`), `Secure`. The database stores
+  `SameSite=Strict` and, behind HTTPS (`X-Forwarded-Proto: https`), `Secure`. Behind several
+  proxies that pass on a list, the first entry counts, for `X-Forwarded-Host` too. The database stores
   only the token's hash. Sessions are valid for 30 days; a new password ends all of them.
 - Every change needs the `X-CSRF-Token` header with a second token from the login, so another
   website can't make your browser change anything.
@@ -71,7 +87,8 @@ Browser ──HTTPS (proxy)──▶ Server ◀──WSS (proxy)── Agent
   `Origin` names a different host, even another subdomain of the same domain, where the browser
   still sends the `SameSite=Strict` cookie; behind a proxy, `X-Forwarded-Host` counts as the own
   host, and where the proxy sends `X-Forwarded-Proto`, a page over another scheme (`http` next to
-  `https`) is refused too.
+  `https`) is refused too; `wss` and `ws`, which Traefik sends for a WebSocket, count as `https`
+  and `http`.
 - Behind a TLS proxy, the cookie only gets `Secure` if the proxy sets
   `X-Forwarded-Proto: https` (the examples in
   [Installation](installation.md#reverse-proxy-and-tls) do).
@@ -98,6 +115,11 @@ Browser ──HTTPS (proxy)──▶ Server ◀──WSS (proxy)── Agent
   treat it like the admin password. Use **Read** where that is enough, give every script and every
   assistant its own token, and revoke the ones you no longer need (the list shows when each was
   last used).
+- A new ignore pattern can't name a file outside the folder (`#include ../…`), with a token or in
+  the browser; one that is already set stays. This doesn't cover what an included file inside the
+  folder leads to: a symbolic link or another `#include` can still make Syncthing read a file
+  elsewhere. Stellwerk therefore leaves lines from included files out of the errors it shows; only a
+  pattern set in Stellwerk itself is quoted.
 - Every change a token makes to folders and shares is in the activity log with the token's name, so
   give each one a name that says where it is used. Tokens with **Read** see these names too.
 - A new admin password revokes every token, because whoever knew the old one could have created
@@ -121,7 +143,10 @@ Browser ──HTTPS (proxy)──▶ Server ◀──WSS (proxy)── Agent
   their own. They can still read the code; use HTTPS wherever the network isn't trusted. After the
   first sign-in the code drops away; the key alone identifies the device. Every device must have
   its own Syncthing device ID: a device that reports an ID belonging to another device (a copied
-  Syncthing home) is rejected.
+  Syncthing home) is rejected, and so is one whose ID isn't valid. Its check digits are checked on
+  every sign-in, because the hub's Syncthing refuses a whole folder if one of its devices has an
+  invalid ID. If an older version stored one, the server leaves out only that device and says so in
+  the activity log.
 - **Pairing on the LAN without a code.** A device that arrives without a code only waits. The UI
   shows its key's **fingerprint** (the first 8 bytes of the SHA-256 of the key, e.g.
   `3F2A-91BC-04DE-77A1`), and `join` shows the same one on the device. Approve it only if both

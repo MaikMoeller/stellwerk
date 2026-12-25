@@ -256,3 +256,53 @@ async fn the_notice_about_deleted_files_knows_the_folders_versions() {
         "A device deleted 120 files in Fotos; the server keeps their versions"
     );
 }
+
+/// 301 bis 303 machen aus dem POST ein GET ohne Inhalt; am Ziel sähe das wie ein Erfolg aus.
+/// 307 und 308 behalten Methode und Inhalt.
+#[tokio::test]
+async fn a_redirect_is_followed_only_where_the_notice_goes_along() {
+    use axum::http::{Method, StatusCode, header};
+    use axum::routing::any;
+    use std::sync::{Arc, Mutex};
+
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = |path: &'static str, status: StatusCode| {
+        let seen = seen.clone();
+        any(move |method: Method, body: String| async move {
+            let filled = !body.is_empty();
+            seen.lock()
+                .unwrap()
+                .push(format!("{method} {path} {filled}"));
+            (status, [(header::LOCATION, "/target")])
+        })
+    };
+    let router = axum::Router::new()
+        .route("/found", log("/found", StatusCode::FOUND))
+        .route("/moved", log("/moved", StatusCode::PERMANENT_REDIRECT))
+        .route("/target", log("/target", StatusCode::OK));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await });
+
+    let sent_to = async |path: &str, expected: &[&str]| {
+        let settings = Settings::new(&format!("http://{addr}{path}"), Duration::from_secs(60));
+        let hook = webhook::Webhook::new(settings.unwrap()).unwrap();
+        hook.send(webhook::Notice {
+            event: Event::Error,
+            at: 1,
+            device: None,
+            folder: None,
+            text: "disk full".into(),
+            last_seen: None,
+            message: "disk full".into(),
+        });
+        wait_for("the request", || async {
+            (seen.lock().unwrap().len() >= expected.len()).then_some(())
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(std::mem::take(&mut *seen.lock().unwrap()), expected);
+    };
+    sent_to("/found", &["POST /found true"]).await;
+    sent_to("/moved", &["POST /moved true", "POST /target true"]).await;
+}

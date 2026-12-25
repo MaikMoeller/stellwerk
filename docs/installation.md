@@ -160,6 +160,7 @@ Environment=STELLWERK_LISTEN=127.0.0.1:8080
 Environment=STELLWERK_HUB_ADDRESS=tcp://sync.example.org:22001
 Environment=STELLWERK_PUBLIC_URL=https://sync.example.org
 ExecStart=/usr/local/bin/stellwerk
+UMask=0077
 Restart=on-failure
 
 [Install]
@@ -403,8 +404,9 @@ agents reconnect on their own within 30 seconds. To decide yourself when a new v
 features arrives, use the tag of a minor version, e.g. `tristanteu/stellwerk:0.6`, instead of `latest`.
 
 Up to v0.5.0, `--hub-listen` (`STELLWERK_HUB_LISTEN`) only counted on the very first start. Now it
-counts on every start and replaces a port you set by hand in `hub/config.xml`; the log warns when that
-happens. If you did that, set the option to your port before updating.
+counts on every start and replaces an address or port you set by hand in `hub/config.xml`; the log
+warns when that happens. If you did that, set the option to your value before updating: a hub you
+limited to one address, such as a VPN's, otherwise listens on all addresses again.
 
 **Agents.** **Devices** shows “Update available” next to an agent that is older than the server,
 with a button that updates it: the agent downloads the server's version from the GitHub release,
@@ -462,6 +464,7 @@ updated together with Stellwerk, never on its own; Syncthing's own auto-upgrade 
 A version that has migrated the database leaves it in a form older versions refuse to open: they stop
 with `the database was last used by a newer Stellwerk`. To go back anyway, use the copy from before
 the migration. What you changed in Stellwerk since then is lost; the synced files are not affected.
+That includes [passwords, tokens and blocked devices](#old-access).
 
 1. Stop the server.
 2. Empty `hub/` except for `cert.pem` and `key.pem`, also if the older version starts without that
@@ -569,6 +572,15 @@ folders' **Versions** tab again:
 docker run --rm -v stellwerk_stellwerk:/data -v "$PWD":/backup:ro debian:stable-slim \
   sh -c 'tar xzf /backup/stellwerk-versions.tgz -C /data && chown -R 65532:65532 /data'
 ```
+
+<a id="old-access"></a>
+
+!!! warning "Old access counts again"
+
+    The admin password, API tokens and blocked or removed devices are as they were in the backup. If you
+    changed one of them since, for example because a token leaked,
+    [set a new password](#das-admin-passwort-zurucksetzen), which also revokes every token, and block or
+    remove those devices again.
 
 !!! danger "Never put back the old files of `folders/`"
 

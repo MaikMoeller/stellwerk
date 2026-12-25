@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use stellwerk_protocol::status::SyncState;
 use stellwerk_protocol::{FolderMode, Versioning};
 
+use super::super::describe::{describe, human_bytes};
 use super::*;
 use crate::live::FolderView;
 use crate::model::{DeviceKind, Share};
@@ -280,4 +281,55 @@ fn a_plan_refuses_the_path_of_a_stored_share_unless_it_is_given_up() {
     assert!(refused.contains("share a directory on NAS"), "{refused}");
     let off = change("Serien", "NAS", Wanted::Off, None);
     assert!(plan(&config, &online(), &[games, off]).is_ok());
+}
+
+#[test]
+fn names_with_umlauts_are_found_in_any_case() {
+    let mut config = config();
+    config.folders.push(folder("anger", "Ärger"));
+    config.devices.push(device("office", "BÜRO"));
+    assert_eq!(find_folder(&config, "ärger").unwrap().id, "anger");
+    assert_eq!(find_device(&config, "Büro").unwrap().id, "office");
+    config.devices.push(device("office2", "Büro"));
+    assert!(find_device(&config, "Büro").unwrap_err().contains("its ID"));
+}
+
+#[test]
+fn a_description_says_how_long_this_folder_keeps_versions() {
+    let said = |versioning: Versioning, live: &LiveView| {
+        let mut config = config();
+        config.folders[0].versioning = versioning;
+        let drafts = [change("Serien", "laptop", Wanted::ReceiveOnly, None)];
+        let planned = plan(&config, &online(), &drafts).unwrap();
+        describe(&planned, live, &config).join("\n")
+    };
+    let known = live_with_size("serien", 1_000);
+    for live in [&known, &LiveView::default()] {
+        let year = said(Versioning::Staggered { max_age_days: 365 }, live);
+        assert!(
+            year.contains("a full copy plus a year of versions"),
+            "{year}"
+        );
+        let month = said(Versioning::Staggered { max_age_days: 30 }, live);
+        assert!(
+            month.contains("a full copy plus 30 days of versions"),
+            "{month}"
+        );
+        let none = said(Versioning::None, live);
+        assert!(
+            none.contains("a full copy without older versions"),
+            "{none}"
+        );
+    }
+}
+
+#[test]
+fn a_description_says_that_every_receiving_device_needs_the_space() {
+    let drafts = [change("Serien", "laptop", Wanted::ReceiveOnly, None)];
+    let planned = plan(&config(), &online(), &drafts).unwrap();
+    let said = describe(&planned, &live_with_size("serien", 1_000), &config()).join("\n");
+    assert!(
+        said.contains("every receiving device needs the same space"),
+        "{said}"
+    );
 }

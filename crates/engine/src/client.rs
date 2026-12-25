@@ -7,7 +7,7 @@ use reqwest::{Method, RequestBuilder, Url};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::error::{Error, Result, repeatable};
+use crate::error::{Error, Result, repeatable, without_included_lines};
 use crate::monitor::{CompletionReply, Event, FolderSummary};
 use crate::out_of_sync::{FileErrors, FileInfo, FileReply, LocalChanged, Need};
 use crate::syncthing_config::{Actual, Config, DeviceConfig, FolderConfig};
@@ -359,11 +359,12 @@ impl Client {
         if status.is_success() {
             return Ok(response);
         }
+        let body = response.text().await.unwrap_or_default();
         Err(Error::Api {
             method,
             path: url.path().to_string(),
             status,
-            body: repeatable(&response.text().await.unwrap_or_default()),
+            body: repeatable(&without_included_lines(&body)),
         })
     }
 

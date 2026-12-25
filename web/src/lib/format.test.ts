@@ -44,6 +44,19 @@ describe("format", () => {
     );
   });
 
+  it("describes failures on the server and what the admin did", () => {
+    const devices = [{ id: "d", name: "laptop" } as Device];
+    const folders = [{ id: "f", label: "Photos" }];
+    const said = (kind: string, text: string, folderId: string | null) =>
+      describeEvent({ kind, text, deviceId: "d", folderId }, devices, folders);
+    expect(said("hub_error", "disk full", "f")).toBe("Fehler auf dem Server in Photos: disk full");
+    expect(said("hub_error", "disk full", null)).toBe("Fehler auf dem Server: disk full");
+    expect(said("copy_removed", "Musik", null)).toBe("Kopie von Musik auf dem Server gelöscht");
+    expect(said("reverted", "", "f")).toBe("laptop hat eigene Änderungen in Photos aufgegeben");
+    expect(said("agent_updated", "", null)).toBe("Agent auf laptop aktualisiert");
+    expect(said("code_created", "", null)).toBe("Kopplungscode erstellt");
+  });
+
   it("says who changed the configuration when it was an API token", () => {
     const devices = [{ id: "d", name: "laptop" } as Device];
     const folders = [{ id: "f", label: "Photos" }];

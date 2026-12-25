@@ -95,8 +95,26 @@ pub async fn device_updated(app: &App, before: &Device, after: &Device) {
     note(app, &By::default(), &entries).await;
 }
 
+/// Der Agent wurde aktualisiert.
+pub async fn agent_updated(app: &App, device: &str) {
+    let device = Some(device);
+    let entry = ChangeEntry::new("agent_updated", "");
+    note(app, &By::default(), &[ChangeEntry { device, ..entry }]).await;
+}
+
+/// Das Gerät hat seine eigenen Änderungen in dem Ordner aufgegeben.
+pub async fn reverted(app: &App, device: &str, folder: &str) {
+    let entry = ChangeEntry {
+        device: Some(device),
+        folder: Some(folder),
+        ..ChangeEntry::new("reverted", "")
+    };
+    note(app, &By::default(), &[entry]).await;
+}
+
 /// Was es danach nicht mehr gibt oder keine ID im Verlauf hat, steht mit seinem Namen da:
-/// `folder_removed`, `device_removed`, `token_created`, `token_revoked`.
+/// `folder_removed`, `copy_removed` (die Kopie auf dem Server), `device_removed`, `token_created`,
+/// `token_revoked`; `code_created` ohne den Kopplungscode.
 pub async fn named(app: &App, kind: &str, name: &str) {
     note(app, &By::default(), &[ChangeEntry::new(kind, name)]).await;
 }
