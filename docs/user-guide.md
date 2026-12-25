@@ -105,7 +105,8 @@ empty, the path is `~/Stellwerk/<folder name>`. You can change it later on the f
 Every folder needs a directory of its own on a device: the server refuses a path that another folder
 already uses there, or that lies inside or above it, because files and deletions would spill from
 one folder into the other. Two folders whose names give the same default path
-(“Photos” and “Photos.”) need different paths.
+(“Photos” and “Photos.”) need different paths. A path starts with `~/` for the home directory or at a
+root (`/`, on Windows a drive like `D:\`); anything else is refused, as it would not say where.
 
 ### Needs you { #braucht-aufmerksamkeit }
 
@@ -123,7 +124,10 @@ more devices.
 - **… is waiting for approval**: a device in the LAN wants to pair without a code
   ([Waiting devices](#waiting-devices)).
 - **Error in … on …**: Syncthing reports files it could not sync on a device or on the server, e.g.
-  because a path is not writable. For the usual ones a sentence says what helps.
+  because a path is not writable, or a device could not set the folder up as configured. For the
+  usual ones a sentence says what helps.
+- **… could not apply all settings**: the same for a device as a whole, for example because its
+  Syncthing does not answer. The button opens the device.
 - **… notices changes only at the next scan**: Syncthing cannot watch the folder there
   ([What helps](troubleshooting.md#unwatched)).
 - **… has changes of its own and does not pass them on**: a device set to Receive only changed or
@@ -141,7 +145,7 @@ soon as it is back.
 
 What happened recently: devices paired, gone online and offline, files changed (“Laptop changed 18
 files in Projects”, counted over 30 seconds) or deleted, with a link to **restore** them from the
-versions on the server if the folder keeps any, conflicts found and resolved, versions restored, a
+versions on the server if the folder keeps any, conflicts found (many in a folder at once are one entry with their number) and resolved, versions restored, a
 server running out of space, and errors with their folder and, for the usual ones, what helps.
 Changes of the configuration are there too: shares, folders, devices and API tokens, with the name
 of the API token when a script or an assistant made them; without one it was the browser. Grouped by
@@ -184,7 +188,7 @@ without an agent are marked as such ([Adding an Android phone](#android-phone)).
 |---|---|
 | **Rename** | changes the name only in Stellwerk; the device's hostname stays |
 | **Block** | the device gets no more folders and the hub stops syncing with it; its agent is turned away. Its files stay on the device. **Unblock** brings everything back |
-| **Remove …** | deletes the device from Stellwerk. The hub forgets it, its folders are no longer synced; its files stay. To use it again, pair it again |
+| **Remove …** | deletes the device from Stellwerk. The hub forgets it, its folders are no longer synced; its files stay. The hub turns its Syncthing away from then on. To use it again, pair it again |
 
 ### Pairing a device { #pair-device }
 

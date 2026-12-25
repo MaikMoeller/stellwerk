@@ -1,43 +1,96 @@
 //! Zwei Ordner dürfen auf einem Gerät weder dasselbe Verzeichnis nutzen noch ineinander liegen:
-//! Syncthing nähme die Dateien des einen in den anderen auf und trüge auch Löschungen hinüber.
+//! Syncthing nähme die Dateien des einen in den anderen auf und trüge auch Löschungen hinüber. Und
+//! ein Pfad muss sagen, wo er anfängt.
+
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 use crate::model::{Device, Folder, Share};
 
 /// Why `after` must not be stored: the first share that is new or has a new path compared to
-/// `before` and overlaps another folder on its device. Overlaps that were already stored do not
-/// block other changes. A device without an agent picks its paths in its app, the stored ones
-/// mean nothing there.
-pub fn collision(
+/// `before` and whose path is relative ([`from_a_root`]) or overlaps another folder on its device.
+/// What was already stored does not block other changes. A device without an agent picks its paths
+/// in its app, the stored ones mean nothing there.
+pub fn refusal(
     devices: &[Device],
     folders: &[Folder],
     before: &[Share],
     after: &[Share],
 ) -> Option<String> {
-    let mut moved = after.iter().filter(|share| {
-        !before.iter().any(|old| {
-            old.folder_id == share.folder_id
-                && old.device_id == share.device_id
-                && old.path == share.path
-        })
-    });
-    moved.find_map(|share| {
-        let device = devices
+    let stored: HashSet<_> = before.iter().map(place).collect();
+    let mut on_device: HashMap<&str, Vec<&Share>> = HashMap::new();
+    for share in after {
+        on_device.entry(&share.device_id).or_default().push(share);
+    }
+    devices.iter().filter(|d| d.managed).find_map(|device| {
+        let shares = on_device.get(device.id.as_str())?;
+        let is_new = |share: &Share| !stored.contains(&place(share));
+        if !shares.iter().any(|share| is_new(share)) {
+            return None;
+        }
+        // Once per path: a draft may hold thousands of shares, each compared to all others.
+        let paths: Vec<_> = shares
             .iter()
-            .find(|d| d.id == share.device_id && d.managed)?;
-        let other = after.iter().find(|other| {
-            other.device_id == share.device_id
-                && other.folder_id != share.folder_id
-                && overlap(&share.path, &other.path, &device.os)
-        })?;
-        Some(format!(
-            "{} ({}) and {} ({}) would share a directory on {}: choose a separate path",
+            .map(|share| (*share, parts(&share.path, &device.os)))
+            .collect();
+        let mut moved = paths.iter().filter(|(share, _)| is_new(share));
+        moved.find_map(|(share, path)| refused(device, folders, share, path, &paths))
+    })
+}
+
+/// What makes a share another one here: its mode does not.
+fn place(share: &Share) -> (&str, &str, &str) {
+    (&share.folder_id, &share.device_id, &share.path)
+}
+
+fn refused(
+    device: &Device,
+    folders: &[Folder],
+    share: &Share,
+    path: &[String],
+    others: &[(&Share, Vec<String>)],
+) -> Option<String> {
+    if !from_a_root(&share.path, &device.os) {
+        let example = if device.os == "windows" { "D:\\" } else { "/" };
+        return Some(format!(
+            "{} ({}) on {}: a path starts with ~/ for the home directory or with {example}",
             label(folders, share),
             share.path,
-            label(folders, other),
-            other.path,
             device.name
-        ))
-    })
+        ));
+    }
+    let (other, _) = others.iter().find(|(other, other_path)| {
+        other.folder_id != share.folder_id && overlap(path, other_path, &device.os)
+    })?;
+    Some(format!(
+        "{} ({}) and {} ({}) would share a directory on {}: choose a separate path",
+        label(folders, share),
+        share.path,
+        label(folders, other),
+        other.path,
+        device.name
+    ))
+}
+
+/// Whether the path says by itself where it is. Syncthing resolves only `~` and `~/…`
+/// (lib/fs/util.go, `ExpandTilde`); anything else relative would lie wherever the agent happens to
+/// run. On Windows a drive's root (`D:\`) or a network share (`\\nas\photos`).
+fn from_a_root(path: &str, os: &str) -> bool {
+    let windows = os == "windows";
+    let separates = |c: char| c == '/' || (windows && c == '\\');
+    if let Some(rest) = path.strip_prefix('~') {
+        return rest.is_empty() || rest.starts_with(separates);
+    }
+    if !windows {
+        return path.starts_with('/');
+    }
+    let mut chars = path.chars();
+    let start = (chars.next(), chars.next(), chars.next());
+    match start {
+        (Some(drive), Some(':'), Some(slash)) => drive.is_ascii_alphabetic() && separates(slash),
+        (Some(first), Some(second), Some(_)) => separates(first) && separates(second),
+        _ => false,
+    }
 }
 
 fn label<'a>(folders: &'a [Folder], share: &'a Share) -> &'a str {
@@ -48,11 +101,11 @@ fn label<'a>(folders: &'a [Folder], share: &'a Share) -> &'a str {
 }
 
 /// Whether two paths on a device with this `os` (`std::env::consts::OS`) are the same directory
-/// or one lies inside the other. Compares text only: symbolic links are unknown here.
-fn overlap(a: &str, b: &str, os: &str) -> bool {
-    let (a, b) = (parts(a, os), parts(b, os));
-    let (a, b) = (expand_home(&a, &b, os), expand_home(&b, &a, os));
-    a.iter().zip(&b).all(|(a, b)| a == b)
+/// or one lies inside the other, given by their [`parts`]. Compares text only: symbolic links are
+/// unknown here.
+fn overlap(a: &[String], b: &[String], os: &str) -> bool {
+    let (a, b) = (expand_home(a, b, os), expand_home(b, a, os));
+    a.iter().zip(b.iter()).all(|(a, b)| a == b)
 }
 
 /// The components of a path, a leading `/` as one of its own, `.` and `..` resolved. Windows and
@@ -88,12 +141,12 @@ fn parts(path: &str, os: &str) -> Vec<String> {
 /// `path` with a leading `~` replaced by the home directory that `other` lies in. The Zentrale
 /// does not know the home directory of a device, but the folder picker gives absolute paths and
 /// the default starts with `~`, so the two have to be comparable.
-fn expand_home(path: &[String], other: &[String], os: &str) -> Vec<String> {
+fn expand_home<'a>(path: &'a [String], other: &[String], os: &str) -> Cow<'a, [String]> {
     match path.split_first() {
         Some((tilde, rest)) if tilde == "~" && other.first().is_some_and(|first| first != "~") => {
-            [home_of(other, os), rest.to_vec()].concat()
+            Cow::Owned([home_of(other, os), rest.to_vec()].concat())
         }
-        _ => path.to_vec(),
+        _ => Cow::Borrowed(path),
     }
 }
 
@@ -167,7 +220,7 @@ mod tests {
         let folders = [folder("a"), folder("b"), folder("c")];
         let stored = [share("a", "~/x"), share("b", "~/x/y")];
         let check =
-            |managed, after: &[Share]| collision(&[device(managed)], &folders, &stored, after);
+            |managed, after: &[Share]| refusal(&[device(managed)], &folders, &stored, after);
 
         // Stored before this rule: another folder can still be added, a mode still changes.
         let mut changed = stored.to_vec();
@@ -181,6 +234,40 @@ mod tests {
             "C (~/x/y/z) and A (~/x) would share a directory on Laptop: choose a separate path"
         );
         assert_eq!(check(false, &colliding), None);
+    }
+
+    #[test]
+    fn a_path_starts_at_the_home_directory_or_a_root() {
+        for (path, os, fine) in [
+            ("~", "linux", true),
+            ("~/Fotos", "windows", true),
+            ("~\\Fotos", "windows", true),
+            ("~\\Fotos", "linux", false),
+            ("~bernd/Fotos", "linux", false),
+            ("/", "linux", true),
+            ("Fotos", "macos", false),
+            ("C:\\", "linux", false),
+            ("C:\\", "windows", true),
+            ("d:/Fotos", "windows", true),
+            ("\\\\nas\\fotos", "windows", true),
+            ("//nas/fotos", "windows", true),
+            ("C:Fotos", "windows", false),
+            ("C:", "windows", false),
+            ("\\Fotos", "windows", false),
+            ("", "linux", false),
+        ] {
+            assert_eq!(from_a_root(path, os), fine, "{path} on {os}");
+        }
+        let relative = [share("a", "x")];
+        assert_eq!(
+            refusal(&[device(true)], &[folder("a")], &[], &relative).unwrap(),
+            "A (x) on Laptop: a path starts with ~/ for the home directory or with /"
+        );
+        assert_eq!(refusal(&[device(false)], &[], &[], &relative), None);
+    }
+
+    fn overlap(a: &str, b: &str, os: &str) -> bool {
+        super::overlap(&parts(a, os), &parts(b, os), os)
     }
 
     #[test]

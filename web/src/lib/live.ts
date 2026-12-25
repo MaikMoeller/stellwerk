@@ -5,6 +5,7 @@ import { byCount, intlLocale } from "./i18n";
 import { isWaiting } from "./matrix";
 import { invitation, invitationText, openInvitations } from "./phones";
 import {
+  deviceFailure,
   type Failure,
   failure,
   hubMissing,
@@ -15,7 +16,7 @@ import {
 } from "./progress";
 import { sharesOfDevice, sharesOfFolder } from "./share-index";
 
-export { completion, keepsOwn, syncProgress } from "./progress";
+export { completion, deviceFailure, keepsOwn, syncProgress } from "./progress";
 
 // What the live state means for a folder or a device, in the UI's words. Pure functions.
 
@@ -60,11 +61,7 @@ export function failureText({ error, files }: Failure): string {
   );
 }
 
-/** What is wrong with a folder on a device now; an old report of an offline one says nothing. */
-export const deviceFailure = (live: Live | undefined, folderId: string, device: Device) =>
-  device.online ? failure(live?.devices[device.id]?.folders[folderId]) : undefined;
-
-/** Errors in a folder anywhere: on the hub (`deviceId` null) or on a device. */
+/** Errors in a folder anywhere: on the hub (`deviceId` null) or on a device ([`Failure`]). */
 export function folderErrors(overview: Overview, live: Live | undefined, folderId: string) {
   return [
     { deviceId: null, device: m.server(), failed: failure(live?.hub.folders[folderId]) },
@@ -74,7 +71,7 @@ export function folderErrors(overview: Overview, live: Live | undefined, folderI
       failed: deviceFailure(live, folderId, device),
     })),
   ].flatMap(({ deviceId, device, failed }) =>
-    failed ? [{ deviceId, device, message: failureText(failed) }] : [],
+    failed ? [{ deviceId, device, message: failureText(failed), whole: failed.whole }] : [],
   );
 }
 

@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Context;
-use sha2::{Digest, Sha256};
+use stellwerk_protocol::sha256_hex;
 
 use crate::trial::{self, Me};
 
@@ -70,10 +70,7 @@ fn checksum<'a>(sums: &'a str, name: &str) -> anyhow::Result<&'a str> {
 }
 
 fn verify(binary: &[u8], expected: &str) -> anyhow::Result<()> {
-    let actual = Sha256::digest(binary)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let actual = sha256_hex(binary);
     anyhow::ensure!(
         actual.eq_ignore_ascii_case(expected),
         "the checksum of the download does not match"

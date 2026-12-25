@@ -43,6 +43,15 @@ describe("demoApi", () => {
     expect((await api.overview()).revision).toBe(revision);
   });
 
+  // Wie der Server (share_paths.rs, `from_a_root`).
+  it.each([
+    ["workbench", "Photos"],
+    ["laptop", "\\Photos"],
+  ])("refuses a relative path on %s: %s", async (deviceId, path) => {
+    const change = { folderId: "photos", deviceId, mode: "sendReceive" as const, path };
+    await expect(demoApi().applyShares([change])).rejects.toThrow(/a path starts with/);
+  });
+
   it("takes a path next to the others, and another case of the letters on Linux", async () => {
     const api = demoApi();
     const change = { folderId: "photos", deviceId: "workbench", mode: "sendReceive" as const };

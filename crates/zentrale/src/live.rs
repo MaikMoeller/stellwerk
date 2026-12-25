@@ -6,10 +6,12 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 use stellwerk_engine::monitor::Snapshot;
+use stellwerk_protocol::messages::ApplyError;
 use stellwerk_protocol::status::{FolderStatus, RemoteChange, ShareState, SyncState};
 
 use stellwerk_engine::files::Conflict;
 
+use crate::activity::said;
 use crate::files::{ConflictView, conflict_view, device_by_short_id};
 use crate::model::Config;
 use crate::phones::PendingView;
@@ -29,6 +31,8 @@ pub struct DeviceLive {
 pub struct Live {
     /// By device ID.
     pub devices: BTreeMap<String, DeviceLive>,
+    /// By device ID: what it could not apply when it last tried, only for devices with errors.
+    pub apply_errors: BTreeMap<String, Vec<ApplyError>>,
     pub hub: Snapshot,
 }
 
@@ -84,11 +88,29 @@ pub struct HubLiveView {
     pub completion: BTreeMap<String, BTreeMap<String, CompletionView>>,
 }
 
+/// What a device could not apply of its configuration, as long as it reports it. At most one text
+/// per folder, so a device cannot fill the answer.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApplyErrorsView {
+    /// By folder ID, for the folders the device should have.
+    pub folders: BTreeMap<String, String>,
+    /// Not about one folder: none of them may be as configured.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    /// About a folder it should not have any more; the others are fine.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub other: Option<String>,
+}
+
 /// The live state in the Zentrale's own IDs, for `GET /api/status` and the UI's WebSocket.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LiveView {
     pub devices: BTreeMap<String, DeviceLiveView>,
+    /// By device ID; left out without any.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub apply_errors: BTreeMap<String, ApplyErrorsView>,
     pub hub: HubLiveView,
     /// Conflict copies on the hub by folder ID.
     pub conflicts: BTreeMap<String, Vec<ConflictView>>,
@@ -98,6 +120,33 @@ pub struct LiveView {
     /// Devices that knocked at the hub with their Syncthing ID (phones); [`view`] leaves it
     /// empty, the API fills it ([`crate::phones::pending_views`]).
     pub pending: Vec<PendingView>,
+}
+
+impl LiveView {
+    /// Why the folder is not as configured on the device.
+    pub fn apply_error(&self, device_id: &str, folder_id: &str) -> Option<String> {
+        let errors = self.apply_errors.get(device_id)?;
+        let error = errors.folders.get(folder_id).or(errors.device.as_ref());
+        error.cloned()
+    }
+}
+
+/// The first error per place: later ones are mostly about the same.
+fn apply_errors_view(config: &Config, device_id: &str, errors: &[ApplyError]) -> ApplyErrorsView {
+    let mut view = ApplyErrorsView::default();
+    for error in errors {
+        let (folder, text) = said(error, &config.folders);
+        let held = folder.as_ref().filter(|id| {
+            let mut shares = config.shares.iter();
+            shares.any(|s| s.device_id == device_id && &s.folder_id == *id)
+        });
+        match (&error.folder, held) {
+            (None, _) => view.device.get_or_insert(text),
+            (_, Some(id)) => view.folders.entry(id.clone()).or_insert(text),
+            _ => view.other.get_or_insert(text),
+        };
+    }
+    view
 }
 
 fn folder_view(status: &FolderStatus) -> FolderView {
@@ -155,6 +204,13 @@ pub fn view(config: &Config, live: &Live, conflicts: &BTreeMap<String, Vec<Confl
         })
         .collect();
 
+    let apply_errors = live
+        .apply_errors
+        .iter()
+        .filter(|(id, _)| config.devices.iter().any(|d| &d.id == *id))
+        .map(|(id, errors)| (id.clone(), apply_errors_view(config, id, errors)))
+        .collect();
+
     let folders = folder_ids(config);
     let mut completion: BTreeMap<String, BTreeMap<String, CompletionView>> = BTreeMap::new();
     for entry in &live.hub.completion {
@@ -188,6 +244,7 @@ pub fn view(config: &Config, live: &Live, conflicts: &BTreeMap<String, Vec<Confl
         .collect();
     LiveView {
         devices,
+        apply_errors,
         hub: HubLiveView {
             folders: folder_views(config, &live.hub.folders),
             completion,
@@ -236,141 +293,5 @@ pub fn summarize_changes(
 }
 
 #[cfg(test)]
-mod tests {
-    use stellwerk_protocol::status::Completion;
-
-    use super::*;
-    use crate::model::{DEFAULT_HUB_VERSIONING, Device, DeviceKind, Folder};
-
-    fn config() -> Config {
-        let device = |id: &str, st: &str| Device {
-            id: id.into(),
-            name: id.into(),
-            kind: DeviceKind::Desktop,
-            os: "linux".into(),
-            public_key: String::new(),
-            syncthing_id: st.into(),
-            agent_version: String::new(),
-            syncthing_version: String::new(),
-            approved: true,
-            created_at: 0,
-            last_seen: None,
-            applied_rev: None,
-            managed: true,
-        };
-        Config {
-            revision: 1,
-            devices: vec![
-                device("laptop", "AAAAAAA-BBBBBBB"),
-                device("pc", "CCCCCCC-DDDDDDD"),
-            ],
-            folders: vec![Folder {
-                id: "docs".into(),
-                label: "Docs".into(),
-                syncthing_folder_id: "st-docs".into(),
-                versioning: DEFAULT_HUB_VERSIONING,
-                ignore_patterns: vec![],
-                created_at: 0,
-            }],
-            shares: vec![],
-        }
-    }
-
-    fn status(folder: &str, state: SyncState) -> FolderStatus {
-        FolderStatus {
-            folder: folder.into(),
-            state,
-            need_files: 3,
-            ..FolderStatus::default()
-        }
-    }
-
-    #[test]
-    fn the_view_uses_the_zentrales_ids_and_drops_the_unknown() {
-        let live = Live {
-            devices: BTreeMap::from([
-                (
-                    "laptop".into(),
-                    DeviceLive {
-                        at: 5,
-                        folders: vec![
-                            status("st-docs", SyncState::Syncing),
-                            status("gone", SyncState::Idle),
-                        ],
-                        can_update: true,
-                        can_explain: false,
-                    },
-                ),
-                ("removed".into(), DeviceLive::default()),
-            ]),
-            hub: Snapshot {
-                folders: vec![status("st-docs", SyncState::Idle)],
-                completion: vec![
-                    Completion {
-                        folder: "st-docs".into(),
-                        device: "CCCCCCC-DDDDDDD".into(),
-                        percent: 40.0,
-                        need_bytes: 600,
-                        need_items: 2,
-                        share: ShareState::Offered,
-                    },
-                    Completion {
-                        folder: "st-docs".into(),
-                        device: "UNKNOWN".into(),
-                        ..Completion::default()
-                    },
-                ],
-                ..Snapshot::default()
-            },
-        };
-
-        let view = view(&config(), &live, &BTreeMap::new());
-
-        assert_eq!(view.devices.keys().collect::<Vec<_>>(), ["laptop"]);
-        let laptop = &view.devices["laptop"];
-        assert_eq!(laptop.at, 5);
-        assert_eq!(laptop.folders.keys().collect::<Vec<_>>(), ["docs"]);
-        assert_eq!(laptop.folders["docs"].state, SyncState::Syncing);
-        assert_eq!(view.hub.folders["docs"].state, SyncState::Idle);
-        let docs = &view.hub.completion["docs"];
-        assert_eq!(docs.keys().collect::<Vec<_>>(), ["pc"]);
-        assert_eq!(docs["pc"].need_items, 2);
-        assert_eq!(docs["pc"].share, ShareState::Offered);
-    }
-
-    #[test]
-    fn changes_are_counted_per_device_and_folder() {
-        let of = |by: &str, folder: &str, deleted: bool| RemoteChange {
-            folder: folder.into(),
-            modified_by: by.into(),
-            path: "x".into(),
-            deleted,
-        };
-        let change = |by, folder| of(by, folder, false);
-        let changes = [
-            change("AAAAAAA", "st-docs"),
-            change("AAAAAAA", "st-docs"),
-            of("AAAAAAA", "st-docs", true),
-            change("CCCCCCC", "st-docs"),
-            change("ZZZZZZZ", "st-docs"),
-            change("AAAAAAA", "unknown"),
-            change("", "st-docs"),
-        ];
-        let counted = |changed, deleted| Counted { changed, deleted };
-        assert_eq!(
-            summarize_changes(&config(), &changes),
-            [
-                ("laptop".to_string(), "docs".to_string(), counted(2, 1)),
-                ("pc".to_string(), "docs".to_string(), counted(1, 0))
-            ]
-        );
-    }
-
-    #[test]
-    fn the_view_passes_on_why_a_folder_is_not_watched() {
-        let mut found = status("st-photos", SyncState::Idle);
-        found.watch_error = Some("permission denied".into());
-        let json = serde_json::to_value(folder_view(&found)).unwrap();
-        assert_eq!(json["watchError"], "permission denied");
-    }
-}
+#[path = "live_tests.rs"]
+mod tests;

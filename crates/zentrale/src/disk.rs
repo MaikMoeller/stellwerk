@@ -1,7 +1,7 @@
 //! Der Platz auf dem Laufwerk des Hubs. Wird er knapp, sagt es die Zentrale, solange noch etwas
 //! geht: Ist er ganz weg, nimmt der Hub keine Änderung mehr an, und kein Gerät bekommt mehr etwas.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use crate::app::App;
@@ -36,9 +36,16 @@ impl Space {
     }
 }
 
-/// Der Platz für das Verzeichnis.
+/// Der Platz für das Verzeichnis, neben der Laufzeit gemessen: Ein Netzlaufwerk, das nicht
+/// antwortet, hielte sonst auch alle anderen Anfragen auf.
+pub async fn space(path: impl Into<PathBuf>) -> Option<Space> {
+    let path = path.into();
+    let measured = tokio::task::spawn_blocking(move || measure(&path)).await;
+    measured.ok().flatten()
+}
+
 #[cfg(unix)]
-pub fn space(path: &Path) -> Option<Space> {
+fn measure(path: &Path) -> Option<Space> {
     let stats = rustix::fs::statvfs(path).ok()?;
     Some(Space {
         free: stats.f_bavail.saturating_mul(stats.f_frsize),
@@ -48,7 +55,7 @@ pub fn space(path: &Path) -> Option<Space> {
 
 /// Ohne `unsafe` gibt es unter Windows keinen Weg dahin; die Zentrale läuft dort nicht.
 #[cfg(not(unix))]
-pub fn space(_path: &Path) -> Option<Space> {
+fn measure(_path: &Path) -> Option<Space> {
     None
 }
 
@@ -65,7 +72,7 @@ fn next(warned: bool, space: Space) -> (bool, bool) {
 pub async fn watch(app: App, every: Duration) {
     let mut warned = false;
     loop {
-        if let Some(space) = space(Path::new(&app.hub().folders_dir)) {
+        if let Some(space) = space(&app.hub().folders_dir).await {
             let (still, tell) = next(warned, space);
             warned = still;
             if tell {
@@ -118,7 +125,7 @@ mod tests {
     #[test]
     fn the_space_is_known_on_unix() {
         let tmp = tempfile::tempdir().unwrap();
-        let space = space(tmp.path()).unwrap();
+        let space = measure(tmp.path()).unwrap();
         assert!(space.total > 0 && space.free <= space.total);
     }
 }

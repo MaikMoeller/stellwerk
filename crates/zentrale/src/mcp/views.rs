@@ -10,7 +10,7 @@ use stellwerk_protocol::status::SyncState;
 
 use crate::live::LiveView;
 use crate::model::{Config, Device, Folder, Share};
-use crate::share_paths::collision;
+use crate::share_paths::refusal;
 use crate::store::{ShareChange, default_path};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -57,7 +57,7 @@ pub struct ShareSummary {
     pub need_bytes: Option<u64>,
     /// Files that failed to sync on the device, as it last reported.
     pub failed_files: Option<u64>,
-    /// Why the folder stopped on the device, e.g. a missing path.
+    /// Why the folder stopped on the device or could not be set up, e.g. a missing path.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -119,7 +119,9 @@ fn shares_of(config: &Config, live: &LiveView, folder: &Folder) -> Vec<ShareSumm
                 state: reported.map(|r| r.state),
                 need_bytes: completion.map(|c| c.need_bytes),
                 failed_files: reported.map(|r| r.errors),
-                error: reported.and_then(|r| r.error.clone()),
+                error: reported
+                    .and_then(|r| r.error.clone())
+                    .or_else(|| live.apply_error(&device.id, &folder.id)),
             })
         })
         .collect()
@@ -244,7 +246,7 @@ pub fn plan(
             ));
         }
     }
-    match collision(
+    match refusal(
         &config.devices,
         &config.folders,
         &config.shares,

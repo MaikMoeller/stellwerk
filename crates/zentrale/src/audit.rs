@@ -2,12 +2,10 @@
 //! API-Tokens, wenn sie nicht aus dem Browser kam. So lässt sich nachsehen, warum ein Ordner auf
 //! einem Gerät fehlt, auch wenn ein Skript oder ein Assistent mitarbeitet.
 
+use crate::activity::MAX_ONE_BY_ONE;
 use crate::app::App;
 use crate::model::{Device, Folder, mode_to_str};
 use crate::store::{ChangeEntry, ShareChange, now};
-
-/// So viele Freigaben einer Änderung stehen einzeln da, mehr als eine Zahl.
-const MAX_SHARES_ONE_BY_ONE: usize = 5;
 
 /// Wer etwas ändert: der Name des API-Tokens, `None` für den Browser.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -23,7 +21,7 @@ async fn note(app: &App, by: &By, entries: &[ChangeEntry<'_>]) {
 }
 
 pub async fn shares(app: &App, by: &By, changes: &[ShareChange]) {
-    if changes.len() > MAX_SHARES_ONE_BY_ONE {
+    if changes.len() > MAX_ONE_BY_ONE {
         let count = changes.len().to_string();
         return note(app, by, &[ChangeEntry::new("shares", &count)]).await;
     }

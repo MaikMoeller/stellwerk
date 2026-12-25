@@ -101,6 +101,26 @@ impl Client {
         self.send_to(Method::DELETE, url, |r| r).await.map(drop)
     }
 
+    /// Has Syncthing turn the device away without remembering its knocks, until it is configured:
+    /// then Syncthing forgets this by itself (lib/config/config.go, `prepareIgnoredDevices`). There
+    /// is no endpoint for the list alone, so this reads and writes the whole configuration: not to
+    /// be called while something else changes it.
+    pub async fn ignore_device(&self, device: &str) -> Result<()> {
+        let mut config = self.config_raw().await?;
+        let ignored = &mut config["remoteIgnoredDevices"];
+        let mut list = ignored.as_array().cloned().unwrap_or_default();
+        if list.iter().any(|known| known["deviceID"] == device) {
+            return Ok(());
+        }
+        list.push(serde_json::json!({ "deviceID": device }));
+        *ignored = list.into();
+        self.send_to(Method::PUT, self.url(&["rest", "config"]), |r| {
+            r.json(&config)
+        })
+        .await
+        .map(drop)
+    }
+
     /// `GET /rest/system/connections`: every configured device, connected or not.
     pub async fn connections(&self) -> Result<Vec<PeerConnection>> {
         let reply: Connections = self.get_json(&["rest", "system", "connections"]).await?;

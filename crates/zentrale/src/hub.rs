@@ -13,6 +13,7 @@ use crate::activity::readable;
 use crate::app::App;
 use crate::hub_troubles::{Troubles, with_usable_ids};
 use crate::live::{Counted, summarize_changes};
+use crate::model::Config;
 use crate::webhook::{self, Event};
 use crate::{desired, phones, store};
 
@@ -92,6 +93,8 @@ async fn reconcile(app: &App, client: &Client, troubles: &mut Troubles) -> bool 
                 })
                 .collect();
             troubles.hub(app, &errors, &config.folders).await;
+            // Also after errors: a folder the hub keeps refusing has nothing to do with it.
+            turn_away(app, client, &config).await;
             errors.is_empty()
         }
         Err(err) => {
@@ -102,6 +105,20 @@ async fn reconcile(app: &App, client: &Client, troubles: &mut Troubles) -> bool 
             };
             troubles.hub(app, &[error], &config.folders).await;
             false
+        }
+    }
+}
+
+/// Lets the hub turn away the computers removed since the last time ([`App::turn_away`]). Only here,
+/// between two reconciles: it writes the whole configuration of the hub. One that `config` still or
+/// again holds, or that did not work out, waits for the next time.
+async fn turn_away(app: &App, client: &Client, config: &Config) {
+    for id in app.take_turned_away() {
+        if config.devices.iter().any(|d| d.syncthing_id == id) {
+            app.turn_away(&id);
+        } else if let Err(err) = client.ignore_device(&id).await {
+            tracing::warn!(%err, device = %id, "the hub still lists a removed device as knocking");
+            app.turn_away(&id);
         }
     }
 }

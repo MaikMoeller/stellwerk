@@ -21,7 +21,7 @@ import {
 } from "./fixtures";
 import { demoDirectory } from "./folders";
 import { demoPhoneApi } from "./phones";
-import { collision } from "./share-paths";
+import { refusal } from "./share-paths";
 import { demoStatus } from "./status";
 import { demoVersionsApi } from "./versions";
 import { demoWhy } from "./why";
@@ -259,7 +259,7 @@ export function demoApi(seed: DemoState = demoState(nowSeconds())): Api {
           shares = [...shares, { ...change, mode: change.mode, path }];
         }
       }
-      const refused = collision(state.devices, state.folders, state.shares, shares);
+      const refused = refusal(state.devices, state.folders, state.shares, shares);
       if (refused) throw new ApiError(400, refused);
       state = { ...state, shares };
       return { revision: changes.length > 0 ? bump() : state.revision };

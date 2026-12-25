@@ -6,10 +6,12 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use stellwerk_engine::files::{self, Conflict, Keep, safe_relative};
+use stellwerk_engine::files::{self, Conflict, Keep};
 use stellwerk_protocol::Versioning;
 
+use crate::activity::MAX_ONE_BY_ONE;
 use crate::app::App;
+pub use crate::contents::{ConflictContent, FileContent, content};
 use crate::desired::hub_path;
 use crate::local_time;
 use crate::model::{Config, Folder};
@@ -27,8 +29,6 @@ const PAUSE_PER_SCAN: u32 = 20;
 /// Syncthings Zeichen, dass ein Ordner da ist (lib/config/folderconfiguration.go,
 /// `DefaultMarkerName`).
 const FOLDER_MARKER: &str = ".stfolder";
-/// Larger files are not shown as text.
-const TEXT_LIMIT: u64 = 256 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FilesError {
@@ -166,8 +166,9 @@ async fn scan_with(
         searched.push(search(app, folder, root, find.clone()).await);
     }
 
-    for (folder, conflict) in remember(app.store(), &searched).await? {
-        report(app, &config, folder, conflict).await;
+    let new = remember(app.store(), &searched).await?;
+    for in_folder in new.chunk_by(|(a, _), (b, _)| a == b) {
+        report(app, &config, in_folder).await;
     }
     let found = searched.into_iter().map(|s| (s.folder, s.conflicts));
     app.set_conflicts(found.collect());
@@ -235,15 +236,41 @@ async fn remember<'a>(
         .collect())
 }
 
-/// Ein neuer Konflikt kommt in den Verlauf und an den Webhook.
-async fn report(app: &App, config: &Config, folder: &str, conflict: &Conflict) {
-    let device = device_by_short_id(config, &conflict.modified_by).map(|d| d.id.as_str());
-    let original = &conflict.original;
+/// Die neuen Konflikte eines Ordners kommen in den Verlauf und an den Webhook, viele auf einmal als
+/// einer: Sonst verdrängt ein Gerät, das nach langer Zeit zurückkommt, alles andere aus dem
+/// Verlauf, und der Empfänger der Meldungen sperrt den Server womöglich aus.
+async fn report(app: &App, config: &Config, new: &[(&str, &Conflict)]) {
+    let device_of =
+        |c: &Conflict| device_by_short_id(config, &c.modified_by).map(|d| d.id.as_str());
+    let Some((folder, first)) = new.first() else {
+        return;
+    };
+    if new.len() > MAX_ONE_BY_ONE {
+        let device =
+            device_of(first).filter(|id| new.iter().all(|(_, c)| device_of(c) == Some(id)));
+        let count = new.len().to_string();
+        return tell(app, Event::Conflicts, "conflicts", device, folder, &count).await;
+    }
+    for (folder, conflict) in new {
+        let device = device_of(conflict);
+        tell(
+            app,
+            Event::Conflict,
+            "conflict",
+            device,
+            folder,
+            &conflict.original,
+        )
+        .await;
+    }
+}
+
+async fn tell(app: &App, event: Event, kind: &str, device: Option<&str>, folder: &str, text: &str) {
     let _ = app
         .store()
-        .add_event(now(), device, Some(folder), "conflict", original)
+        .add_event(now(), device, Some(folder), kind, text)
         .await;
-    webhook::notify(app, Event::Conflict, device, Some(folder), original).await;
+    webhook::notify(app, event, device, Some(folder), text).await;
 }
 
 /// Die Pause nach einer Suche, die `took` gedauert hat.
@@ -261,53 +288,6 @@ pub async fn watch(app: App) {
         let _ = tokio::time::timeout(pause_after(started.elapsed()), app.conflict_search_wanted())
             .await;
     }
-}
-
-/// A file as the conflict view compares it: text when it is small UTF-8.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FileContent {
-    pub size: u64,
-    pub modified: i64,
-    pub text: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ConflictContent {
-    pub original: Option<FileContent>,
-    pub copy: FileContent,
-}
-
-/// A file under `root` for showing it; `None` when it is not there or not a regular file.
-pub(crate) fn read(root: &Path, path: &str) -> Result<Option<FileContent>> {
-    // No symbolic link is followed, not even a directory on the way: a device could make one
-    // point at any file here.
-    let Some((full, meta)) = files::file_within(root, &safe_relative(path)?) else {
-        return Ok(None);
-    };
-    let text = (meta.len() <= TEXT_LIMIT)
-        .then(|| std::fs::read(&full).ok())
-        .flatten()
-        .and_then(|bytes| String::from_utf8(bytes).ok());
-    Ok(Some(FileContent {
-        size: meta.len(),
-        modified: files::modified_secs(&meta),
-        text,
-    }))
-}
-
-/// Both sides of a conflict, for the side-by-side view.
-pub async fn content(app: &App, folder_id: &str, copy: &str) -> Result<ConflictContent> {
-    let config = app.store().config().await?;
-    let folder = folder(&config, folder_id)?;
-    let (original, _, _) = files::conflict_original(copy, &local_time::offset)
-        .ok_or_else(|| FilesError::Invalid(format!("not a conflict copy: {copy}")))?;
-    let root = root(app, folder);
-    Ok(ConflictContent {
-        original: read(&root, &original)?,
-        copy: read(&root, copy)?.ok_or(FilesError::NotFound("conflict copy"))?,
-    })
 }
 
 /// Resolves on the hub and takes the conflict off the list. The hub then rescans what changed, so

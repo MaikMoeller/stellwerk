@@ -118,8 +118,8 @@ Browser ──HTTPS (proxy)──▶ Server ◀──WSS (proxy)── Agent
 - Its scope limits it: **Read** sees the overview, the status, the activity, the leftovers on the
   server and the folders on the devices; **Manage** also creates and renames folders, sets ignore
   patterns and applies shares. Removing or blocking devices, pairing, deleting folders or
-  leftovers, conflicts, versions (restoring them and how long the hub keeps them, since shorter or
-  off deletes old ones) and the tokens themselves are denied to every token (`403`), so a leaked
+  leftovers, conflicts, versions (restoring them and how long the hub keeps them, since shorter
+  deletes old ones and off keeps no new ones) and the tokens themselves are denied to every token (`403`), so a leaked
   token can't let a device in, throw one out or thin out the history.
 - A token with **Manage** can still share a folder with any paired device, under any path there:
   treat it like the admin password. Use **Read** where that is enough, give every script and every

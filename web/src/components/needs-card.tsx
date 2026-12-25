@@ -84,8 +84,47 @@ function FolderProblem({ need }: { need: Extract<Need, { kind: "error" | "unwatc
   );
 }
 
+function DeviceProblem({ need }: { need: Extract<Need, { kind: "device" }> }) {
+  return (
+    <Row
+      icon={<TriangleAlert className="size-4" aria-hidden="true" />}
+      text={m.needs_device({ device: need.device.name, message: withHint(need.message) })}
+      action={
+        <Link to="/devices/$deviceId" params={{ deviceId: need.device.id }}>
+          {m.needs_device_action()}
+        </Link>
+      }
+    />
+  );
+}
+
+function Conflicts({ need }: { need: Extract<Need, { kind: "conflict" }> }) {
+  return (
+    <Row
+      icon={<TriangleAlert className="size-4" aria-hidden="true" />}
+      text={byCount(
+        need.files.length,
+        () => m.needs_conflict({ folder: need.folder.label, file: need.files[0] ?? "" }),
+        () =>
+          m.needs_conflicts({
+            folder: need.folder.label,
+            count: formatCount(need.files.length),
+          }),
+      )}
+      action={
+        <Link
+          to="/folders/$folderId"
+          params={{ folderId: need.folder.id }}
+          search={{ tab: "conflicts" }}
+        >
+          {m.needs_conflict_action()}
+        </Link>
+      }
+    />
+  );
+}
+
 function NeedRow({ need, zentrale }: { need: Need; zentrale: string }) {
-  const warn = <TriangleAlert className="size-4" aria-hidden="true" />;
   switch (need.kind) {
     case "space":
       return (
@@ -96,29 +135,7 @@ function NeedRow({ need, zentrale }: { need: Need; zentrale: string }) {
         />
       );
     case "conflict":
-      return (
-        <Row
-          icon={warn}
-          text={byCount(
-            need.files.length,
-            () => m.needs_conflict({ folder: need.folder.label, file: need.files[0] ?? "" }),
-            () =>
-              m.needs_conflicts({
-                folder: need.folder.label,
-                count: formatCount(need.files.length),
-              }),
-          )}
-          action={
-            <Link
-              to="/folders/$folderId"
-              params={{ folderId: need.folder.id }}
-              search={{ tab: "conflicts" }}
-            >
-              {m.needs_conflict_action()}
-            </Link>
-          }
-        />
-      );
+      return <Conflicts need={need} />;
     case "waiting":
       return (
         <Row
@@ -130,6 +147,8 @@ function NeedRow({ need, zentrale }: { need: Need; zentrale: string }) {
           action={<Link to="/devices">{m.needs_waiting_action()}</Link>}
         />
       );
+    case "device":
+      return <DeviceProblem need={need} />;
     case "error":
     case "unwatched":
       return <FolderProblem need={need} />;

@@ -82,6 +82,15 @@
     "online": ["laptop"],
     "revision": 3,
     "status": {
+      "applyErrors": {
+        "laptop": {
+          "device": "exclusion lists: unreadable",
+          "folders": {
+            "photos": "no such directory"
+          },
+          "other": "Folder k3j9x-2mwqa: still in use"
+        }
+      },
       "conflicts": {
         "photos": [
           {

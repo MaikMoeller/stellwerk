@@ -5,7 +5,8 @@
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use sha2::{Digest, Sha256};
+
+use crate::sha256_hex;
 
 const BEGIN: &str = "-----BEGIN CERTIFICATE-----";
 const END: &str = "-----END CERTIFICATE-----";
@@ -23,10 +24,7 @@ pub fn first_certificate(pem: &str) -> Option<Vec<u8>> {
 /// The SHA-256 of a certificate's DER in lowercase hex: what
 /// `openssl x509 -noout -fingerprint -sha256` prints, without the colons.
 pub fn fingerprint(der: &[u8]) -> String {
-    Sha256::digest(der)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    sha256_hex(der)
 }
 
 /// A fingerprint as a person may paste it, with colons or in capitals, in the form

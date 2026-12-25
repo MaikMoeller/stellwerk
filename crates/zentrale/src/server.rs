@@ -18,7 +18,8 @@ use crate::app::App;
 use crate::model::Hub;
 use crate::store::Store;
 use crate::{
-    agents, api, ca, data_dir, disk, files, headers, hub, hub_folders, mcp, presence, web, webhook,
+    agents, api, ca, data_dir, disk, files, headers, hub, hub_folders, mcp, presence, stopped, web,
+    webhook,
 };
 
 /// How long [`Running::stop`] waits for open HTTP requests.
@@ -142,6 +143,10 @@ async fn start_with(
     // Nach dem Webhook: Schon die erste Suche kann etwas zu melden haben.
     tasks.push(tokio::spawn(files::watch(app.clone())));
     tasks.push(tokio::spawn(disk::watch(app.clone(), disk::CHECK_EVERY)));
+    tasks.push(tokio::spawn(stopped::watch(
+        app.clone(),
+        stopped::CHECK_EVERY,
+    )));
 
     let addr = listener.local_addr()?;
     let (shutdown, stopped) = oneshot::channel();

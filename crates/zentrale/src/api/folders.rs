@@ -32,8 +32,8 @@ pub async fn create_folder(
 }
 
 /// Name and ignore patterns may come from a token with "manage"; how long the hub keeps versions
-/// only from the browser, because shorter or off deletes old versions, like a restore or a
-/// removal, which need the login too.
+/// only from the browser: shorter deletes old versions, and off keeps no new ones. A restore or a
+/// removal needs the login too.
 pub async fn update_folder(
     State(app): State<App>,
     Manager(by): Manager,

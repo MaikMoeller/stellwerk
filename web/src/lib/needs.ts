@@ -11,6 +11,8 @@ export type Need =
   | { kind: "conflict"; folder: Folder; files: string[] }
   | { kind: "waiting"; device: WaitingDevice }
   | { kind: "error"; folder: Folder; deviceId: string | null; device: string; message: string }
+  /** About the device as a whole, or a folder it should not have any more. */
+  | { kind: "device"; device: Device; message: string }
   | { kind: "unwatched"; folder: Folder; deviceId: string | null; device: string; message: string }
   | { kind: "kept"; folder: Folder; device: Device }
   | { kind: "invitation"; folder: Folder; device: Device }
@@ -32,6 +34,17 @@ function kept(overview: Overview, live: Live | undefined) {
       if (!folder || !device?.approved || !status) return [];
       const changes = status.localChangesOnHub ?? status.localChanges ?? 0;
       return changes > 0 ? [{ kind: "kept" as const, folder, device }] : [];
+    });
+}
+
+/** Devices that are online and could not apply something that is not about one of their folders. */
+function stuckDevices(overview: Overview, live: Live | undefined) {
+  return overview.devices
+    .filter((device) => device.approved && device.online)
+    .flatMap((device) => {
+      const open = live?.applyErrors?.[device.id];
+      const message = open?.device ?? open?.other;
+      return message ? [{ kind: "device" as const, device, message }] : [];
     });
 }
 
@@ -62,11 +75,10 @@ export function needs(overview: Overview, live: Live | undefined): Need[] {
     (device) => ({ kind: "waiting" as const, device }),
   );
   const errors = overview.folders.flatMap((folder) =>
-    folderErrors(overview, live, folder.id).map((error) => ({
-      kind: "error" as const,
-      folder,
-      ...error,
-    })),
+    folderErrors(overview, live, folder.id)
+      // Once for the device ([`stuckDevices`]), not for each of its folders.
+      .filter((error) => !error.whole)
+      .map(({ whole: _, ...error }) => ({ kind: "error" as const, folder, ...error })),
   );
   const late = overview.folders.flatMap((folder) =>
     unwatched(overview, live, folder.id).map((found) => ({
@@ -89,6 +101,7 @@ export function needs(overview: Overview, live: Live | undefined): Need[] {
     ...conflicts,
     ...waiting,
     ...errors,
+    ...stuckDevices(overview, live),
     ...late,
     ...kept(overview, live),
     ...invitations(overview, live),
@@ -99,7 +112,9 @@ export function needs(overview: Overview, live: Live | undefined): Need[] {
 
 /** Whether something is among them that should not wait: files stand still, or two versions do. */
 export const urgent = (list: readonly Need[]): boolean =>
-  list.some(({ kind }) => kind === "space" || kind === "conflict" || kind === "error");
+  list.some(
+    ({ kind }) => kind === "space" || kind === "conflict" || kind === "error" || kind === "device",
+  );
 
 /** A key that stays the same for the same case while the list changes around it. */
 export function needKey(need: Need): string {
@@ -112,6 +127,8 @@ export function needKey(need: Need): string {
       return `waiting-${need.device.fingerprint}`;
     case "error":
       return `error-${need.folder.id}-${need.deviceId ?? "hub"}`;
+    case "device":
+      return `device-${need.device.id}`;
     case "unwatched":
       return `unwatched-${need.folder.id}-${need.deviceId ?? "hub"}`;
     case "kept":

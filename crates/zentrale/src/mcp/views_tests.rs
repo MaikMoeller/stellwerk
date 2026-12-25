@@ -104,7 +104,9 @@ fn devices_and_folders_are_found_by_id_or_name() {
 
 #[test]
 fn a_plan_fills_in_paths_like_the_store() {
-    let config = config();
+    let mut config = config();
+    let laptop = config.devices.iter_mut().find(|d| d.id == "laptop");
+    laptop.unwrap().os = "windows".into();
     let planned = plan(
         &config,
         &online(),
@@ -152,6 +154,8 @@ fn a_plan_refuses_what_cannot_be_applied() {
         change("Serien", "laptop", Wanted::SendOnly, Some("~/Spiele/")),
     ];
     assert!(refused(&same_directory).contains("share a directory on laptop"));
+    let relative = change("Games", "laptop", Wanted::SendOnly, Some("Spiele"));
+    assert!(refused(&[relative]).contains("a path starts with ~/"));
 }
 
 #[test]

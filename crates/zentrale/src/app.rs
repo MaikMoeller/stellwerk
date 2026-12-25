@@ -1,20 +1,18 @@
 //! Shared state of a running Zentrale: the store, the hub, the current revision and who is
 //! connected right now.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
 use tokio::sync::{Notify, watch};
 
 use stellwerk_engine::Client;
 use stellwerk_engine::files::Conflict;
 use stellwerk_engine::monitor::Snapshot;
-use stellwerk_protocol::messages::{Directory, Matches, Status};
-use stellwerk_protocol::out_of_sync::{FolderFiles, Reverted};
+use stellwerk_protocol::messages::{ApplyError, Status};
 
-use crate::browse::{self, BrowseError, Jobs, Request};
+use crate::browse::Jobs;
 use crate::ca::Ca;
 use crate::files::Conflicts;
 use crate::folder_locks::FolderLocks;
@@ -58,6 +56,8 @@ struct Inner {
     /// Whether agents without a code may wait for approval in the UI.
     lan_pairing: AtomicBool,
     waiting: Mutex<Waiting>,
+    /// Syncthing IDs of removed computers the hub has yet to turn away.
+    turned_away: Mutex<BTreeSet<String>>,
     /// Falsche Anmeldungen in Folge; gesperrt, solange ein Passwort geprüft wird, damit die
     /// Prüfungen einzeln laufen.
     login_failures: Arc<tokio::sync::Mutex<u32>>,
@@ -88,6 +88,7 @@ impl App {
                 ticks: watch::Sender::new(0),
                 lan_pairing: AtomicBool::new(false),
                 waiting: Mutex::default(),
+                turned_away: Mutex::default(),
                 login_failures: Arc::default(),
                 login_penalty: tokio::sync::Mutex::default(),
                 ca: OnceLock::new(),
@@ -204,6 +205,30 @@ impl App {
         self.tick();
     }
 
+    /// What the device could not apply when it last tried; without any, it is up to date.
+    pub fn set_apply_errors(&self, device_id: &str, errors: &[ApplyError]) {
+        {
+            let open = &mut lock(&self.inner.live).apply_errors;
+            if errors.is_empty() {
+                open.remove(device_id);
+            } else {
+                open.insert(device_id.to_string(), errors.to_vec());
+            }
+        }
+        self.tick();
+    }
+
+    /// The hub should turn away the Syncthing of a computer that was removed: it runs on with its
+    /// agent and would knock like a new phone. [`crate::hub`] does it with its next reconcile.
+    pub fn turn_away(&self, syncthing_id: &str) {
+        lock(&self.inner.turned_away).insert(syncthing_id.to_string());
+    }
+
+    /// Whom to turn away since the last time.
+    pub fn take_turned_away(&self) -> BTreeSet<String> {
+        std::mem::take(&mut lock(&self.inner.turned_away))
+    }
+
     pub fn set_hub_snapshot(&self, snapshot: Snapshot) {
         lock(&self.inner.live).hub = snapshot;
         self.tick();
@@ -273,65 +298,9 @@ impl App {
         online
     }
 
-    /// A directory on a connected device, for the folder picker.
-    pub async fn browse(&self, device_id: &str, path: String) -> Result<Directory, BrowseError> {
-        let request = Request::Browse { path };
-        browse::listing(self.ask(device_id, request, browse::ANSWER_TIMEOUT).await?)
-    }
-
-    /// Directories on a connected device whose name matches `query`, below `path` (its home
-    /// directory when empty).
-    pub async fn search(
-        &self,
-        device_id: &str,
-        path: String,
-        query: String,
-    ) -> Result<Matches, BrowseError> {
-        let request = Request::Search { path, query };
-        browse::matches(self.ask(device_id, request, browse::SEARCH_TIMEOUT).await?)
-    }
-
-    /// Asks a connected agent to replace itself with this Zentrale's version.
-    pub async fn update_agent(&self, device_id: &str) -> Result<(), BrowseError> {
-        let version = env!("CARGO_PKG_VERSION").to_string();
-        let request = Request::Update { version };
-        browse::updated(self.ask(device_id, request, browse::UPDATE_TIMEOUT).await?)
-    }
-
-    /// Why a folder (its engine ID) is not complete on a connected device; `paths` are what the
-    /// hub counts as missing there.
-    pub async fn out_of_sync(
-        &self,
-        device_id: &str,
-        folder: String,
-        paths: Vec<String>,
-        limit: u32,
-    ) -> Result<FolderFiles, BrowseError> {
-        let request = Request::OutOfSync {
-            folder,
-            paths,
-            limit,
-        };
-        browse::out_of_sync(
-            self.ask(device_id, request, browse::OUT_OF_SYNC_TIMEOUT)
-                .await?,
-        )
-    }
-
-    /// Gives up the local changes in a folder (its engine ID) that a device only receives.
-    pub async fn revert(&self, device_id: &str, folder: String) -> Result<Reverted, BrowseError> {
-        let request = Request::Revert { folder };
-        browse::reverted(self.ask(device_id, request, browse::REVERT_TIMEOUT).await?)
-    }
-
-    async fn ask(
-        &self,
-        device_id: &str,
-        request: Request,
-        timeout: Duration,
-    ) -> Result<browse::Answer, BrowseError> {
-        let jobs = self.online().get(device_id).map(|c| c.jobs.clone());
-        browse::ask(jobs, request, timeout).await
+    /// Where requests to a connected device's agent go; `None` while it is offline.
+    pub(crate) fn jobs(&self, device_id: &str) -> Option<Jobs> {
+        self.online().get(device_id).map(|c| c.jobs.clone())
     }
 
     pub fn ca(&self) -> Option<&Ca> {

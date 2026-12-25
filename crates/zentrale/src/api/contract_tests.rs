@@ -23,7 +23,9 @@ use super::tokens::CreatedToken;
 use super::why::{RevertView, WhyView};
 use crate::files::{ConflictContent, ConflictView, FileContent};
 use crate::leftovers::Leftover;
-use crate::live::{CompletionView, DeviceLiveView, FolderView, HubLiveView, LiveView};
+use crate::live::{
+    ApplyErrorsView, CompletionView, DeviceLiveView, FolderView, HubLiveView, LiveView,
+};
 use crate::model::{Device, DeviceKind, Folder, Share};
 use crate::phones::PendingView;
 use crate::store::{ApiToken, Event, Scope};
@@ -147,6 +149,14 @@ fn live() -> LiveView {
                 folders: folders.clone(),
                 can_update: true,
                 can_explain: true,
+            },
+        )]),
+        apply_errors: BTreeMap::from([(
+            "laptop".into(),
+            ApplyErrorsView {
+                folders: BTreeMap::from([("photos".into(), "no such directory".into())]),
+                device: Some("exclusion lists: unreadable".into()),
+                other: Some("Folder k3j9x-2mwqa: still in use".into()),
             },
         )]),
         hub: HubLiveView {

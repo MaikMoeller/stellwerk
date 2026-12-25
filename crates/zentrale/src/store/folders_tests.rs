@@ -322,6 +322,39 @@ async fn folders_that_already_share_a_name_can_still_be_changed() {
     assert_eq!(changed.ignore_patterns, ["*.tmp"]);
 }
 
+/// Syncthing löst nur `~` auf; ein anderer relativer Pfad läge dort, wo der Agent gerade läuft.
+#[tokio::test]
+async fn a_device_with_an_agent_takes_only_paths_from_its_home_or_the_root() {
+    let (store, _dir) = test_store().await;
+    let device = test_device(&store, "a").await;
+    let folder = store.create_folder("Fotos", 1).await.unwrap();
+    let to = |path: &str| ShareChange {
+        folder_id: folder.id.clone(),
+        device_id: device.id.clone(),
+        mode: Some(FolderMode::SendReceive),
+        path: Some(path.into()),
+    };
+    for path in ["Fotos", "../etc", "./Fotos", "~bernd/Fotos", "C:\\Fotos"] {
+        let refused = store.apply_shares(&[to(path)]).await;
+        assert!(matches!(refused, Err(StoreError::Invalid(_))), "{path}");
+    }
+    for path in ["~", "~/Fotos", "/data/Fotos"] {
+        store.apply_shares(&[to(path)]).await.unwrap();
+    }
+
+    // Was schon so gespeichert ist, bleibt; nur ein neuer Pfad wird geprüft.
+    sqlx::query("UPDATE shares SET path = 'Fotos'")
+        .execute(&store.pool)
+        .await
+        .unwrap();
+    let mode = ShareChange {
+        mode: Some(FolderMode::SendOnly),
+        path: None,
+        ..to("")
+    };
+    store.apply_shares(&[mode]).await.unwrap();
+}
+
 /// Syncthing meldet eine Zeile, die es nicht versteht, wörtlich zurück (`lib/ignore/ignore.go`,
 /// `parseIgnoreFile`); über `..` kämen so Zeilen aus fremden Dateien heraus.
 #[tokio::test]

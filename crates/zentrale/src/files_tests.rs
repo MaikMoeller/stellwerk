@@ -1,20 +1,5 @@
 use super::*;
 
-// Windows creates symbolic links only with extra rights.
-#[cfg(unix)]
-#[test]
-fn reading_does_not_follow_symbolic_links() {
-    let dir = tempfile::tempdir().unwrap();
-    let secret = tempfile::NamedTempFile::new().unwrap();
-    std::fs::write(secret.path(), "secret").unwrap();
-    std::os::unix::fs::symlink(secret.path(), dir.path().join("link.txt")).unwrap();
-    std::fs::write(dir.path().join("plain.txt"), "plain").unwrap();
-
-    assert_eq!(read(dir.path(), "link.txt").unwrap(), None);
-    let plain = read(dir.path(), "plain.txt").unwrap().unwrap();
-    assert_eq!(plain.text.as_deref(), Some("plain"));
-}
-
 #[test]
 fn a_long_search_is_followed_by_a_longer_pause() {
     let secs = Duration::from_secs;

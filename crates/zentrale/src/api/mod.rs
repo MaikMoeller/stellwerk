@@ -13,17 +13,21 @@ mod health;
 mod leftovers;
 mod live;
 pub mod origin;
+mod patch;
 mod phones;
 mod routes;
 mod session;
 mod tokens;
 mod versions;
+mod whole;
 mod why;
 
 use axum::Router;
+use axum::middleware::from_fn;
 use axum::routing::{delete, get, patch, post};
 
 pub use error::ApiError;
+pub(crate) use whole::run as run_whole;
 
 use crate::app::App;
 
@@ -31,7 +35,6 @@ pub fn router() -> Router<App> {
     Router::new()
         .route("/api/health", get(health::health))
         .route("/api/session", get(session::info))
-        .route("/api/login", post(session::login))
         .route("/api/logout", post(session::logout))
         .route("/api/overview", get(routes::overview))
         .route("/api/folders", post(folders::create_folder))
@@ -93,4 +96,7 @@ pub fn router() -> Router<App> {
         .route("/api/tokens", get(tokens::list).post(tokens::create))
         .route("/api/tokens/{id}", delete(tokens::delete))
         .route("/api/ws", get(live::ws))
+        .layer(from_fn(whole::run))
+        // Ohne das: Wer sich beim Raten trennt, soll nicht in der Schlange der Anmeldungen bleiben.
+        .route("/api/login", post(session::login))
 }

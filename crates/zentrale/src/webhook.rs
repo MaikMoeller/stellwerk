@@ -1,8 +1,9 @@
 //! Telling someone else when something needs attention: a small JSON per event, sent by POST to
 //! an address of the admin's choice (`STELLWERK_WEBHOOK_URL`), e.g. ntfy, Gotify or a script
-//! that writes a mail. Sent for a new conflict, an error applying the configuration on a device,
-//! a device that has been away longer than [`Settings::away`], once per absence, many
-//! files deleted at once, and a server whose disk is nearly full ([`crate::disk`]).
+//! that writes a mail. Sent for new conflicts, an error applying the configuration on a device, a
+//! folder that stopped ([`crate::stopped`]), a device that has been away longer than
+//! [`Settings::away`], once per absence, many files deleted at once, and a server whose disk is
+//! nearly full ([`crate::disk`]).
 //!
 //! Sending never holds anything up: each notice goes out in its own task, and a receiver that
 //! does not answer only shows up in the log.
@@ -67,7 +68,11 @@ pub struct Webhook {
 pub enum Event {
     /// A new conflict on the hub; `text` is the original's path.
     Conflict,
-    /// A device could not apply part of the configuration; `text` is its error.
+    /// Many new conflicts in one folder at once; `text` is how many.
+    #[serde(rename = "conflict")]
+    Conflicts,
+    /// A device could not apply part of the configuration, or a folder stopped on it or on the
+    /// server (then without a device); `text` is the error.
     Error,
     /// A device has been offline longer than the set time; see `lastSeen`.
     Away,
@@ -185,10 +190,18 @@ pub async fn notify(
             "Conflict in {}: {text}",
             folder.as_deref().unwrap_or("a folder")
         ),
-        Event::Error => match (&device, &folder) {
-            (Some(device), Some(folder)) => format!("{device}, {folder}: {text}"),
-            _ => format!("{}: {text}", device.as_deref().unwrap_or("A device")),
-        },
+        Event::Conflicts => format!(
+            "{text} new conflicts in {}",
+            folder.as_deref().unwrap_or("a folder")
+        ),
+        Event::Error => {
+            let unnamed = device_id.map_or("The server", |_| "A device");
+            let place = device.as_deref().unwrap_or(unnamed);
+            match &folder {
+                Some(folder) => format!("{place}, {folder}: {text}"),
+                None => format!("{place}: {text}"),
+            }
+        }
         Event::Deleted => deleted_message(device.as_deref(), folder.as_deref(), text, versions),
         Event::Away | Event::Space => text.to_string(),
     };

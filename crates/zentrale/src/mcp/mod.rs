@@ -18,6 +18,7 @@ pub(crate) use describe::human_bytes;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
+use axum::middleware::from_fn;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
@@ -27,6 +28,7 @@ use self::rpc::{INVALID_PARAMS, Incoming, METHOD_NOT_FOUND};
 use self::tools::CallError;
 use crate::api::access::api_token;
 use crate::api::origin::same_origin;
+use crate::api::run_whole;
 use crate::app::App;
 use crate::audit::By;
 use crate::store::ApiToken;
@@ -34,7 +36,9 @@ use crate::store::ApiToken;
 pub const MCP_PATH: &str = "/mcp";
 
 pub fn router() -> Router<App> {
-    Router::new().route(MCP_PATH, post(message).get(no_stream).delete(no_stream))
+    Router::new()
+        .route(MCP_PATH, post(message).get(no_stream).delete(no_stream))
+        .layer(from_fn(run_whole))
 }
 
 /// GET would open a stream for messages from the server, DELETE end a session: this server

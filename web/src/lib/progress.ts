@@ -73,8 +73,11 @@ function hasEmpty(live: Live, folderId: string, device: Device, revision: number
 /** Whether the server has asked its Syncthing since it started. */
 export const hubReports = once((live: Live): boolean => Object.keys(live.hub.folders).length > 0);
 
-/** What is wrong with a folder on the hub or a device: it stopped, or files could not be written. */
-export type Failure = { error: string | undefined; files: number };
+/**
+ * What is wrong with a folder on the hub or a device: it stopped, files could not be written, or
+ * the device could not set it up. `whole`: that is about the device, not this folder alone.
+ */
+export type Failure = { error: string | undefined; files: number; whole?: boolean };
 
 export function failure(status: FolderView | undefined): Failure | undefined {
   if (!status) return undefined;
@@ -82,6 +85,24 @@ export function failure(status: FolderView | undefined): Failure | undefined {
     return { error: status.error, files: status.errors };
   }
   return undefined;
+}
+
+/**
+ * What is wrong with a folder on a device now; an old report of an offline one says nothing. What
+ * the device could not apply counts too: the folder may run on there, but not as configured.
+ */
+export function deviceFailure(
+  live: Live | undefined,
+  folderId: string,
+  device: Device,
+): Failure | undefined {
+  if (!device.online) return undefined;
+  const failed = failure(live?.devices[device.id]?.folders[folderId]);
+  if (failed) return failed;
+  const open = live?.applyErrors?.[device.id];
+  const own = open?.folders[folderId];
+  if (own) return { error: own, files: 0 };
+  return open?.device ? { error: open.device, files: 0, whole: true } : undefined;
 }
 
 /** The files the hub lacks itself, for example while the only device that has them is offline. */

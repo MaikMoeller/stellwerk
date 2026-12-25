@@ -1,7 +1,8 @@
 import type { Device, Folder, Share } from "../api/types";
 import { demoDirectory } from "./folders";
 
-// No two folders in one directory on a device, as the server checks it
+// Which paths a device takes: from the home directory or a root, and no two folders in one
+// directory, as the server checks it
 // (crates/zentrale/src/share_paths.rs), with the paths of the demo's devices.
 
 /** The components of a path with `~` written out; Windows and macOS ignore case. */
@@ -19,8 +20,14 @@ function overlap(a: string, b: string, os: string): boolean {
   return one.slice(0, other.length).every((name, i) => name === other[i]);
 }
 
-/** The server's words for the first new or moved share that overlaps another folder. */
-export function collision(
+/** Whether the path says by itself where it is. */
+const fromARoot = (path: string, os: string): boolean =>
+  os === "windows"
+    ? /^(~$|~[\\/]|[a-z]:[\\/]|[\\/]{2}.)/i.test(path)
+    : path === "~" || path.startsWith("~/") || path.startsWith("/");
+
+/** The server's words for the first new or moved share whose path the device does not take. */
+export function refusal(
   devices: readonly Device[],
   folders: readonly Folder[],
   before: readonly Share[],
@@ -34,6 +41,12 @@ export function collision(
     .flatMap((share) => {
       const device = devices.find((d) => d.id === share.deviceId && d.managed);
       if (!device) return [];
+      if (!fromARoot(share.path, device.os)) {
+        const example = device.os === "windows" ? "D:\\" : "/";
+        return [
+          `${label(share)} (${share.path}) on ${device.name}: a path starts with ~/ for the home directory or with ${example}`,
+        ];
+      }
       const other = after.find(
         (o) =>
           o.deviceId === share.deviceId &&

@@ -130,14 +130,6 @@ async fn release(files: Vec<(String, Vec<u8>)>) -> String {
 }
 
 #[cfg(unix)]
-fn sha256(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
-}
-
-#[cfg(unix)]
 #[tokio::test]
 async fn a_release_is_downloaded_checked_and_installed() {
     let dir = tempfile::tempdir().unwrap();
@@ -145,7 +137,7 @@ async fn a_release_is_downloaded_checked_and_installed() {
     std::fs::write(&exe, "old").unwrap();
     let name = "stellwerk-agent-linux-x86_64";
     let binary = script(dir.path(), "new", "echo stellwerk-agent 0.2.0");
-    let sums = format!("{}  {name}\n", sha256(&binary));
+    let sums = format!("{}  {name}\n", sha256_hex(&binary));
     let base = release(vec![
         ("/v0.2.0/SHA256SUMS".into(), sums.into_bytes()),
         (format!("/v0.2.0/{name}"), binary.clone()),
@@ -168,7 +160,7 @@ async fn a_download_that_does_not_match_its_checksum_changes_nothing() {
         "tampered",
         "echo stellwerk-agent 0.2.0 # changed",
     );
-    let sums = format!("{}  {name}\n", sha256(&genuine));
+    let sums = format!("{}  {name}\n", sha256_hex(&genuine));
     let base = release(vec![
         ("/v0.2.0/SHA256SUMS".into(), sums.into_bytes()),
         (format!("/v0.2.0/{name}"), tampered),
@@ -257,7 +249,7 @@ async fn a_new_program_that_hangs_is_ended_with_the_update() {
     let base = release(vec![
         (
             "/v0.2.0/SHA256SUMS".into(),
-            format!("{}  {name}\n", sha256(&hanging)).into_bytes(),
+            format!("{}  {name}\n", sha256_hex(&hanging)).into_bytes(),
         ),
         (format!("/v0.2.0/{name}"), hanging),
     ])

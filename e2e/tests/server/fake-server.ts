@@ -76,7 +76,7 @@ export async function fakeServer(page: Page, watchError?: string) {
   });
   const update = () =>
     JSON.stringify({ type: "update", revision: state.revision, online: ["laptop"], status });
-  await page.routeWebSocket("**/api/ws", (socket) => {
+  await page.routeWebSocket("**/api/ws*", (socket) => {
     if (state.down) return socket.close();
     sockets.add(socket);
     socket.onClose(() => sockets.delete(socket));

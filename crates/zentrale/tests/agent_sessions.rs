@@ -14,15 +14,16 @@ use common::receiver::{events, receiver};
 use common::{app_without_syncthing, start_zentrale, wait_for};
 use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{SinkExt, StreamExt};
-use stellwerk_protocol::DeviceId;
+use serde_json::{Value, json};
 use stellwerk_protocol::messages::{
     AGENT_WS_PATH, AgentMessage, Applied, ApplyError, Hello, ServerMessage, Status, hello_payload,
 };
 use stellwerk_protocol::status::FolderStatus;
+use stellwerk_protocol::{DeviceId, FolderMode};
 use stellwerk_zentrale::app::App;
 use stellwerk_zentrale::model::DeviceKind;
 use stellwerk_zentrale::server::router;
-use stellwerk_zentrale::store::{NewDevice, now};
+use stellwerk_zentrale::store::{NewDevice, ShareChange, now};
 use stellwerk_zentrale::webhook::{self, Settings};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -325,5 +326,64 @@ async fn an_agent_update_is_logged_once_it_worked() {
         let updates = log(&app, "agent_updated").await;
         assert_eq!(updates.len(), logged, "{updates:?}");
     }
+    agent.close().await;
+}
+
+/// Offene Fehler beim Anwenden stehen im Status, solange das Gerät sie meldet: je Ordner, den es
+/// haben soll, für das ganze Gerät, und was einen Ordner betrifft, den es nicht mehr haben soll.
+#[tokio::test]
+async fn open_apply_errors_are_in_the_status_until_they_are_gone() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, addr) = serve(dir.path()).await;
+    let device = add_laptop(&app).await;
+    let router = router(app.clone());
+    let admin = logged_in(&router, &app).await;
+    let folder = app.store().create_folder("Plan", now()).await.unwrap();
+    let share = ShareChange {
+        folder_id: folder.id.clone(),
+        device_id: device.clone(),
+        mode: Some(FolderMode::SendReceive),
+        path: None,
+    };
+    app.store().apply_shares(&[share]).await.unwrap();
+    let status = async |app: &App| {
+        let (_, status) = admin.get(&router, "/api/status").await;
+        assert!(app.online_devices().contains_key(&device));
+        status["applyErrors"][&device].clone()
+    };
+    let mut agent = FakeAgent::connect(addr).await;
+    assert_eq!(status(&app).await, Value::Null);
+
+    let error = |folder: Option<&str>, message: &str| ApplyError {
+        folder: folder.map(Into::into),
+        message: message.into(),
+    };
+    let refused =
+        "Syncthing answered PUT /rest/config/folders/x with 400 Bad Request: no such path";
+    let errors = vec![
+        error(Some(&folder.syncthing_folder_id), refused),
+        error(Some("gone"), "still in use"),
+        error(None, "exclusion lists: unreadable"),
+    ];
+    let applied = AgentMessage::Applied(Applied {
+        revision: 1,
+        errors,
+    });
+    agent.send(&applied).await;
+    let shown = wait_for("the errors in the status", || async {
+        Some(status(&app).await).filter(|shown| !shown.is_null())
+    })
+    .await;
+    assert_eq!(
+        shown,
+        json!({
+            "folders": { folder.id: "no such path" },
+            "device": "exclusion lists: unreadable",
+            "other": "Folder gone: still in use",
+        })
+    );
+
+    agent.applied(&app, &device, 1, &[]).await;
+    assert_eq!(status(&app).await, Value::Null);
     agent.close().await;
 }

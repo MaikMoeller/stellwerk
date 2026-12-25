@@ -1,6 +1,7 @@
 import { type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { type Overview, type UiMessage, uiMessageSchema } from "../api/types";
+import { merge } from "./patch";
 import { eventsQuery, leftoversQuery, overviewQuery, statusQuery } from "./queries";
 
 const MIN_RETRY_MS = 1_000;
@@ -20,9 +21,26 @@ const onlineKey = (ids: readonly string[]) => [...ids].sort().join(",");
  */
 export type LinkState = "connecting" | "open" | "closed" | "outdated";
 
-/** An update by its type, whatever else is in it. */
-const isUpdate = (message: unknown) =>
-  typeof message === "object" && message !== null && "type" in message && message.type === "update";
+type Message = { type?: unknown; status?: unknown };
+
+const isMessage = (message: unknown): message is Message =>
+  typeof message === "object" && message !== null;
+
+/**
+ * Reads the messages of one connection: after the first `update` the Zentrale sends only what
+ * changed in the live state. `undefined` for anything else, such as "alive".
+ */
+function createReader() {
+  const last = new Map<"status", unknown>();
+  return (text: string) => {
+    const message: unknown = JSON.parse(text);
+    if (!isMessage(message) || (message.type !== "update" && message.type !== "patch")) return;
+    const patched = message.type === "patch";
+    const status = patched ? merge(last.get("status"), message.status) : message.status;
+    last.set("status", status);
+    return uiMessageSchema.safeParse({ ...message, status });
+  };
+}
 
 /** Whether the overview does not show the revision or who is online as the update says. */
 function outdated(overview: Overview | undefined, update: UiMessage): boolean {
@@ -107,11 +125,9 @@ function connectLive(queryClient: QueryClient, onLink: (link: LinkState) => void
     };
     timers.set("events", load, timers.left("eventsPause"));
   };
-  const receive = (text: string) => {
-    const message: unknown = JSON.parse(text);
+  const receive = (parsed: ReturnType<ReturnType<typeof createReader>>) => {
     // Anything else, such as "alive", only shows that the connection works.
-    if (!isUpdate(message)) return;
-    const parsed = uiMessageSchema.safeParse(message);
+    if (!parsed) return;
     onLink(parsed.success ? "open" : "outdated");
     if (!parsed.success) return;
     const update = parsed.data;
@@ -129,7 +145,8 @@ function connectLive(queryClient: QueryClient, onLink: (link: LinkState) => void
 
   function connect() {
     const scheme = window.location.protocol === "https:" ? "wss" : "ws";
-    socket = new WebSocket(`${scheme}://${window.location.host}/api/ws`);
+    socket = new WebSocket(`${scheme}://${window.location.host}/api/ws?patch=1`);
+    const read = createReader();
     heard();
     socket.onopen = () => {
       delay = MIN_RETRY_MS;
@@ -138,7 +155,7 @@ function connectLive(queryClient: QueryClient, onLink: (link: LinkState) => void
     };
     socket.onmessage = (event) => {
       heard();
-      receive(String(event.data));
+      receive(read(String(event.data)));
     };
     socket.onclose = lose;
   }

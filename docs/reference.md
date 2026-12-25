@@ -23,7 +23,7 @@ stellwerk fetch-syncthing <DIR>           download the pinned Syncthing to DIR a
 | `--lan-pairing` (`STELLWERK_LAN_PAIRING`) | `true` | announce the server via mDNS and let devices without a code wait for approval; `false` turns both off |
 | `--syncthing` (`STELLWERK_SYNCTHING`) | download the pinned release | use this Syncthing binary instead (the image sets `/opt/syncthing/syncthing`) |
 | `--ca-cert` (`STELLWERK_CA_CERT`) | – | the certificate (PEM) of a private CA behind the server's HTTPS; the first certificate in the file is served at `/ca.crt`, its fingerprint goes into the pairing command ([private CA](installation.md#behind-a-private-ca)) |
-| `--webhook-url` (`STELLWERK_WEBHOOK_URL`) | – | send a notice to this `http`/`https` address on a new conflict, an error applying the configuration on a device, a device away too long, many files deleted at once and a server running out of space ([Webhook](#webhook)) |
+| `--webhook-url` (`STELLWERK_WEBHOOK_URL`) | – | send a notice to this `http`/`https` address on new conflicts, an error applying the configuration on a device, a folder that stopped, a device away too long, many files deleted at once and a server running out of space ([Webhook](#webhook)) |
 | `--webhook-away-hours` (`STELLWERK_WEBHOOK_AWAY_HOURS`) | `72` | how long a device may be offline before the webhook reports it |
 | `--version`, `--help` | | |
 
@@ -55,8 +55,8 @@ ntfy, Gotify, Matrix or a script that writes a mail can tell you without opening
 
 | `event` | When | `text` |
 |---|---|---|
-| `conflict` | a new conflict on the hub, once per conflict copy, also across restarts | the path of the original in the folder |
-| `error` | a device could not apply part of the configuration; an error that stays is sent once, and again only after it was gone. At most 20 per device one by one, then one notice with the number of the others. `folder` is set when the error is about one | what Syncthing or the system said |
+| `conflict` | a new conflict on the hub, once per conflict copy, also across restarts; more than five in a folder at once are one notice | the path of the original in the folder, or how many |
+| `error` | a device could not apply part of the configuration; an error that stays is sent once, and again only after it was gone. At most 20 per device one by one, then one notice with the number of the others. `folder` is set when the error is about one. Also a folder that Syncthing stopped on a device or on the server (then `device` is `null`), for example because a drive is not mounted: after one to two minutes, once until it runs again, and again after the server restarts; more than five on one device are one notice | what Syncthing or the system said |
 | `away` | a device has been offline for `--webhook-away-hours`; once per absence, and again after the server restarts, five minutes after the start at the earliest | empty; `lastSeen` is when it was last connected |
 | `deleted` | a device deleted at least 100 files in a folder within 30 seconds, and either 100 more than it changed or over twice as many (so a renamed directory is none); the server still has them as versions, unless versions are off for the folder, which `message` says | how many |
 | `space` | the server's disk is nearly full: less than a tenth free, on a large disk less than 20 GB; once until there is enough again, and again after the server restarts | how much is left |
@@ -66,7 +66,7 @@ applies; `message` is one English sentence to show as it is. The body holds name
 contents. Each notice is sent once, in the background, with a 10 s timeout: a receiver that is
 down or slow holds nothing up, and the failure goes to the log (without the address, which may
 carry a token). A receiver that redirects with 307 or 308 gets the notice at the new address; any
-other redirect would drop its contents, so it counts as a failure. What was reported once is remembered in the database, so a restart repeats neither a conflict nor an error; only a device that is still away and a disk that is still nearly full are reported again.
+other redirect would drop its contents, so it counts as a failure. What was reported once is remembered in the database, so a restart repeats neither a conflict nor an error; only a device that is still away, a folder that is still stopped and a disk that is still nearly full are reported again.
 
 ### Server data directory { #datenverzeichnis-der-zentrale }
 
@@ -203,7 +203,7 @@ problem; while the same problem repeats, it logs each further attempt only at le
 
 | What | Value |
 |---|---|
-| pairing code | valid for 15 minutes, works once; only its hash is stored |
+| pairing code | valid for 15 minutes, works once; only its hash is stored, and deleted with a new code a day later |
 | API token | until revoked or until a new admin password is set; only its hash is stored |
 | login session | 30 days; logins are checked one after another, and a failed login waits half a second, twice as long with each further failure in a row, up to 8 s |
 | waiting devices (LAN pairing) | at most 20, in memory, gone when the agent disconnects or the server restarts |
@@ -217,6 +217,7 @@ problem; while the same problem repeats, it logs each further attempt only at le
 | live status from a device | on change, at most about once a second |
 | activity “changed N files”, “deleted N files” | counted per device and folder over 30 seconds |
 | reading in changed files | after 2 seconds; a file that keeps changing, and deletions while other files change, after 60 seconds at the latest |
+| stopped folders | checked every minute, reported when two checks in a row find one |
 | conflict scan on the hub | 30 seconds after the last one, after a long scan 20 times as long as it took, at most 10 minutes; at once after resolving a conflict |
 | last seen | noted every minute for every device that is online |
 | webhook | a device away is checked every minute, first 5 minutes after the start; each notice gets 10 s |

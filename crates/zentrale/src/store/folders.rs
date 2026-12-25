@@ -1,6 +1,6 @@
 //! Folders and shares: the rows and columns of the matrix.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use rand::RngExt;
 use serde::Deserialize;
@@ -9,7 +9,7 @@ use stellwerk_protocol::{FolderMode, Versioning};
 
 use super::{Result, Store, StoreError, bump, new_id, patterns};
 use crate::model::{DEFAULT_HUB_VERSIONING, Folder, Share, mode_from_str, mode_to_str};
-use crate::share_paths::collision;
+use crate::share_paths::refusal;
 
 /// One cell of the matrix as the UI sends it: `mode: None` is "off". `path` is only needed
 /// to change it; a new share without one gets [`default_path`].
@@ -286,10 +286,18 @@ impl Store {
 
     /// Applies a draft from the matrix as one new revision; nothing changes when the draft
     /// changes nothing. Refused as a whole when two folders would share a directory on a device
-    /// ([`collision`]).
+    /// or a path is relative ([`refusal`]).
     pub async fn apply_shares(&self, changes: &[ShareChange]) -> Result<Applied> {
         let mut tx = self.write().await?;
-        let (_, before) = all(&mut tx).await?;
+        let (folders, before) = all(&mut tx).await?;
+        let labels: HashMap<&str, &str> = folders
+            .iter()
+            .map(|f| (f.id.as_str(), f.label.as_str()))
+            .collect();
+        let current: HashMap<(&str, &str), &Share> = before
+            .iter()
+            .map(|s| ((s.folder_id.as_str(), s.device_id.as_str()), s))
+            .collect();
         let mut seen = HashSet::new();
         let mut changed = Vec::new();
         for change in changes {
@@ -299,15 +307,17 @@ impl Store {
                     change.folder_id, change.device_id
                 )));
             }
-            if apply_share(&mut tx, change).await? {
+            let current = current.get(&(change.folder_id.as_str(), change.device_id.as_str()));
+            let label = labels.get(change.folder_id.as_str()).copied();
+            if apply_share(&mut tx, change, current.copied(), label).await? {
                 changed.push(change.clone());
             }
         }
         let revision = if !changed.is_empty() {
             // Only the finished draft counts: two folders may swap their paths in it.
-            let (folders, after) = all(&mut tx).await?;
+            let (_, after) = all(&mut tx).await?;
             let devices = super::devices::all(&mut *tx).await?;
-            if let Some(reason) = collision(&devices, &folders, &before, &after) {
+            if let Some(reason) = refusal(&devices, &folders, &before, &after) {
                 return Err(StoreError::Invalid(reason));
             }
             bump(&mut tx).await?
@@ -319,42 +329,29 @@ impl Store {
     }
 }
 
+/// Stores one change of a draft; `current` is the share before it, `label` its folder's name.
 /// Returns whether the share actually changed.
-async fn apply_share(tx: &mut Transaction<'_, Sqlite>, change: &ShareChange) -> Result<bool> {
-    let current: Option<ShareRow> = sqlx::query_as(
-        "SELECT folder_id, device_id, mode, path FROM shares WHERE folder_id = ? AND device_id = ?",
-    )
-    .bind(&change.folder_id)
-    .bind(&change.device_id)
-    .fetch_optional(&mut **tx)
-    .await?;
-
+async fn apply_share(
+    tx: &mut Transaction<'_, Sqlite>,
+    change: &ShareChange,
+    current: Option<&Share>,
+    label: Option<&str>,
+) -> Result<bool> {
     let Some(mode) = change.mode else {
-        sqlx::query("DELETE FROM shares WHERE folder_id = ? AND device_id = ?")
+        let deleted = sqlx::query("DELETE FROM shares WHERE folder_id = ? AND device_id = ?")
             .bind(&change.folder_id)
             .bind(&change.device_id)
             .execute(&mut **tx)
             .await?;
-        return Ok(current.is_some());
+        return Ok(deleted.rows_affected() > 0);
     };
 
-    let path = match (&change.path, &current) {
+    let path = match (&change.path, current) {
         (Some(path), _) if !path.trim().is_empty() => path.trim().to_string(),
         (_, Some(current)) => current.path.clone(),
-        (_, None) => {
-            let (label,): (String,) = sqlx::query_as("SELECT label FROM folders WHERE id = ?")
-                .bind(&change.folder_id)
-                .fetch_optional(&mut **tx)
-                .await?
-                .ok_or(StoreError::NotFound("folder"))?;
-            default_path(&label)
-        }
+        (_, None) => default_path(label.ok_or(StoreError::NotFound("folder"))?),
     };
-    let mode = mode_to_str(mode);
-    if current
-        .as_ref()
-        .is_some_and(|c| c.mode == mode && c.path == path)
-    {
+    if current.is_some_and(|c| c.mode == mode && c.path == path) {
         return Ok(false);
     }
     sqlx::query(
@@ -363,7 +360,7 @@ async fn apply_share(tx: &mut Transaction<'_, Sqlite>, change: &ShareChange) -> 
     )
     .bind(&change.folder_id)
     .bind(&change.device_id)
-    .bind(mode)
+    .bind(mode_to_str(mode))
     .bind(&path)
     .execute(&mut **tx)
     .await

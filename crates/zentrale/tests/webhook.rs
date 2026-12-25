@@ -95,6 +95,41 @@ async fn conflicts_already_there_at_the_start_are_not_reported_again() {
     zentrale.stop().await.unwrap();
 }
 
+/// Kommt ein Gerät nach langer Zeit zurück, entstehen viele Konflikte auf einmal: eine Meldung und
+/// ein Eintrag je Ordner, nicht je Datei.
+#[tokio::test]
+async fn many_new_conflicts_are_reported_together() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = common::app_without_syncthing(tmp.path(), "http://127.0.0.1:9").await;
+    let (url, received) = receiver().await;
+    let _watch = webhook::enable(&app, settings(&url, Duration::from_secs(3600))).unwrap();
+    add_laptop(&app, now()).await;
+    let folder = app.store().create_folder("Plan", now()).await.unwrap();
+    let hub_dir = Path::new(&app.hub().folders_dir).join(&folder.syncthing_folder_id);
+    std::fs::create_dir_all(hub_dir.join(".stfolder")).unwrap();
+    for n in 0..40 {
+        let copy = format!("{n}.sync-conflict-20261221-103000-LAPTOP7.txt");
+        std::fs::write(hub_dir.join(copy), "copy").unwrap();
+    }
+    files::scan(&app).await.unwrap();
+    files::scan(&app).await.unwrap();
+
+    let reported = wait_for("the notice", || async {
+        events(&received, "conflict").into_iter().next()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(events(&received, "conflict").len(), 1);
+    assert_eq!(reported["folder"], "Plan");
+    assert_eq!(reported["message"], "40 new conflicts in Plan");
+    let logged = app.store().events(500).await.unwrap();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert_eq!(
+        (logged[0].kind.as_str(), logged[0].text.as_str()),
+        ("conflicts", "40")
+    );
+}
+
 async fn add_laptop(app: &App, last_seen: i64) -> String {
     let device = app
         .store()

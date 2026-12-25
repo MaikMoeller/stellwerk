@@ -42,6 +42,9 @@ describe("format", () => {
     expect(describeEvent(event("restored_many", "3"), devices, folders)).toBe(
       "3 Dateien in Photos wiederhergestellt",
     );
+    expect(describeEvent(event("conflicts", "2000"), devices, folders)).toBe(
+      "2000 neue Konflikte in Photos",
+    );
   });
 
   it("describes failures on the server and what the admin did", () => {

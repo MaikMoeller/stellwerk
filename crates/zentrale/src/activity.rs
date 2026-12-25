@@ -14,6 +14,10 @@ use crate::webhook::{self, Event};
 /// Zeile.
 pub const MAX_ERRORS_PER_DEVICE: usize = 20;
 
+/// So viele Dinge derselben Art stehen einzeln im Verlauf und gehen einzeln an den Webhook, wenn sie
+/// auf einmal kommen; mehr sind ein Eintrag mit ihrer Zahl.
+pub const MAX_ONE_BY_ONE: usize = 5;
+
 /// Ein Fehler, wie er in `devices.apply_errors` als gemeldet steht. Bleibt er gleich, gilt er als
 /// derselbe; deshalb steht hier die Syncthing-ID des Ordners und nicht sein Name.
 fn error_text(error: &ApplyError) -> String {
@@ -65,6 +69,11 @@ pub(crate) fn entry(
     let Some(error) = errors.iter().find(|error| error_text(error) == reported) else {
         return (None, reported.to_string());
     };
+    said(error, folders)
+}
+
+/// Ein Fehler zum Anzeigen: die ID seines Ordners, wenn es ihn gibt, und der Text.
+pub(crate) fn said(error: &ApplyError, folders: &[Folder]) -> (Option<String>, String) {
     let text = shortened(readable(&error.message)).into_owned();
     let Some(id) = &error.folder else {
         return (None, text);
@@ -82,6 +91,7 @@ pub async fn record_applied(app: &App, device_id: &str, applied: Applied) {
     if let Err(err) = store.set_applied(device_id, applied.revision, at).await {
         tracing::warn!(%err, "could not record applied revision");
     }
+    app.set_apply_errors(device_id, &applied.errors);
     let update = |reported: &BTreeSet<String>| error_texts(&applied.errors, reported);
     let new = match store.update_apply_errors(device_id, update).await {
         Ok(new) => new,

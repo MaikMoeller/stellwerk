@@ -229,7 +229,7 @@ it("keeps a path set back on the folder page while it was being saved", async ()
   const { answer } = slowApi();
   show("projects");
   const old = (await pathOnLaptop()).value;
-  await setPath("/new");
+  await setPath("D:/new");
   await click("Speichern");
   await setPath(old);
   await answer();
@@ -240,40 +240,40 @@ it("keeps a path set back on the folder page while it was being saved", async ()
 it("saves nothing twice after leaving the folder page and coming back", async () => {
   slowApi();
   show("projects");
-  await setPath("/new");
+  await setPath("D:/new");
   await click("Speichern");
   await click("Seite wechseln");
   await click("Seite wechseln");
-  expect((await pathOnLaptop()).value).toBe("/new");
+  expect((await pathOnLaptop()).value).toBe("D:/new");
   expect(saveButton().disabled).toBe(true);
 });
 
 it("saves the folder page as it was at the click, also once the browser is online again", async () => {
   const { applyShares } = slowApi();
   show("projects");
-  await setPath("/new");
+  await setPath("D:/new");
   onlineManager.setOnline(false);
   await click("Speichern");
-  await setPath("/later");
+  await setPath("D:/later");
   await act(async () => onlineManager.setOnline(true));
   await waitFor(() => expect(applyShares).toHaveBeenCalled());
-  expect(applyShares.mock.calls[0]?.[0]).toMatchObject([{ path: "/new" }]);
+  expect(applyShares.mock.calls[0]?.[0]).toMatchObject([{ path: "D:/new" }]);
 });
 
 it("follows a path changed elsewhere after its own was set back and saving failed", async () => {
   const { demo, answer } = slowApi({ fails: true });
   const { reload } = show("projects");
   const old = (await pathOnLaptop()).value;
-  await setPath("/new");
+  await setPath("D:/new");
   await click("Speichern");
   await setPath(old);
   await answer();
   await screen.findByText("boom");
   await demo.applyShares([
-    { folderId: "projects", deviceId: "laptop", mode: "sendReceive", path: "/elsewhere" },
+    { folderId: "projects", deviceId: "laptop", mode: "sendReceive", path: "D:/elsewhere" },
   ]);
   await reload();
-  await waitFor(async () => expect((await pathOnLaptop()).value).toBe("/elsewhere"));
+  await waitFor(async () => expect((await pathOnLaptop()).value).toBe("D:/elsewhere"));
 });
 
 /** Unfolds the devices without the folder on a phone, where laptop has no Photos yet. */

@@ -8,10 +8,12 @@ use crate::store::Event;
 
 /// The tool's description, with the kinds of event the feed records.
 pub const DESCRIPTION: &str = "What happened recently, newest first, with device and folder. \
-Kinds: online, offline, paired, error (applying the configuration failed on the device; text \
-says why), changes (text: how many files arrived from the device), deletions (text: how many files the device deleted), conflict (text: the file), \
+Kinds: online, offline, paired, error (applying the configuration failed on the device, or a folder \
+stopped there; text says why), changes (text: how many files arrived from the device), deletions (text: how many files the device deleted), conflict (text: the file), \
+conflicts (many in a folder at once; text: how many), \
 resolved, restored, space (text: how many bytes are left on the server, too few), \
-hub_error (the server itself could not apply the configuration; text says why), \
+hub_error (the server itself could not apply the configuration, or a folder stopped there; \
+text says why), \
 and changes of the configuration: share (text: the mode now), shares (text: how many), \
 folder_created, folder_renamed (text: the old name), folder_ignore, folder_versions, \
 folder_removed (text: its name), copy_removed (the copy on the server was deleted; text: the \

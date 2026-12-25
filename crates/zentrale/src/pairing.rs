@@ -4,8 +4,8 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD as BASE64;
 use ed25519_dalek::{Signature, VerifyingKey};
 use rand::RngExt;
-use sha2::{Digest, Sha256};
 use stellwerk_protocol::messages::{Hello, hello_payload};
+use stellwerk_protocol::sha256_hex;
 
 /// How long a code from "Pair device" can be used.
 pub const CODE_LIFETIME_SECS: i64 = 15 * 60;
@@ -33,7 +33,7 @@ pub fn code_hash(code: &str) -> String {
         .filter(char::is_ascii_alphanumeric)
         .map(|c| c.to_ascii_uppercase())
         .collect();
-    hex_sha256(format!("stellwerk-enroll:{normalized}").as_bytes())
+    sha256_hex(format!("stellwerk-enroll:{normalized}"))
 }
 
 /// A random nonce for the challenge, base64.
@@ -69,13 +69,6 @@ pub fn verify_hello(hello: &Hello, nonce: &str) -> Result<(), SignatureError> {
         &Signature::from_bytes(&signature),
     )
     .map_err(|_| SignatureError::BadSignature)
-}
-
-fn hex_sha256(data: &[u8]) -> String {
-    Sha256::digest(data)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
 }
 
 #[cfg(test)]

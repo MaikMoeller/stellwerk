@@ -192,6 +192,13 @@ export const pendingPhoneSchema = z.object({
 });
 export type PendingPhone = z.infer<typeof pendingPhoneSchema>;
 
+const applyErrorsSchema = z.object({
+  folders: z.record(z.string(), z.string()),
+  device: z.string().optional(),
+  /** About a folder it should not have any more. */
+  other: z.string().optional(),
+});
+
 /** What is happening right now (crates/zentrale/src/live.rs), by the Zentrale's IDs. */
 export const liveSchema = z.object({
   devices: z.record(
@@ -208,14 +215,17 @@ export const liveSchema = z.object({
     folders: z.record(z.string(), folderViewSchema),
     completion: z.record(z.string(), z.record(z.string(), completionSchema)),
   }),
+  /** By device ID, as long as it reports them. */
+  applyErrors: z.record(z.string(), applyErrorsSchema).optional(),
   conflicts: z.record(z.string(), z.array(conflictSchema)),
   waiting: z.array(waitingSchema).default([]),
   pending: z.array(pendingPhoneSchema).default([]),
 });
 export type Live = z.infer<typeof liveSchema>;
 
+/** A `patch` is put together with the state before it first (backend/live.ts). */
 export const uiMessageSchema = z.object({
-  type: z.literal("update"),
+  type: z.enum(["update", "patch"]),
   revision: z.number(),
   online: z.array(z.string()),
   status: liveSchema,

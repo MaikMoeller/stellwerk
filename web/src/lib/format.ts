@@ -104,6 +104,8 @@ export function describeEvent(
       return m.event_space({ size: formatBytes(Number(event.text)) });
     case "conflict":
       return m.event_conflict({ folder, text: event.text });
+    case "conflicts":
+      return m.event_conflicts({ folder, count: Number(event.text) });
     case "resolved":
       return m.event_resolved({ folder });
     case "restored":

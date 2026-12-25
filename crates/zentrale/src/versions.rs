@@ -12,7 +12,8 @@ use stellwerk_engine::files::{self, VERSIONS_DIR, safe_relative};
 use stellwerk_protocol::Versioning;
 
 use crate::app::App;
-use crate::files::{FileContent, FilesError, Result, folder, read, root};
+use crate::contents::{FileContent, read};
+use crate::files::{FilesError, Result, folder, root};
 use crate::local_time;
 use crate::store::now;
 
@@ -245,9 +246,10 @@ fn check_restorable(root: &Path, version: &VersionRef) -> Result<()> {
 /// Die Version und die aktuelle Datei, als Text, wenn sie klein und UTF-8 sind.
 pub async fn content(app: &App, folder_id: &str, chosen: &VersionRef) -> Result<VersionContent> {
     let (root, name) = located(app, folder_id, chosen).await?;
-    let version = read(&root.join(VERSIONS_DIR), &name.to_string_lossy())?
+    let version = read(root.join(VERSIONS_DIR), name.to_string_lossy().into_owned())
+        .await?
         .ok_or(FilesError::NotFound("version"))?;
-    let current = read(&root, &chosen.path)?;
+    let current = read(root, chosen.path.clone()).await?;
     Ok(VersionContent { version, current })
 }
 
@@ -271,9 +273,14 @@ async fn located(app: &App, folder_id: &str, version: &VersionRef) -> Result<(Pa
     }
     let config = app.store().config().await?;
     let root = root(app, folder(&config, folder_id)?);
-    let name = files::stored_version(&root, &version.path, &version.version_time)
-        .ok_or(FilesError::NotFound("version"))?;
-    Ok((root, name))
+    let (path, time) = (version.path.clone(), version.version_time.clone());
+    let located = tokio::task::spawn_blocking(move || {
+        files::stored_version(&root, &path, &time).map(|name| (root, name))
+    });
+    let located = located.await;
+    located
+        .map_err(|err| FilesError::Failed(err.to_string()))?
+        .ok_or(FilesError::NotFound("version"))
 }
 
 #[cfg(test)]

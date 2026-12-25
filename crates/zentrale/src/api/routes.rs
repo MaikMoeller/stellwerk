@@ -49,7 +49,7 @@ pub struct Overview {
 pub async fn overview(State(app): State<App>, _: Reader) -> ApiResult<Json<Overview>> {
     let config = app.store().config().await?;
     let hub = app.hub();
-    let space = disk::space(std::path::Path::new(&hub.folders_dir));
+    let space = disk::space(&hub.folders_dir).await;
     Ok(Json(Overview {
         version: env!("CARGO_PKG_VERSION"),
         revision: config.revision,
@@ -135,6 +135,9 @@ pub async fn delete_device(
 ) -> ApiResult<StatusCode> {
     let device = app.store().device(&id).await?;
     app.store().delete_device(&id).await?;
+    if device.managed {
+        app.turn_away(&device.syncthing_id);
+    }
     audit::named(&app, "device_removed", &device.name).await;
     app.changed().await?;
     Ok(StatusCode::NO_CONTENT)

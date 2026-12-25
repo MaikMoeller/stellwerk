@@ -2,7 +2,6 @@
 //! arrive from them. Long-polls `/rest/events` and, at most once per [`THROTTLE`], reads what the
 //! events name afresh: counting what a device lacks is costly for Syncthing in a large folder.
 
-use std::collections::BTreeSet;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -14,6 +13,7 @@ use crate::client::Client;
 use crate::error::{Error, Result, without_included_lines};
 use crate::peers::{PeerConnection, PendingDevice, share_state};
 use crate::syncthing_config::FolderConfig;
+use scope::Scope;
 
 /// At most one fresh read per second, as the plan's status messages need.
 pub const THROTTLE: Duration = Duration::from_secs(1);
@@ -166,32 +166,6 @@ pub async fn snapshot(client: &Client, options: Options) -> Result<Snapshot> {
     refresh(client, options, &Snapshot::default(), &Scope::All).await
 }
 
-/// What to read afresh.
-#[derive(Debug, Clone, PartialEq, Eq)]
-enum Scope {
-    All,
-    /// Only these folders, by ID.
-    Folders(BTreeSet<String>),
-}
-
-impl Scope {
-    /// What `events` may have changed: the folders they name, or everything if one names none.
-    fn of(events: &[Event]) -> Self {
-        events
-            .iter()
-            .map(|event| Some(event.data.get("folder")?.as_str()?.to_string()))
-            .collect::<Option<BTreeSet<_>>>()
-            .map_or(Self::All, Self::Folders)
-    }
-
-    fn contains(&self, folder: &str) -> bool {
-        match self {
-            Self::All => true,
-            Self::Folders(folders) => folders.contains(folder),
-        }
-    }
-}
-
 /// `last` with everything in `scope` read afresh, and any folder it does not know yet.
 async fn refresh(
     client: &Client,
@@ -210,33 +184,40 @@ async fn refresh(
     };
     for folder in &config.folders {
         let known = last.folders.iter().find(|f| f.folder == folder.id);
-        if let Some(known) = known
-            && !scope.contains(&folder.id)
-        {
-            snapshot.folders.push(known.clone());
-            let completion = last.completion.iter().filter(|c| c.folder == folder.id);
-            snapshot.completion.extend(completion.cloned());
-            continue;
-        }
-        let summary = client.folder_summary(&folder.id).await?;
-        snapshot.folders.push(folder_status(&folder.id, &summary));
+        let known = known.filter(|_| !scope.has_folder(&folder.id));
+        snapshot.folders.push(match known {
+            Some(known) => known.clone(),
+            None => folder_status(&folder.id, &client.folder_summary(&folder.id).await?),
+        });
         if options.completion {
-            let read = completion(client, folder, &my_id, &snapshot.connections).await?;
+            let kept: Vec<&Completion> = last
+                .completion
+                .iter()
+                .filter(|c| {
+                    known.is_some() && c.folder == folder.id && !scope.has_device(&c.device)
+                })
+                .collect();
+            let read = completion(client, folder, &my_id, &snapshot.connections, &kept).await?;
             snapshot.completion.extend(read);
         }
     }
     Ok(snapshot)
 }
 
-/// How far every other device in `folder` is.
+/// How far every other device in `folder` is; those in `kept` are not asked for again.
 async fn completion(
     client: &Client,
     folder: &FolderConfig,
     my_id: &str,
     connections: &[PeerConnection],
+    kept: &[&Completion],
 ) -> Result<Vec<Completion>> {
     let mut read = Vec::new();
     for device in folder.devices.iter().filter(|d| d.device_id != my_id) {
+        if let Some(known) = kept.iter().find(|c| c.device == device.device_id) {
+            read.push((*known).clone());
+            continue;
+        }
         let reply = client.completion(&folder.id, &device.device_id).await?;
         let connected = connections
             .iter()
@@ -380,6 +361,7 @@ fn note_failures(failures: &mut u32, err: Option<&Error>) {
     }
 }
 
+mod scope;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

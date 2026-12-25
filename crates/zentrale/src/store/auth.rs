@@ -4,6 +4,9 @@ use sqlx::FromRow;
 
 use super::{Result, Store};
 
+/// So lange bleibt ein abgelaufener Kopplungscode mindestens gespeichert.
+const KEEP_CODES_SECS: i64 = 24 * 60 * 60;
+
 /// A logged-in browser: the session cookie's hash and the CSRF token the UI echoes back.
 #[derive(Debug, Clone, PartialEq, Eq, FromRow)]
 pub struct Session {
@@ -73,7 +76,13 @@ impl Store {
         Ok(())
     }
 
+    /// Speichert einen Kopplungscode und vergisst die, die über einen Tag vor ihm ablaufen: Bis dahin
+    /// kann der Dialog noch fragen, welches Gerät seinen Code benutzt hat.
     pub async fn create_enrollment(&self, code_hash: &str, expires_at: i64) -> Result<()> {
+        sqlx::query("DELETE FROM enrollments WHERE expires_at < ?")
+            .bind(expires_at.saturating_sub(KEEP_CODES_SECS))
+            .execute(&self.pool)
+            .await?;
         sqlx::query("INSERT INTO enrollments (code_hash, expires_at) VALUES (?, ?)")
             .bind(code_hash)
             .bind(expires_at)
@@ -96,6 +105,20 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use crate::store::{Session, test_store};
+
+    #[tokio::test]
+    async fn old_pairing_codes_do_not_pile_up() {
+        let (store, _dir) = test_store().await;
+        for (code, expires_at) in [("old", 100), ("fresh", 50_000), ("new", 100_000)] {
+            store.create_enrollment(code, expires_at).await.unwrap();
+        }
+        let codes: Vec<(String,)> =
+            sqlx::query_as("SELECT code_hash FROM enrollments ORDER BY code_hash")
+                .fetch_all(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(codes, [("fresh".to_string(),), ("new".to_string(),)]);
+    }
 
     #[tokio::test]
     async fn sessions_expire_and_a_new_password_ends_them() {
