@@ -146,7 +146,7 @@ By default:
 | Path | Contents |
 |---|---|
 | `agent.json` | the server's address, the device's secret key and, until pairing, the code; readable only by the user |
-| `syncthing/` | home of the agent's Syncthing: identity, configuration, index database |
+| `syncthing/` | home of the agent's Syncthing: identity, configuration, index database; `replaced-ignores/` holds the ignore patterns that folders had before Stellwerk took them over |
 | `syncthing-bin/` | the downloaded and verified Syncthing release |
 | `agent.log` | the log on macOS and Windows (on Linux it goes to the journal) |
 | `status.json` | the running agent's status for `stellwerk-agent status`; rewritten on every change and once a minute, removed when the agent stops |

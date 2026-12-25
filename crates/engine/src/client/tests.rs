@@ -47,19 +47,39 @@ async fn the_own_syncthing_is_asked_without_the_proxy() {
     assert!(stdout.contains("1 passed"), "{stdout}");
 }
 
-/// Ein Server, der die erste Anfrage mit `body` beantwortet.
+/// Auf einem nur lesbaren Datenträger scheitert schon das Entfernen einer `.stignore`, die es nicht
+/// gibt. Ohne Muster ist dort nichts zu tun; liegen welche, bleibt es ein Fehler.
+#[tokio::test]
+async fn no_patterns_need_no_write_where_there_are_none() {
+    for (found, accepted) in [
+        (r#"{"ignore":null}"#, true),
+        (r#"{"ignore":["*.sav"]}"#, false),
+        (r#"{"ignore":null,"error":"unreadable"}"#, false),
+    ] {
+        let client = Client::new(answering(found).await.parse().unwrap(), "key");
+        let set = client.set_ignores("games", &[]).await;
+        assert_eq!(set.is_ok(), accepted, "{found}: {set:?}");
+    }
+}
+
+/// Ein Server, der jede Anfrage mit `body` beantwortet und ein `POST` ablehnt.
 async fn answering(body: &'static str) -> String {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     tokio::spawn(async move {
-        let (mut socket, _) = listener.accept().await.unwrap();
-        let _ = socket.read(&mut [0; 1024]).await.unwrap();
-        let length = body.len();
-        let head =
-            format!("HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n");
-        socket.write_all(head.as_bytes()).await.unwrap();
-        socket.write_all(body.as_bytes()).await.unwrap();
+        loop {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut request = [0; 1024];
+            let _ = socket.read(&mut request).await.unwrap();
+            let refused = request.starts_with(b"POST");
+            let status = if refused { "500 Refused" } else { "200 OK" };
+            let length = body.len();
+            let reply = format!(
+                "HTTP/1.1 {status}\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n{body}"
+            );
+            socket.write_all(reply.as_bytes()).await.unwrap();
+        }
     });
     base
 }

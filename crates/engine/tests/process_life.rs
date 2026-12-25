@@ -256,7 +256,7 @@ async fn a_pattern_syncthing_cannot_read_stays_an_error_until_it_is_corrected() 
     };
     let (_, first) = errors(&["*.tmp", "[abc"]).await;
     let (_, again) = errors(&["*.tmp", "[abc"]).await;
-    let (calls, corrected) = errors(&[]).await;
+    let (_, corrected) = errors(&[]).await;
     let done = errors(&[]).await;
     instance.stop().await.unwrap();
     assert!(
@@ -264,7 +264,7 @@ async fn a_pattern_syncthing_cannot_read_stays_an_error_until_it_is_corrected() 
         "{first:?}"
     );
     assert_eq!(first, again, "a retry must not take it for applied");
-    assert_eq!((calls, corrected), (1, vec![]));
+    assert_eq!(corrected, Vec::<String>::new());
     assert_eq!(done, (0, vec![]));
 }
 

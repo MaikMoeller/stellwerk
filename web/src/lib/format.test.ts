@@ -56,6 +56,9 @@ describe("format", () => {
     expect(said("hub_error", "disk full", null)).toBe("Fehler auf dem Server: disk full");
     expect(said("copy_removed", "Musik", null)).toBe("Kopie von Musik auf dem Server gelöscht");
     expect(said("reverted", "", "f")).toBe("laptop hat eigene Änderungen in Photos aufgegeben");
+    expect(said("ignores_replaced", "/home/a/old.txt", "f")).toBe(
+      "laptop hatte in Photos schon eigene Ignorier-Muster. Jetzt gelten die vom Server, die alten stehen in /home/a/old.txt",
+    );
     expect(said("agent_updated", "", null)).toBe("Agent auf laptop aktualisiert");
     expect(said("code_created", "", null)).toBe("Kopplungscode erstellt");
   });

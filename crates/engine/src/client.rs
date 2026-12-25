@@ -1,6 +1,7 @@
 //! A small client for Syncthing's REST API (<https://docs.syncthing.net/dev/rest.html>).
 
 use std::collections::BTreeMap;
+use std::path::PathBuf;
 use std::time::Duration;
 
 use reqwest::{Method, RequestBuilder, Url};
@@ -53,6 +54,12 @@ struct SystemStatus {
     my_id: String,
 }
 
+#[derive(Deserialize)]
+struct Paths {
+    #[serde(rename = "baseDir-config")]
+    config_dir: PathBuf,
+}
+
 impl Client {
     /// `base` is the GUI address, e.g. `http://127.0.0.1:41384`.
     pub fn new(base: Url, api_key: impl Into<String>) -> Self {
@@ -82,6 +89,13 @@ impl Client {
     pub async fn my_id(&self) -> Result<String> {
         let status: SystemStatus = self.get_json(&["rest", "system", "status"]).await?;
         Ok(status.my_id)
+    }
+
+    /// Das `--home` dieses Syncthing, aus `GET /rest/system/paths` (lib/locations/locations.go,
+    /// `ListExpandedPaths`).
+    pub(crate) async fn config_dir(&self) -> Result<PathBuf> {
+        let paths: Paths = self.get_json(&["rest", "system", "paths"]).await?;
+        Ok(paths.config_dir)
     }
 
     /// The managed part of `GET /rest/config`.

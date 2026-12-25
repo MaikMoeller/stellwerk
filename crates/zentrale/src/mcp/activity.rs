@@ -17,7 +17,8 @@ text says why), \
 and changes of the configuration: share (text: the mode now), shares (text: how many), \
 folder_created, folder_renamed (text: the old name), folder_ignore, folder_versions, \
 folder_removed (text: its name), copy_removed (the copy on the server was deleted; text: the \
-folder's name or directory), reverted (the device gave up its own changes), agent_updated, \
+folder's name or directory), reverted (the device gave up its own changes), \
+ignores_replaced (a new folder had ignore patterns of its own on the device; text: where they are kept), agent_updated, \
 code_created (a pairing code), device_renamed (text: the old name), device_blocked, \
 device_unblocked, device_removed, token_created, token_revoked (text: the name). token names \
 the API token that made the change; without one it was made in the browser.";

@@ -100,6 +100,9 @@ pub struct FolderConfig {
     pub watcher_delay_s: f64,
     #[serde(rename = "fsWatcherTimeoutS", default)]
     pub watcher_timeout_s: f64,
+    /// Nur solange ein neuer Ordner auf seine Ausschlüsse wartet ([`crate::reconcile`]).
+    #[serde(default)]
+    pub paused: bool,
 }
 
 /// The managed part of `GET /rest/config`.

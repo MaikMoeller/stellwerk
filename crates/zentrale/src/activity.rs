@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 
-use stellwerk_protocol::messages::{Applied, ApplyError};
+use stellwerk_protocol::messages::{Applied, ApplyError, ReplacedIgnores};
 
 use crate::app::App;
 use crate::model::Folder;
@@ -91,6 +91,7 @@ pub async fn record_applied(app: &App, device_id: &str, applied: Applied) {
     if let Err(err) = store.set_applied(device_id, applied.revision, at).await {
         tracing::warn!(%err, "could not record applied revision");
     }
+    record_replaced_ignores(app, device_id, &applied.replaced_ignores).await;
     app.set_apply_errors(device_id, &applied.errors);
     let update = |reported: &BTreeSet<String>| error_texts(&applied.errors, reported);
     let new = match store.update_apply_errors(device_id, update).await {
@@ -111,6 +112,30 @@ pub async fn record_applied(app: &App, device_id: &str, applied: Applied) {
             .add_event(at, Some(device_id), folder, "error", &text)
             .await;
         webhook::notify(app, Event::Error, Some(device_id), folder, &text).await;
+    }
+}
+
+/// Ein Gerät hatte in einem Ordner schon eigene Muster, etwa von einem Syncthing davor: Was sie
+/// ausschlossen, wird jetzt verteilt, das soll jemand sehen.
+async fn record_replaced_ignores(app: &App, device_id: &str, replaced: &[ReplacedIgnores]) {
+    if replaced.is_empty() {
+        return;
+    }
+    let config = app.store().config().await;
+    let folders = config.map(|c| c.folders).unwrap_or_default();
+    for ReplacedIgnores { folder, kept } in replaced {
+        let known = folders.iter().find(|f| &f.syncthing_folder_id == folder);
+        let folder = known.map(|f| f.id.as_str());
+        let _ = app
+            .store()
+            .add_event(
+                now(),
+                Some(device_id),
+                folder,
+                "ignores_replaced",
+                &shortened(kept),
+            )
+            .await;
     }
 }
 

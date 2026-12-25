@@ -23,9 +23,15 @@ fn messages_carry_their_type() {
     let applied = AgentMessage::Applied(Applied {
         revision: 3,
         errors: vec![],
+        replaced_ignores: vec![],
     });
     let json = serde_json::to_string(&applied).unwrap();
+    // Genau das schicken auch Agenten bis v0.5.1.
     assert_eq!(json, r#"{"type":"applied","revision":3,"errors":[]}"#);
+    assert_eq!(
+        serde_json::from_str::<AgentMessage>(&json).unwrap(),
+        applied
+    );
 }
 
 #[test]

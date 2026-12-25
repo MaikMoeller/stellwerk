@@ -82,7 +82,7 @@ field (`crates/protocol/src/messages.rs`).
 | Agent → server | `hello` | public key, the one-time code on first contact; hostname, operating system, agent and Syncthing versions, Syncthing device ID; a signature over the nonce and all these fields (`hello_payload`) |
 | Server → agent | `welcome` | the device's ID on the server |
 | Server → agent | `desiredState` | revision, peers (device IDs and addresses), folders with ID, label, mode, path, versioning, ignore patterns, peers |
-| Agent → server | `applied` | revision, per-folder errors |
+| Agent → server | `applied` | revision, per-folder errors, where ignore patterns that a new folder already had are kept |
 | Agent → server | `status` | per folder: state, total files and bytes and those still needed, errors; whether the agent can update itself and explain (`can_update`, `can_explain`); on change, at most about once per second |
 | Server → agent | `waiting` | LAN pairing: the agent is unknown and came without a code; the fingerprint of its key. The socket stays open until the UI decides |
 | Server → agent | `browse` | the folder picker: a request ID and a path (empty for the home directory) |
@@ -665,6 +665,22 @@ stop before it removes `status.json`.
    with `POST /rest/db/ignores?folder={id}` where they differ from `GET` (blank lines and
    surrounding whitespace don't count, since Syncthing trims them too). A new folder always gets
    its patterns written, even none, so a `.stignore` lying in its directory doesn't stay in effect.
+   It is added paused and shared with nobody, and started only once its patterns are written: a
+   folder that runs before that is scanned at once, with the files it should leave out. When one of
+   these steps fails, the rest is left out for this folder, and the next attempt goes on from there,
+   also after the agent ended in between. While the folder waits, its status is an error saying so;
+   with patterns that cannot be set it waits until they are corrected. The reconciler never pauses a
+   folder that runs at its path, and a refused step doesn't keep its other changes from it. A folder that
+   somebody paused in Syncthing by hand is started again: Stellwerk has no pausing. Agents up to
+   v0.5.1 don't know `paused`, but they see the missing devices and start a waiting folder as well.
+   Before a folder is added, a `.stignore` with other patterns in its directory is copied to
+   `replaced-ignores/` in Syncthing's home (`apply/keep_ignores.rs`). It is read from the disk, for
+   at most 30 seconds: if the copy fails, the folder is not added, and the next attempt tries again. A
+   folder with a new path is removed at the old one before that, because there it would miss patterns
+   added since; until the copy succeeds it is not synced at all. The
+   agent reports the copy once, for the activity log. If the connection drops just then, only the
+   agent's log and the directory show it, and for the server's own Syncthing only the server's log and
+   the directory do.
    Syncthing also accepts patterns it cannot read, with `200` and an `error` in the answer, and then
    stops the folder. The engine reports that as an error and writes the patterns again with every
    attempt, so the error stays until they are corrected.

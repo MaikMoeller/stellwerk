@@ -141,6 +141,7 @@
   "event_folder_removed": "Folder {folder} removed",
   "event_folder_renamed": "Folder {before} renamed to {folder}",
   "event_folder_versions": "Versions of {folder} changed",
+  "event_ignores_replaced": "{device} already had ignore patterns of its own in {folder}. The server's apply now; the old ones are in {path}",
   "event_hub_error": "Error on the server: {text}",
   "event_hub_error_in": "Error on the server in {folder}: {text}",
   "event_offline": "{device} is offline",

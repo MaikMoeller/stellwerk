@@ -5,6 +5,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::time::Duration;
 
+use stellwerk_engine::monitor::NOT_STARTED;
 use stellwerk_protocol::status::{FolderStatus, SyncState};
 
 use crate::activity::{MAX_ONE_BY_ONE, readable};
@@ -70,7 +71,11 @@ fn stopped(config: &Config, live: &Live, online: &BTreeSet<String>) -> Stopped {
                 shares.any(|s| s.device_id == device.id && s.folder_id == folder)
             };
             let reported = &live.devices.get(&device.id)?.folders;
-            Some((Some(device.id.clone()), stopped_of(config, reported, &held)))
+            let mut folders = stopped_of(config, reported, &held);
+            // Warum ein neuer Ordner noch wartet, ging schon als Fehler beim Anwenden an den Webhook;
+            // vom Server selbst steht der nur im Verlauf.
+            folders.retain(|_, why| why != NOT_STARTED);
+            Some((Some(device.id.clone()), folders))
         });
     [(None, stopped_of(config, &live.hub.folders, &|_| true))]
         .into_iter()

@@ -16,6 +16,8 @@ const CHANGES: Record<string, (names: Names) => string> = {
   folder_removed: ({ text }) => m.event_folder_removed({ folder: text }),
   copy_removed: ({ text }) => m.event_copy_removed({ folder: text }),
   reverted: ({ device, folder }) => m.event_reverted({ device, folder }),
+  ignores_replaced: ({ device, folder, text }) =>
+    m.event_ignores_replaced({ device, folder, path: text }),
   agent_updated: ({ device }) => m.event_agent_updated({ device }),
   code_created: () => m.event_code_created(),
   device_renamed: ({ device, text }) => m.event_device_renamed({ device, before: text }),

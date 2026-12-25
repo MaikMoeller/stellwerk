@@ -202,3 +202,31 @@ fn a_path_through_a_link_still_lies_in_its_folder() {
     let merged = with_lists(&state, &list);
     assert_eq!(merged.folders[0].ignore_patterns, vec!["/x.sav"]);
 }
+
+/// Ein weiterer Versuch meldet sich nur, wenn die Fehler andere sind; ersetzte Muster muss der
+/// Server trotzdem erfahren, denn der nächste nennt sie nicht mehr.
+#[tokio::test]
+async fn replaced_patterns_are_reported_whatever_the_errors() {
+    let mut applying = failing();
+    for (replaced, expected) in [(1, true), (0, false)] {
+        let kept = ReplacedIgnores {
+            folder: "a".into(),
+            kept: "/old.txt".into(),
+        };
+        let applied = Applied {
+            revision: 1,
+            errors: vec![],
+            replaced_ignores: vec![kept; replaced],
+        };
+        applying.attempt = Some(Attempt {
+            announce: false,
+            running: Box::pin(async {
+                Outcome {
+                    applied,
+                    lists: None,
+                }
+            }),
+        });
+        assert_eq!(applying.finished().await.report, expected);
+    }
+}

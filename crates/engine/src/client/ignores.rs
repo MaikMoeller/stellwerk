@@ -42,7 +42,12 @@ impl Client {
 
     /// `POST /rest/db/ignores?folder={id}`: replaces the folder's `.stignore`. Syncthing schreibt
     /// auch Muster, die es nicht lesen kann, und hält den Ordner damit an; das ist hier ein Fehler.
+    /// Ohne Muster und ohne Datei fragt es erst gar nicht: Auf einem nur lesbaren Datenträger scheitert
+    /// auch das Entfernen einer Datei, die es nicht gibt.
     pub async fn set_ignores(&self, folder: &str, lines: &[String]) -> Result<()> {
+        if lines.is_empty() && self.read_ignores(folder).await?.in_effect().is_empty() {
+            return Ok(());
+        }
         let mut url = self.url(&["rest", "db", "ignores"]);
         url.query_pairs_mut().append_pair("folder", folder);
         let body = serde_json::json!({ "ignore": lines });

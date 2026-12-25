@@ -16,7 +16,8 @@ use ed25519_dalek::{Signer, SigningKey};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use stellwerk_protocol::messages::{
-    AGENT_WS_PATH, AgentMessage, Applied, ApplyError, Hello, ServerMessage, Status, hello_payload,
+    AGENT_WS_PATH, AgentMessage, Applied, ApplyError, Hello, ReplacedIgnores, ServerMessage,
+    Status, hello_payload,
 };
 use stellwerk_protocol::status::FolderStatus;
 use stellwerk_protocol::{DeviceId, FolderMode};
@@ -117,6 +118,7 @@ impl FakeAgent {
         self.send(&AgentMessage::Applied(Applied {
             revision,
             errors: errors.collect(),
+            replaced_ignores: vec![],
         }))
         .await;
         let reported = |app: &App| {
@@ -220,6 +222,35 @@ async fn only_new_errors_of_a_device_are_reported() {
         (events(&received, "error").len() == expected.len()).then_some(())
     })
     .await;
+    agent.close().await;
+}
+
+/// Muster, die auf dem Gerät schon im Ordner lagen, stehen mit ihrem neuen Platz im Verlauf.
+#[tokio::test]
+async fn replaced_ignore_patterns_are_logged_with_their_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let (app, addr) = serve(dir.path()).await;
+    let device = add_laptop(&app).await;
+    let folder = app.store().create_folder("Fotos", 1).await.unwrap();
+    let mut agent = FakeAgent::connect(addr).await;
+    agent
+        .send(&AgentMessage::Applied(Applied {
+            revision: 1,
+            errors: vec![],
+            replaced_ignores: vec![ReplacedIgnores {
+                folder: folder.syncthing_folder_id,
+                kept: "/home/a/old.txt".into(),
+            }],
+        }))
+        .await;
+    let events = wait_for("the entry", || async {
+        let events = app.store().events(100).await.unwrap();
+        events.into_iter().find(|e| e.kind == "ignores_replaced")
+    });
+    let event = events.await;
+    assert_eq!(event.text, "/home/a/old.txt");
+    assert_eq!(event.device_id, Some(device));
+    assert_eq!(event.folder_id, Some(folder.id));
     agent.close().await;
 }
 
@@ -368,6 +399,7 @@ async fn open_apply_errors_are_in_the_status_until_they_are_gone() {
     let applied = AgentMessage::Applied(Applied {
         revision: 1,
         errors,
+        replaced_ignores: vec![],
     });
     agent.send(&applied).await;
     let shown = wait_for("the errors in the status", || async {

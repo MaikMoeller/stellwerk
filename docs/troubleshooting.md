@@ -102,6 +102,9 @@ Syncthing on that device could not sync some files. The text says why; the most 
 - *cannot read the ignore patterns*: one of the folder's ignore patterns is not valid, for example
   a `[` without a `]`. The message names it. The folder does not sync on any device until you correct
   it in the folder's settings.
+- *the folder has not started*: a new folder starts only once its ignore patterns are in place, so
+  that nothing is synced that should stay out. The activity log says why they could not be set, for
+  example because the folder's path cannot be written. It is tried again, at least once an hour.
 - files that another program has open or locked (common on Windows); they are retried.
 
 **A device stays below 100 % or shows “own” / a folder is set to “Receive only” but has local changes.**

@@ -10,7 +10,7 @@ use std::time::Duration;
 use stellwerk_engine::Client;
 use stellwerk_engine::home::home_dir;
 use stellwerk_protocol::DesiredState;
-use stellwerk_protocol::messages::{Applied, ApplyError};
+use stellwerk_protocol::messages::{Applied, ApplyError, ReplacedIgnores};
 use tokio::time::Instant;
 
 use crate::local_ignores;
@@ -194,7 +194,9 @@ impl Applying {
             return std::future::pending().await;
         };
         let Outcome { applied, lists } = attempt.running.as_mut().await;
-        let report = attempt.announce || !same_errors(&applied.errors, &self.reported);
+        let report = attempt.announce
+            || !applied.replaced_ignores.is_empty()
+            || !same_errors(&applied.errors, &self.reported);
         self.attempt = None;
         self.lists = lists;
         self.retry = (!applied.errors.is_empty()).then(|| self.next_retry());
@@ -291,6 +293,7 @@ fn failed(revision: u64, message: String) -> Applied {
     Applied {
         revision,
         errors: vec![ApplyError { folder, message }],
+        replaced_ignores: Vec::new(),
     }
 }
 
@@ -319,20 +322,26 @@ fn with_lists(state: &DesiredState, lists: &str) -> DesiredState {
 
 /// Reconciles the local Syncthing; whatever fails becomes an error in the report.
 async fn apply(syncthing: &Client, state: &DesiredState) -> Applied {
-    let errors = match stellwerk_engine::reconcile(syncthing, state).await {
-        Ok(outcome) => outcome
-            .failures
-            .iter()
-            .map(|failure| ApplyError {
-                folder: failure.call.folder().map(str::to_string),
-                message: failure.error.to_string(),
-            })
-            .collect(),
-        Err(err) => vec![ApplyError {
-            folder: None,
-            message: err.to_string(),
-        }],
+    let outcome = match stellwerk_engine::reconcile(syncthing, state).await {
+        Ok(outcome) => outcome,
+        Err(err) => return failed(state.revision, err.to_string()),
     };
+    let errors: Vec<_> = outcome
+        .failures
+        .iter()
+        .map(|failure| ApplyError {
+            folder: failure.call.folder().map(str::to_string),
+            message: failure.error.to_string(),
+        })
+        .collect();
+    let replaced_ignores = outcome
+        .kept_ignores
+        .into_iter()
+        .map(|kept| ReplacedIgnores {
+            folder: kept.folder,
+            kept: kept.path.to_string_lossy().into_owned(),
+        })
+        .collect();
     tracing::info!(
         revision = state.revision,
         errors = errors.len(),
@@ -341,6 +350,7 @@ async fn apply(syncthing: &Client, state: &DesiredState) -> Applied {
     Applied {
         revision: state.revision,
         errors,
+        replaced_ignores,
     }
 }
 
