@@ -16,6 +16,11 @@ pub enum Error {
         body: String,
     },
 
+    #[error(
+        "Syncthing cannot read the ignore patterns and does not sync the folder until they are corrected: {0}"
+    )]
+    Ignores(String),
+
     #[error("I/O error at {path}: {source}")]
     Io {
         path: PathBuf,

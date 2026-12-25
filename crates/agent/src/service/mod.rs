@@ -47,10 +47,8 @@ pub async fn prepare(data_dir: &Path) {
     let _ = data_dir;
 }
 
-/// `CREATE_NO_WINDOW` (Process Creation Flags, winbase.h): Ein Konsolenprogramm, das der Agent
-/// ohne Fenster startet, öffnete sonst eins.
 #[cfg(windows)]
-pub const NO_WINDOW: u32 = 0x0800_0000;
+pub use stellwerk_engine::process::NO_WINDOW;
 
 #[cfg(target_os = "linux")]
 use linux as platform;

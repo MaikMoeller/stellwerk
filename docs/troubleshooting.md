@@ -62,6 +62,11 @@ log then says `Syncthing is still starting` every minute. Let it finish: if you 
 it is working on starts over. Until then the web UI doesn't answer, or `stellwerk-agent status` says
 that the agent is not running.
 
+**“another Syncthing still runs with …”**
+The agent or the server was killed and left its Syncthing running. The message names the directory.
+Look for the process that has it after `--home` (`ps ax | grep -- --home`), end that one with `kill`,
+and start again. A Syncthing with another `--home` is not Stellwerk's; leave it alone.
+
 **“notices changes only at the next scan”**{ #unwatched }
 Syncthing cannot watch the folder and finds changes only when it scans it, once an hour. The message
 says why:
@@ -94,6 +99,9 @@ Syncthing on that device could not sync some files. The text says why; the most 
   Don't create the directory or `.stfolder` by hand: Syncthing would then take the missing files for
   deleted and delete them everywhere. On the server, see
   [The hub's folders are missing](#hub-folders-missing).
+- *cannot read the ignore patterns*: one of the folder's ignore patterns is not valid, for example
+  a `[` without a `]`. The message names it. The folder does not sync on any device until you correct
+  it in the folder's settings.
 - files that another program has open or locked (common on Windows); they are retried.
 
 **A device stays below 100 % or shows “own” / a folder is set to “Receive only” but has local changes.**

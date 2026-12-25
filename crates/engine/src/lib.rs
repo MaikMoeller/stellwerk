@@ -14,6 +14,7 @@
 //! - [`ignore`] writes patterns that exclude exactly one path.
 
 pub mod apply;
+mod atomic;
 pub mod client;
 pub mod device_id;
 pub mod download;

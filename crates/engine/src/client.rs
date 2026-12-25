@@ -12,6 +12,8 @@ use crate::monitor::{CompletionReply, Event, FolderSummary};
 use crate::out_of_sync::{FileErrors, FileInfo, FileReply, LocalChanged, Need};
 use crate::syncthing_config::{Actual, Config, DeviceConfig, FolderConfig};
 
+mod ignores;
+
 /// How long a call may take: a stalled Syncthing must not block the monitor or a reconcile
 /// forever. Generous: some answers come from the database of a large folder.
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(120);
@@ -46,11 +48,6 @@ pub struct FileVersion {
 }
 
 #[derive(Deserialize)]
-struct Ignores {
-    ignore: Option<Vec<String>>,
-}
-
-#[derive(Deserialize)]
 struct SystemStatus {
     #[serde(rename = "myID")]
     my_id: String,
@@ -61,6 +58,9 @@ impl Client {
     pub fn new(base: Url, api_key: impl Into<String>) -> Self {
         let http = reqwest::Client::builder()
             .timeout(REQUEST_TIMEOUT)
+            // Syncthing läuft auf diesem Rechner; ein Proxy aus der Umgebung (`HTTP_PROXY`) käme
+            // nicht hin und sähe den API-Schlüssel.
+            .no_proxy()
             .build()
             .expect("an HTTP client with a timeout builds like the default one");
         Self {
@@ -99,32 +99,14 @@ impl Client {
         let config = self.config().await?;
         let mut ignores = BTreeMap::new();
         for folder in &config.folders {
-            ignores.insert(folder.id.clone(), self.ignores(&folder.id).await?);
+            let read = self.read_ignores(&folder.id).await?;
+            ignores.insert(folder.id.clone(), read.in_effect());
         }
         Ok(Actual {
             my_id: self.my_id().await?,
             config,
             ignores,
         })
-    }
-
-    /// `GET /rest/db/ignores?folder={id}`: the lines of `.stignore`, empty without one.
-    pub async fn ignores(&self, folder: &str) -> Result<Vec<String>> {
-        let mut url = self.url(&["rest", "db", "ignores"]);
-        url.query_pairs_mut().append_pair("folder", folder);
-        let response = self.send_to(Method::GET, url, |r| r).await?;
-        let ignores: Ignores = response.json().await?;
-        Ok(ignores.ignore.unwrap_or_default())
-    }
-
-    /// `POST /rest/db/ignores?folder={id}`: replaces the folder's `.stignore`.
-    pub async fn set_ignores(&self, folder: &str, lines: &[String]) -> Result<()> {
-        let mut url = self.url(&["rest", "db", "ignores"]);
-        url.query_pairs_mut().append_pair("folder", folder);
-        let body = serde_json::json!({ "ignore": lines });
-        self.send_to(Method::POST, url, |r| r.json(&body))
-            .await
-            .map(drop)
     }
 
     /// `PUT /rest/config/devices/{id}`

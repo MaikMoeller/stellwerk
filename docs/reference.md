@@ -184,10 +184,10 @@ own list.
 
 Both programs log to standard error, at level `info` by default. `RUST_LOG` changes that, e.g.
 `RUST_LOG=debug` or `RUST_LOG=stellwerk_engine=debug,info`. The Syncthing instances log to
-`stellwerk-syncthing.log` in their home directory; the log of the previous start stays as
-`stellwerk-syncthing.log.1`. The agent warns once about a connection problem; while the same problem
-repeats, it logs each further attempt only at level `debug`, so `agent.log` doesn't grow while the
-server cannot be reached.
+`stellwerk-syncthing.log` in their home directory. The log starts over at every start and at 10 MB;
+the previous one stays as `stellwerk-syncthing.log.1`. The agent warns once about a connection
+problem; while the same problem repeats, it logs each further attempt only at level `debug`, so
+`agent.log` doesn't grow while the server cannot be reached.
 
 ## Ports { #ports }
 
