@@ -1,16 +1,17 @@
 # Prüft die Crates mit cargo-deny nach deny.toml: offene Meldungen der RustSec Advisory Database,
-# Lizenzen, die nicht zu LICENSE und NOTICE passen, und Quellen außer crates.io. Auch wöchentlich, denn
-# eine Meldung erscheint, ohne dass sich Cargo.lock ändert. Die Pakete der Oberfläche prüft `bun audit`
-# im Job web von ci.yml.
-name: Cargo deny
+# Lizenzen, die nicht zu LICENSE und NOTICE passen, und Quellen außer crates.io. Offene Meldungen zu den
+# Paketen in bun.lock prüft `bun audit`. Beides auch wöchentlich, denn eine Meldung erscheint, ohne dass
+# sich ein Lockfile ändert. Es steht nicht in ci.yml, denn die ruft release.yml auf: Eine neue Meldung
+# soll kein Release aufhalten.
+name: Abhängigkeiten
 
 on:
   push:
     branches: [main]
-    paths: ["Cargo.lock", "**/Cargo.toml", "deny.toml", ".github/workflows/deny.yml"]
+    paths: ["Cargo.lock", "**/Cargo.toml", "deny.toml", "bun.lock", "**/package.json", ".github/workflows/deny.yml"]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths: ["Cargo.lock", "**/Cargo.toml", "deny.toml", ".github/workflows/deny.yml"]
+    paths: ["Cargo.lock", "**/Cargo.toml", "deny.toml", "bun.lock", "**/package.json", ".github/workflows/deny.yml"]
   schedule:
     - cron: "23 5 * * 1"        # montags früh
   workflow_dispatch:
@@ -36,3 +37,15 @@ jobs:
           tool: cargo-deny
       # --locked: geprüft wird genau das eingecheckte Cargo.lock
       - run: cargo deny --locked check advisories licenses sources
+
+  audit:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+      # Liest nur bun.lock, installiert wird nichts
+      - run: bun audit
