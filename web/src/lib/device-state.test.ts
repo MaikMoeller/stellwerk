@@ -1,17 +1,17 @@
 import { describe, expect, it } from "vitest";
 import type { Device, Live, Overview } from "../api/types";
-import { demoLive, demoState } from "../demo/fixtures";
+import { DEMO_VERSION, demoLive, demoState } from "../demo/fixtures";
 import { deviceMeta, deviceState, folderIssues, issueText, sortDevices } from "./device-state";
 import { deviceSummary } from "./live";
 
 // The demo: laptop fails 2 files in Documents, the Steamdeck keeps its own save in PAW Patrol
-// World, office-pc is offline for 3 days, every agent but the Steamdeck's (0.1.18) is 0.1.0. The
+// World, office-pc is offline for 3 days, every agent but the Steamdeck's (this version) is 0.3.0. The
 // phone pixel-9 (no agent) has Photos, and the invitation to Documents waits in its app.
 const NOW = 1_800_000_000;
 const DAY = 24 * 60 * 60;
 const state = demoState(NOW);
 const live = demoLive(NOW);
-const overview = { ...state, version: "0.1.8", hub: { address: "" } } as unknown as Overview;
+const overview = { ...state, version: DEMO_VERSION, hub: { address: "" } } as unknown as Overview;
 const byId = (id: string) => state.devices.find((d) => d.id === id) as Device;
 const text = (id: string, o: Overview = overview) => deviceState(o, live, byId(id), NOW).text;
 
@@ -46,7 +46,7 @@ describe("deviceState", () => {
   });
 
   it("shows progress and sync once the agent is current", () => {
-    const current = { ...overview, version: "0.1.0" };
+    const current = { ...overview, version: "0.3.0" };
     expect(text("workbench", current)).toBe("Läuft · 72 %");
     expect(text("macbook", current)).toBe("Synchron");
   });
@@ -67,7 +67,7 @@ describe("deviceState", () => {
         },
       },
     };
-    const current = { ...overview, version: "0.1.0" };
+    const current = { ...overview, version: "0.3.0" };
     const workbench = byId("workbench");
     expect(deviceSummary(current, deletions, workbench)).toBe("Synchron");
     expect(deviceState(current, deletions, workbench, NOW).text).toBe("Synchron");
@@ -153,7 +153,7 @@ describe("sortDevices", () => {
   });
 
   it("puts a phone with an open invitation before the devices that are fine", () => {
-    const current = { ...overview, version: "0.1.0" };
+    const current = { ...overview, version: "0.3.0" };
     const sorted = sortDevices(state.devices, (d) => deviceState(current, live, d, NOW).rank);
     expect(sorted.map((d) => d.name)).toEqual([
       "laptop",

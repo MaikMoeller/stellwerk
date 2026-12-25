@@ -212,3 +212,18 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(violations.map((v) => `menu ${v.id}`)).toEqual([]);
   });
 }
+
+test("a long name without a break does not push the draft sideways", async ({ page }) => {
+  const name = "Baustelle_Musterstrasse_12_Dokumentation_Bauabschnitt_3_2026";
+  await page.goto("/");
+  await page.getByRole("button", { name: "Neuer Ordner" }).click();
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByRole("button", { name: "Anlegen" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  const folder = page.getByRole("listitem", { name });
+  await folder.getByRole("button", { name: /ohne diesen Ordner/ }).click();
+  await folder.getByRole("combobox").nth(1).click();
+  await page.getByRole("option", { name: "Empfangen" }).click();
+  const draft = page.getByRole("list", { name: "Das ändert sich" }).locator("xpath=..");
+  expect(await draft.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+});

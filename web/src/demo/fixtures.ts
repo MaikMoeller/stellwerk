@@ -1,3 +1,4 @@
+import { version } from "../../package.json";
 import type {
   ActivityEvent,
   ApiToken,
@@ -57,11 +58,14 @@ export const demoConflictContent = (now: number): ConflictContent => ({
   },
 });
 
+/** The demo runs what this UI belongs to; most of its agents are one update behind. */
+export const DEMO_VERSION = version;
+
 const device = (now: number, d: Partial<Device> & Pick<Device, "id" | "name">): Device => ({
   kind: "desktop",
   os: "linux",
   syncthingId: `${d.id.toUpperCase()}-SYNCTHING-ID`,
-  agentVersion: "0.1.0",
+  agentVersion: "0.3.0",
   syncthingVersion: "v2.2.0",
   approved: true,
   createdAt: now - 30 * DAY,
@@ -99,7 +103,7 @@ const steamdeck = (now: number) =>
     name: "steamdeck",
     kind: "laptop",
     os: "linux",
-    agentVersion: "0.1.18",
+    agentVersion: DEMO_VERSION,
     fingerprint: "5D0E-C4A1-77B2-9E36",
   });
 
@@ -143,6 +147,45 @@ const demoConflicts = (now: number): Record<string, Conflict[]> => ({
     },
   ],
 });
+
+const demoEvents = (now: number): ActivityEvent[] => [
+  {
+    id: 6,
+    at: now - 2 * 60,
+    deviceId: "workbench",
+    folderId: "projects",
+    kind: "changes",
+    text: "18",
+  },
+  {
+    id: 5,
+    at: now - 9 * 60,
+    deviceId: "macbook",
+    folderId: "photos",
+    kind: "changes",
+    text: "46",
+  },
+  {
+    id: 7,
+    at: now - 12 * 60,
+    deviceId: "steamdeck",
+    folderId: "paw",
+    kind: "share",
+    text: "receiveOnly",
+    token: "Claude Code",
+  },
+  { id: 4, at: now - 18 * 60, deviceId: "macbook", folderId: null, kind: "online", text: "" },
+  {
+    id: 3,
+    at: now - 2 * 60 * 60,
+    deviceId: "laptop",
+    folderId: "documents",
+    kind: "error",
+    text: "open .stignore: permission denied",
+  },
+  { id: 2, at: now - 9 * DAY, deviceId: "macbook", folderId: null, kind: "paired", text: "" },
+  { id: 1, at: now - 30 * DAY, deviceId: "workbench", folderId: null, kind: "paired", text: "" },
+];
 
 export function demoState(now: number): DemoState {
   const devices = [
@@ -223,42 +266,13 @@ export function demoState(now: number): DemoState {
     { folderId: "photos", deviceId: "pixel", mode: "sendOnly", path: "" },
     { folderId: "documents", deviceId: "pixel", mode: "receiveOnly", path: "" },
   ];
-  const events: ActivityEvent[] = [
-    {
-      id: 6,
-      at: now - 2 * 60,
-      deviceId: "workbench",
-      folderId: "projects",
-      kind: "changes",
-      text: "18",
-    },
-    {
-      id: 5,
-      at: now - 9 * 60,
-      deviceId: "macbook",
-      folderId: "photos",
-      kind: "changes",
-      text: "46",
-    },
-    { id: 4, at: now - 18 * 60, deviceId: "macbook", folderId: null, kind: "online", text: "" },
-    {
-      id: 3,
-      at: now - 2 * 60 * 60,
-      deviceId: "laptop",
-      folderId: null,
-      kind: "error",
-      text: "Folder b7wz4-hh3ke: path is not writable",
-    },
-    { id: 2, at: now - 9 * DAY, deviceId: "macbook", folderId: null, kind: "paired", text: "" },
-    { id: 1, at: now - 30 * DAY, deviceId: "workbench", folderId: null, kind: "paired", text: "" },
-  ];
   const [waiting, pending, tokens] = [demoWaiting(now), demoPending(now), demoTokens(now)];
   return {
     revision: 12,
     devices,
     folders,
     shares,
-    events,
+    events: demoEvents(now),
     conflicts: demoConflicts(now),
     versions: demoVersions(now),
     waiting,

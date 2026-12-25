@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Device } from "../api/types";
 import { demoState } from "../demo/fixtures";
 import { ago, bothName, describeEvent, deviceStatus, duration, since } from "./format";
 
@@ -40,6 +41,18 @@ describe("format", () => {
     expect(describeEvent(event("offline"), devices, folders)).toBe("laptop ist offline");
     expect(describeEvent(event("restored_many", "3"), devices, folders)).toBe(
       "3 Dateien in Photos wiederhergestellt",
+    );
+  });
+
+  it("says who changed the configuration when it was an API token", () => {
+    const devices = [{ id: "d", name: "laptop" } as Device];
+    const folders = [{ id: "f", label: "Photos" }];
+    const share = { kind: "share", text: "sendOnly", deviceId: "d", folderId: "f" };
+    expect(describeEvent(share, devices, folders)).toBe(
+      "Freigabe geändert: Photos auf laptop, jetzt Senden",
+    );
+    expect(describeEvent({ ...share, text: "off", token: "claude" }, devices, folders)).toBe(
+      "Freigabe geändert: Photos auf laptop, jetzt Aus (API-Token claude)",
     );
   });
 

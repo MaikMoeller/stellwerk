@@ -4,6 +4,7 @@ import {
   ChevronRight,
   CircleDot,
   EyeOff,
+  HardDrive,
   MonitorUp,
   Radar,
   Smartphone,
@@ -12,8 +13,10 @@ import {
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { Device } from "../api/types";
-import { type Need, needKey } from "../lib/needs";
+import { formatBytes } from "../lib/live";
+import { type Need, needKey, urgent } from "../lib/needs";
 import { loadNeedsOpen, saveNeedsOpen } from "../lib/needs-open";
+import { withHint } from "../lib/problem";
 import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
 import { Button } from "./ui/button";
@@ -50,12 +53,13 @@ function updatesText(devices: Device[], zentrale: string): string {
 
 /** An error in a folder, or that Syncthing cannot watch it. */
 function FolderProblem({ need }: { need: Extract<Need, { kind: "error" | "unwatched" }> }) {
-  const said = { folder: need.folder.label, device: need.device, message: need.message };
+  const { message } = need;
+  const said = { folder: need.folder.label, device: need.device, message };
   if (need.kind === "error") {
     return (
       <Row
         icon={<TriangleAlert className="size-4" aria-hidden="true" />}
-        text={m.needs_error(said)}
+        text={m.needs_error({ ...said, message: withHint(message) })}
         action={
           <Link to="/folders/$folderId" params={{ folderId: need.folder.id }}>
             {m.needs_error_action()}
@@ -64,6 +68,8 @@ function FolderProblem({ need }: { need: Extract<Need, { kind: "error" | "unwatc
       />
     );
   }
+  // Without a hint: the usual ones are about writing files, and „no space left“ means something
+  // else here, the limit of inotify. The link says what helps.
   return (
     <Row
       icon={<EyeOff className="size-4" aria-hidden="true" />}
@@ -80,6 +86,14 @@ function FolderProblem({ need }: { need: Extract<Need, { kind: "error" | "unwatc
 function NeedRow({ need, zentrale }: { need: Need; zentrale: string }) {
   const warn = <TriangleAlert className="size-4" aria-hidden="true" />;
   switch (need.kind) {
+    case "space":
+      return (
+        <Row
+          icon={<HardDrive className="size-4" aria-hidden="true" />}
+          text={m.needs_space({ size: formatBytes(need.freeBytes) })}
+          action={<Link to="/folders">{m.needs_space_action()}</Link>}
+        />
+      );
     case "conflict":
       return (
         <Row
@@ -176,9 +190,10 @@ export function NeedsCard({ needs, zentrale }: { needs: Need[]; zentrale: string
 
 /** The heading with the count folds the rows in and out; the browser remembers which. */
 function OpenNeeds({ needs, zentrale }: { needs: Need[]; zentrale: string }) {
-  const [open, setOpen] = useState(() => loadNeedsOpen(localStorage));
+  const [chosen, setChosen] = useState(() => loadNeedsOpen(localStorage));
+  const open = chosen ?? urgent(needs);
   const toggle = () => {
-    setOpen(!open);
+    setChosen(!open);
     saveNeedsOpen(localStorage, !open);
   };
   return (

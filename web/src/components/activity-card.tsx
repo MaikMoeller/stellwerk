@@ -1,7 +1,10 @@
 import { useQuery } from "@tanstack/react-query";
+import { Link } from "@tanstack/react-router";
+import { useState } from "react";
 import type { Overview } from "../api/types";
-import { eventsQuery } from "../backend/queries";
+import { EVENT_STEPS, eventsQuery, moreEventsQuery } from "../backend/queries";
 import { type DayGroup, groupByDay } from "../lib/activity";
+import { errorMessage } from "../lib/errors";
 import { clockTime, dayName, describeEvent } from "../lib/format";
 import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
@@ -15,7 +18,27 @@ function dayLabel(group: DayGroup<{ at: number }>): string {
 
 /** The latest events under one heading per day; a time stands only where it changes. */
 export function ActivityCard({ overview }: { overview: Overview }) {
-  const { data: events } = useQuery(eventsQuery);
+  const [step, setStep] = useState(0);
+  const first = useQuery(eventsQuery).data;
+  const limit = EVENT_STEPS[step] ?? EVENT_STEPS[0];
+  const more = useQuery({ ...moreEventsQuery(limit), enabled: step > 0 });
+  // What the step before had loaded stays when the next one fails.
+  const before = useQuery({
+    ...moreEventsQuery(EVENT_STEPS[step - 1] ?? EVENT_STEPS[0]),
+    enabled: false,
+  }).data;
+  const events = step > 0 ? (more.data ?? before ?? first) : first;
+  // Until the longer list is there, the button stays, and with it the keyboard focus.
+  const loaded = step === 0 || (more.data !== undefined && !more.isPlaceholderData);
+  const hasMore = loaded
+    ? (events?.length ?? 0) >= limit && step < EVENT_STEPS.length - 1
+    : more.isLoading || more.isError || more.isPlaceholderData;
+  const showMore = () => {
+    if (loaded) setStep(step + 1);
+    else if (more.isError) more.refetch();
+  };
+  const keepsVersions = (folderId: string) =>
+    overview.folders.some((f) => f.id === folderId && f.versioning.type !== "none");
   return (
     <Card aria-labelledby="activity-title" className="flex flex-col gap-3 px-5 py-4">
       <h2 id="activity-title" className="text-base font-semibold">
@@ -44,12 +67,41 @@ export function ActivityCard({ overview }: { overview: Overview }) {
                 </time>
                 <span className="min-w-0">
                   {describeEvent(event, overview.devices, overview.folders)}
+                  {event.kind === "deletions" &&
+                    event.folderId &&
+                    keepsVersions(event.folderId) && (
+                      <>
+                        {" "}
+                        <Link
+                          to="/folders/$folderId"
+                          params={{ folderId: event.folderId }}
+                          search={{ tab: "versions" }}
+                          className="inline-flex items-center font-medium whitespace-nowrap underline underline-offset-2 pointer-coarse:min-h-11"
+                        >
+                          {m.event_deletions_restore()}
+                        </Link>
+                      </>
+                    )}
                 </span>
               </li>
             ))}
           </ol>
         </section>
       ))}
+      {more.error && !loaded && (
+        <p role="alert" className="text-[13px] text-danger">
+          {errorMessage(more.error)}
+        </p>
+      )}
+      {hasMore && (
+        <button
+          type="button"
+          onClick={showMore}
+          className="min-h-9 cursor-pointer self-start text-xs font-medium underline underline-offset-2 pointer-coarse:min-h-11"
+        >
+          {m.activity_more()}
+        </button>
+      )}
     </Card>
   );
 }

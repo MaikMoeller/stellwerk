@@ -15,3 +15,10 @@ window.matchMedia ??= (media: string) =>
 Element.prototype.scrollIntoView ??= () => undefined;
 Element.prototype.hasPointerCapture ??= () => false;
 Element.prototype.releasePointerCapture ??= () => undefined;
+
+// jsdom lays nothing out, so nothing ever changes its size (matrix.tsx).
+window.ResizeObserver ??= class {
+  observe() {}
+  unobserve() {}
+  disconnect() {}
+};

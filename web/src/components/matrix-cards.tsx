@@ -1,10 +1,12 @@
 import { Link } from "@tanstack/react-router";
 import { Clock, Database, Smartphone } from "lucide-react";
+import { useState } from "react";
 import type { Device, Folder, Live, Overview } from "../api/types";
 import { cellState, explainable } from "../lib/cell";
 import { deviceStatus, nowSeconds } from "../lib/format";
+import { byCount } from "../lib/i18n";
 import { folderBadge, folderSubline } from "../lib/live";
-import { type CellMode, CYCLE, type Draft, modeLabel } from "../lib/matrix";
+import { type CellMode, cellMode, type Draft, MODES, modeLabel, storedMode } from "../lib/matrix";
 import { appFolderType } from "../lib/phones";
 import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
@@ -14,37 +16,37 @@ import { Badge } from "./ui/card";
 import { Select } from "./ui/select";
 
 // The matrix on a phone: one block per folder, its devices as a list, the mode picked from a
-// list instead of cycled by taps, so a finger never has to hit the same cell three times.
+// list. Devices without the folder are folded, or the page would be as long as folders × devices.
 
 const MODE_OPTIONS = () =>
-  CYCLE.slice(1)
-    .concat("off")
-    .map((mode) => ({
-      value: mode,
-      label: (
-        <span className="inline-flex items-center gap-2">
-          <ModeIcon mode={mode} />
-          {modeLabel(mode)}
-        </span>
-      ),
-    }));
+  MODES.map((mode) => ({
+    value: mode,
+    label: (
+      <span className="inline-flex items-center gap-2">
+        <ModeIcon mode={mode} />
+        {modeLabel(mode)}
+      </span>
+    ),
+  }));
 
 export function MatrixCards({
   overview,
   live,
+  folders,
   devices,
   draft,
   onSet,
 }: {
   overview: Overview;
   live: Live | undefined;
+  folders: readonly Folder[];
   devices: readonly Device[];
   draft: Draft;
   onSet: (folderId: string, deviceId: string, mode: CellMode) => void;
 }) {
   return (
     <ul aria-label={m.matrix_label()} className="flex flex-col">
-      {overview.folders.map((folder) => (
+      {folders.map((folder) => (
         <FolderBlock
           key={folder.id}
           overview={overview}
@@ -76,6 +78,11 @@ function FolderBlock({
 }) {
   const badge = folderBadge(overview, live, folder.id);
   const now = nowSeconds();
+  const [all, setAll] = useState(false);
+  const holds = (device: Device) =>
+    storedMode(overview, folder.id, device.id) !== "off" ||
+    cellMode(overview, draft, folder.id, device.id) !== "off";
+  const without = devices.filter((device) => !holds(device));
   return (
     <li aria-label={folder.label} className="flex flex-col border-b border-border px-4 py-4">
       <div className="flex flex-wrap items-center gap-2">
@@ -97,7 +104,7 @@ function FolderBlock({
           <span className="font-mono font-medium">{m.server()}</span>
           <span className="ml-auto text-xs text-muted-foreground">{m.matrix_hub_cell()}</span>
         </li>
-        {devices.map((device) => (
+        {(all ? devices : devices.filter(holds)).map((device) => (
           <DeviceLine
             key={device.id}
             overview={overview}
@@ -110,6 +117,20 @@ function FolderBlock({
           />
         ))}
       </ul>
+      {without.length > 0 && (
+        <button
+          type="button"
+          aria-expanded={all}
+          onClick={() => setAll(!all)}
+          className="min-h-11 cursor-pointer self-start text-xs font-medium underline underline-offset-2"
+        >
+          {all
+            ? m.matrix_without_hide()
+            : byCount(without.length, m.matrix_without_one, () =>
+                m.matrix_without_other({ count: without.length }),
+              )}
+        </button>
+      )}
     </li>
   );
 }

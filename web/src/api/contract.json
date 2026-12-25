@@ -1,0 +1,757 @@
+{
+  "conflictContent": {
+    "copy": {
+      "modified": 2,
+      "size": 1,
+      "text": "text"
+    },
+    "original": null
+  },
+  "createdToken": {
+    "createdAt": 1,
+    "id": "token",
+    "lastUsedAt": null,
+    "name": "Backup",
+    "scope": "read",
+    "secret": "stw_secret"
+  },
+  "directory": {
+    "dirs": [
+      {
+        "name": "Photos",
+        "path": "/home/me/Photos"
+      }
+    ],
+    "home": "/home/me",
+    "parent": "/home",
+    "path": "/home/me",
+    "roots": ["/"]
+  },
+  "enrollment": {
+    "caSha256": "ab",
+    "code": "K7Q2-MX9P-41TZ",
+    "expiresAt": 1,
+    "version": "0.4.0"
+  },
+  "enrollmentStatus": {
+    "device": {
+      "agentVersion": "0.4.0",
+      "appliedRev": 3,
+      "approved": true,
+      "createdAt": 1,
+      "fingerprint": "7F3A-91C2-4E08-B6D1",
+      "id": "laptop",
+      "kind": "laptop",
+      "lastSeen": 2,
+      "managed": true,
+      "name": "Laptop",
+      "online": true,
+      "onlineSince": 2,
+      "os": "linux",
+      "syncthingId": "AAAAAAA-BBBBBBB",
+      "syncthingVersion": "v2.2.0"
+    }
+  },
+  "events": [
+    {
+      "at": 2,
+      "deviceId": "laptop",
+      "folderId": "photos",
+      "id": 1,
+      "kind": "folder_created",
+      "text": "Photos",
+      "token": "Backup"
+    },
+    {
+      "at": 2,
+      "deviceId": null,
+      "folderId": null,
+      "id": 1,
+      "kind": "folder_created",
+      "text": "Photos",
+      "token": null
+    }
+  ],
+  "leftovers": [
+    {
+      "bytes": 1,
+      "name": "k3j9x-2mwqa"
+    }
+  ],
+  "message": {
+    "online": ["laptop"],
+    "revision": 3,
+    "status": {
+      "conflicts": {
+        "photos": [
+          {
+            "at": 1,
+            "deviceId": "laptop",
+            "modified": 3,
+            "original": "a.txt",
+            "originalModified": 5,
+            "originalSize": 4,
+            "path": "a.sync-conflict-20261221-103000-AAAAAAA.txt",
+            "size": 2
+          },
+          {
+            "at": 1,
+            "deviceId": null,
+            "modified": 3,
+            "original": "a.txt",
+            "originalModified": null,
+            "originalSize": null,
+            "path": "a.sync-conflict-20261221-103000-AAAAAAA.txt",
+            "size": 2
+          }
+        ]
+      },
+      "devices": {
+        "laptop": {
+          "at": 1,
+          "canExplain": true,
+          "canUpdate": true,
+          "folders": {
+            "error": {
+              "error": "folder path missing",
+              "errors": 8,
+              "globalBytes": 2,
+              "globalFiles": 1,
+              "localChanges": 6,
+              "localChangesOnHub": 7,
+              "needBytes": 4,
+              "needFiles": 3,
+              "needItems": 5,
+              "state": "error",
+              "watchError": "no space left on device"
+            },
+            "idle": {
+              "error": "folder path missing",
+              "errors": 8,
+              "globalBytes": 2,
+              "globalFiles": 1,
+              "localChanges": 6,
+              "localChangesOnHub": 7,
+              "needBytes": 4,
+              "needFiles": 3,
+              "needItems": 5,
+              "state": "idle",
+              "watchError": "no space left on device"
+            },
+            "scanning": {
+              "error": "folder path missing",
+              "errors": 8,
+              "globalBytes": 2,
+              "globalFiles": 1,
+              "localChanges": 6,
+              "localChangesOnHub": 7,
+              "needBytes": 4,
+              "needFiles": 3,
+              "needItems": 5,
+              "state": "scanning",
+              "watchError": "no space left on device"
+            },
+            "syncing": {
+              "error": "folder path missing",
+              "errors": 8,
+              "globalBytes": 2,
+              "globalFiles": 1,
+              "localChanges": 6,
+              "localChangesOnHub": 7,
+              "needBytes": 4,
+              "needFiles": 3,
+              "needItems": 5,
+              "state": "syncing",
+              "watchError": "no space left on device"
+            },
+            "unknown": {
+              "error": "folder path missing",
+              "errors": 8,
+              "globalBytes": 2,
+              "globalFiles": 1,
+              "localChanges": 6,
+              "localChangesOnHub": 7,
+              "needBytes": 4,
+              "needFiles": 3,
+              "needItems": 5,
+              "state": "unknown",
+              "watchError": "no space left on device"
+            },
+            "waiting": {
+              "error": "folder path missing",
+              "errors": 8,
+              "globalBytes": 2,
+              "globalFiles": 1,
+              "localChanges": 6,
+              "localChangesOnHub": 7,
+              "needBytes": 4,
+              "needFiles": 3,
+              "needItems": 5,
+              "state": "waiting",
+              "watchError": "no space left on device"
+            }
+          }
+        }
+      },
+      "hub": {
+        "completion": {
+          "photos": {
+            "laptop": {
+              "needBytes": 1,
+              "needItems": 2,
+              "percent": 99.5,
+              "share": "accepted"
+            },
+            "phone": {
+              "needBytes": 1,
+              "needItems": 2,
+              "percent": 99.5,
+              "share": "offered"
+            },
+            "tablet": {
+              "needBytes": 1,
+              "needItems": 2,
+              "percent": 99.5,
+              "share": "unknown"
+            }
+          }
+        },
+        "folders": {
+          "error": {
+            "error": "folder path missing",
+            "errors": 8,
+            "globalBytes": 2,
+            "globalFiles": 1,
+            "localChanges": 6,
+            "localChangesOnHub": 7,
+            "needBytes": 4,
+            "needFiles": 3,
+            "needItems": 5,
+            "state": "error",
+            "watchError": "no space left on device"
+          },
+          "idle": {
+            "error": "folder path missing",
+            "errors": 8,
+            "globalBytes": 2,
+            "globalFiles": 1,
+            "localChanges": 6,
+            "localChangesOnHub": 7,
+            "needBytes": 4,
+            "needFiles": 3,
+            "needItems": 5,
+            "state": "idle",
+            "watchError": "no space left on device"
+          },
+          "scanning": {
+            "error": "folder path missing",
+            "errors": 8,
+            "globalBytes": 2,
+            "globalFiles": 1,
+            "localChanges": 6,
+            "localChangesOnHub": 7,
+            "needBytes": 4,
+            "needFiles": 3,
+            "needItems": 5,
+            "state": "scanning",
+            "watchError": "no space left on device"
+          },
+          "syncing": {
+            "error": "folder path missing",
+            "errors": 8,
+            "globalBytes": 2,
+            "globalFiles": 1,
+            "localChanges": 6,
+            "localChangesOnHub": 7,
+            "needBytes": 4,
+            "needFiles": 3,
+            "needItems": 5,
+            "state": "syncing",
+            "watchError": "no space left on device"
+          },
+          "unknown": {
+            "error": "folder path missing",
+            "errors": 8,
+            "globalBytes": 2,
+            "globalFiles": 1,
+            "localChanges": 6,
+            "localChangesOnHub": 7,
+            "needBytes": 4,
+            "needFiles": 3,
+            "needItems": 5,
+            "state": "unknown",
+            "watchError": "no space left on device"
+          },
+          "waiting": {
+            "error": "folder path missing",
+            "errors": 8,
+            "globalBytes": 2,
+            "globalFiles": 1,
+            "localChanges": 6,
+            "localChangesOnHub": 7,
+            "needBytes": 4,
+            "needFiles": 3,
+            "needItems": 5,
+            "state": "waiting",
+            "watchError": "no space left on device"
+          }
+        }
+      },
+      "pending": [
+        {
+          "address": "192.0.2.7:22000",
+          "name": "Pixel",
+          "since": 1,
+          "syncthingId": "EEEEEEE-FFFFFFF"
+        }
+      ],
+      "waiting": [
+        {
+          "fingerprint": "9C41-07AB-E2D5-3F18",
+          "name": "pc",
+          "os": "windows",
+          "since": 1,
+          "syncthingId": "CCCCCCC-DDDDDDD"
+        }
+      ]
+    },
+    "type": "update"
+  },
+  "overview": {
+    "devices": [
+      {
+        "agentVersion": "0.4.0",
+        "appliedRev": 3,
+        "approved": true,
+        "createdAt": 1,
+        "fingerprint": "7F3A-91C2-4E08-B6D1",
+        "id": "laptop",
+        "kind": "laptop",
+        "lastSeen": 2,
+        "managed": true,
+        "name": "Laptop",
+        "online": true,
+        "onlineSince": 2,
+        "os": "linux",
+        "syncthingId": "AAAAAAA-BBBBBBB",
+        "syncthingVersion": "v2.2.0"
+      },
+      {
+        "agentVersion": "0.4.0",
+        "appliedRev": null,
+        "approved": true,
+        "createdAt": 1,
+        "fingerprint": "7F3A-91C2-4E08-B6D1",
+        "id": "laptop",
+        "kind": "desktop",
+        "lastSeen": null,
+        "managed": true,
+        "name": "Laptop",
+        "online": false,
+        "onlineSince": null,
+        "os": "linux",
+        "syncthingId": "AAAAAAA-BBBBBBB",
+        "syncthingVersion": "v2.2.0"
+      },
+      {
+        "agentVersion": "0.4.0",
+        "appliedRev": 3,
+        "approved": true,
+        "createdAt": 1,
+        "fingerprint": "7F3A-91C2-4E08-B6D1",
+        "id": "laptop",
+        "kind": "server",
+        "lastSeen": 2,
+        "managed": true,
+        "name": "Laptop",
+        "online": true,
+        "onlineSince": 2,
+        "os": "linux",
+        "syncthingId": "AAAAAAA-BBBBBBB",
+        "syncthingVersion": "v2.2.0"
+      },
+      {
+        "agentVersion": "0.4.0",
+        "appliedRev": 3,
+        "approved": true,
+        "createdAt": 1,
+        "fingerprint": "7F3A-91C2-4E08-B6D1",
+        "id": "laptop",
+        "kind": "phone",
+        "lastSeen": 2,
+        "managed": true,
+        "name": "Laptop",
+        "online": true,
+        "onlineSince": 2,
+        "os": "linux",
+        "syncthingId": "AAAAAAA-BBBBBBB",
+        "syncthingVersion": "v2.2.0"
+      }
+    ],
+    "folders": [
+      {
+        "createdAt": 1,
+        "id": "photos",
+        "ignorePatterns": ["*.tmp"],
+        "label": "Photos",
+        "syncthingFolderId": "k3j9x-2mwqa",
+        "versioning": {
+          "max_age_days": 365,
+          "type": "staggered"
+        }
+      },
+      {
+        "createdAt": 1,
+        "id": "photos",
+        "ignorePatterns": ["*.tmp"],
+        "label": "Photos",
+        "syncthingFolderId": "k3j9x-2mwqa",
+        "versioning": {
+          "type": "none"
+        }
+      }
+    ],
+    "hub": {
+      "address": "tcp://sync.example.org:22001",
+      "freeBytes": 1,
+      "lowSpace": true,
+      "syncthingId": "HHHHHHH-UUUUUUU"
+    },
+    "revision": 3,
+    "shares": [
+      {
+        "deviceId": "laptop",
+        "folderId": "photos",
+        "mode": "sendReceive",
+        "path": "~/Photos"
+      },
+      {
+        "deviceId": "laptop",
+        "folderId": "photos",
+        "mode": "sendOnly",
+        "path": "~/Photos"
+      },
+      {
+        "deviceId": "laptop",
+        "folderId": "photos",
+        "mode": "receiveOnly",
+        "path": "~/Photos"
+      }
+    ],
+    "version": "0.4.0"
+  },
+  "reverted": {
+    "backups": ["a.txt"]
+  },
+  "revision": {
+    "revision": 3
+  },
+  "session": {
+    "csrfToken": "csrf",
+    "loggedIn": true,
+    "passwordSet": true
+  },
+  "tokens": [
+    {
+      "createdAt": 1,
+      "id": "token",
+      "lastUsedAt": 2,
+      "name": "Backup",
+      "scope": "read"
+    },
+    {
+      "createdAt": 1,
+      "id": "token",
+      "lastUsedAt": null,
+      "name": "Backup",
+      "scope": "manage"
+    }
+  ],
+  "versionContent": {
+    "current": {
+      "modified": 2,
+      "size": 1,
+      "text": "text"
+    },
+    "version": {
+      "modified": 2,
+      "size": 1,
+      "text": null
+    }
+  },
+  "versions": [
+    {
+      "deleted": true,
+      "path": "a.txt",
+      "versions": [
+        {
+          "modTime": "2026-12-21T10:29:00+01:00",
+          "size": 1,
+          "versionTime": "2026-12-21T10:30:00+01:00"
+        }
+      ]
+    }
+  ],
+  "why": {
+    "canRevert": true,
+    "conflicts": [
+      {
+        "changedBy": null,
+        "modified": 2,
+        "original": "b.txt",
+        "path": "b.sync-conflict-20261221-103000-AAAAAAA.txt",
+        "size": 1
+      }
+    ],
+    "deviceError": "the device did not answer",
+    "items": [
+      {
+        "category": "normal",
+        "device": {
+          "changedBy": {
+            "id": "laptop",
+            "kind": "device"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        },
+        "newer": "server",
+        "path": "a.txt",
+        "reason": "transferring",
+        "server": {
+          "changedBy": {
+            "kind": "server"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        }
+      },
+      {
+        "category": "normal",
+        "device": {
+          "changedBy": {
+            "id": "laptop",
+            "kind": "device"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        },
+        "newer": "device",
+        "path": "a.txt",
+        "reason": "waiting",
+        "server": {
+          "changedBy": {
+            "kind": "server"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        }
+      },
+      {
+        "category": "normal",
+        "device": {
+          "changedBy": {
+            "id": "laptop",
+            "kind": "device"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        },
+        "newer": "same",
+        "path": "a.txt",
+        "reason": "deletePending",
+        "server": {
+          "changedBy": {
+            "kind": "server"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        }
+      },
+      {
+        "category": "normal",
+        "device": {
+          "changedBy": {
+            "id": "laptop",
+            "kind": "device"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        },
+        "newer": null,
+        "path": "a.txt",
+        "reason": "updating",
+        "server": {
+          "changedBy": {
+            "kind": "server"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        }
+      },
+      {
+        "category": "stuck",
+        "device": {
+          "changedBy": {
+            "id": "laptop",
+            "kind": "device"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        },
+        "newer": null,
+        "path": "a.txt",
+        "reason": "keptLocal",
+        "server": {
+          "changedBy": {
+            "kind": "server"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        }
+      },
+      {
+        "category": "stuck",
+        "device": {
+          "changedBy": {
+            "id": "laptop",
+            "kind": "device"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        },
+        "newer": null,
+        "path": "a.txt",
+        "reason": "localDeleted",
+        "server": {
+          "changedBy": {
+            "kind": "server"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        }
+      },
+      {
+        "category": "info",
+        "device": {
+          "changedBy": {
+            "id": "laptop",
+            "kind": "device"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        },
+        "newer": null,
+        "path": "a.txt",
+        "reason": "localOnly",
+        "server": {
+          "changedBy": {
+            "kind": "server"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        }
+      },
+      {
+        "category": "problem",
+        "device": {
+          "changedBy": {
+            "id": "laptop",
+            "kind": "device"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        },
+        "newer": null,
+        "path": "a.txt",
+        "reason": "ignored",
+        "server": {
+          "changedBy": {
+            "kind": "server"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        }
+      },
+      {
+        "category": "problem",
+        "device": {
+          "changedBy": {
+            "id": "laptop",
+            "kind": "device"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        },
+        "failure": "noPermission",
+        "message": "permission denied",
+        "newer": null,
+        "path": "a.txt",
+        "reason": "failed",
+        "server": {
+          "changedBy": {
+            "kind": "server"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        }
+      },
+      {
+        "category": "problem",
+        "device": {
+          "changedBy": {
+            "id": "laptop",
+            "kind": "device"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        },
+        "failure": "noSpace",
+        "message": "permission denied",
+        "newer": null,
+        "path": "a.txt",
+        "reason": "failed",
+        "server": {
+          "changedBy": {
+            "kind": "server"
+          },
+          "deleted": false,
+          "modified": 2,
+          "size": 1
+        }
+      },
+      {
+        "category": "problem",
+        "device": null,
+        "failure": "other",
+        "message": "permission denied",
+        "newer": null,
+        "path": "a.txt",
+        "reason": "failed",
+        "server": null
+      }
+    ],
+    "mode": "receiveOnly",
+    "source": "device",
+    "truncated": true
+  }
+}

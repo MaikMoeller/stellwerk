@@ -41,7 +41,7 @@ and no clicking “accept” on every PC.</p>
 
 ## Decide once who gets which folder { #einmal-festlegen-wer-welchen-ordner-bekommt }
 
-One click per cell for both directions, send only, receive only or off. You pick the local path
+A menu per cell for both directions, send only, receive only or off. You pick the local path
 on a device by clicking through its directories. Changes collect in a draft and go out to all
 devices as one numbered revision.
 

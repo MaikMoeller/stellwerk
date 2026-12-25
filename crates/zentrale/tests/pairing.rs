@@ -43,7 +43,8 @@ async fn a_paired_device_syncs_its_folder_with_the_hub() {
             path: Some(docs.to_string_lossy().into_owned()),
         }])
         .await
-        .unwrap();
+        .unwrap()
+        .revision;
     zentrale.app.changed().await.unwrap();
     wait_for("the agent to apply the new revision", || async {
         let applied = store.device(&device.id).await.ok()?.applied_rev?;

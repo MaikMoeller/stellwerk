@@ -1,6 +1,7 @@
 import { Check, Database } from "lucide-react";
 import { useState } from "react";
 import type { Live, Overview } from "../api/types";
+import { draftSummary } from "../lib/draft-summary";
 import { errorMessage } from "../lib/errors";
 import { byCount } from "../lib/i18n";
 import {
@@ -13,6 +14,7 @@ import {
 } from "../lib/matrix";
 import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
+import { FolderSearch, useFolderSearch } from "./folder-search";
 import { MatrixCards } from "./matrix-cards";
 import { CELL_STYLE, ModeIcon } from "./matrix-cell";
 import { MatrixTable } from "./matrix-table";
@@ -58,7 +60,20 @@ function appliedText(count: number, waiting: number): string {
       );
 }
 
-/** Folders × devices. Clicks collect in a draft; "Anwenden" sends it as one revision. */
+/** Tells the matrix how high the draft in front of it is: what gets the keyboard focus stops above it. */
+function keepFocusAbove(panel: HTMLElement | null) {
+  const matrix = panel?.parentElement;
+  if (!panel || !matrix) return;
+  const measure = () => matrix.style.setProperty("--draft-height", `${panel.offsetHeight}px`);
+  const observer = new ResizeObserver(measure);
+  observer.observe(panel);
+  return () => {
+    observer.disconnect();
+    matrix.style.removeProperty("--draft-height");
+  };
+}
+
+/** Folders × devices. Changes collect in a draft; "Anwenden" sends it as one revision. */
 export function Matrix({ overview, live }: { overview: Overview; live: Live | undefined }) {
   const [toast, setToast] = useState("");
   const wide = useWide();
@@ -68,17 +83,17 @@ export function Matrix({ overview, live }: { overview: Overview; live: Live | un
   const changes = draftChanges(overview, cells, paths);
   const added = newShares(overview, cells);
   const offline = offlineChanges(overview, cells);
-  const cycle = (folderId: string, deviceId: string) => {
-    setToast("");
-    draft.cycle(folderId, deviceId);
-  };
+  const { folders, ...search } = useFolderSearch(overview, live);
   const set = (folderId: string, deviceId: string, mode: CellMode) => {
     setToast("");
     draft.setMode(folderId, deviceId, mode);
   };
 
   return (
-    <Card aria-labelledby="matrix-title" className="overflow-hidden">
+    <Card
+      aria-labelledby="matrix-title"
+      className="overflow-clip [&_:is(table,ul)_:focus-visible]:scroll-mb-(--draft-height)"
+    >
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border px-5 py-4">
         <div className="flex flex-col gap-1">
           <h2 id="matrix-title" className="text-base font-semibold">
@@ -92,25 +107,6 @@ export function Matrix({ overview, live }: { overview: Overview; live: Live | un
         <Legend />
       </div>
 
-      {changes.length > 0 && (
-        <DraftBar
-          changes={changes.length}
-          offline={offline}
-          onDiscard={draft.discard}
-          onApply={() => draft.apply(changes, appliedText(changes.length, offline))}
-          applying={sending !== undefined}
-        />
-      )}
-      {added.length > 0 && (
-        <NewSharePaths
-          shares={added}
-          folders={overview.folders}
-          devices={devices}
-          paths={paths}
-          sending={sending}
-          onChange={draft.setPath}
-        />
-      )}
       {draft.error && (
         <p className="border-b border-border bg-danger-surface px-5 py-3 text-danger">
           {errorMessage(draft.error)}
@@ -123,26 +119,83 @@ export function Matrix({ overview, live }: { overview: Overview; live: Live | un
         </div>
       )}
 
-      {overview.folders.length === 0 ? (
-        <p className="px-5 py-10 text-center text-muted-foreground">{m.matrix_no_folders()}</p>
+      {search.searchable && (
+        <div className="border-b border-border px-5 py-3">
+          <FolderSearch filter={search.filter} onFilter={search.setFilter} />
+        </div>
+      )}
+      {folders.length === 0 ? (
+        <p className="px-5 py-10 text-center text-muted-foreground">
+          {overview.folders.length === 0 ? m.matrix_no_folders() : m.folders_none_found()}
+        </p>
       ) : wide ? (
         <MatrixTable
           overview={overview}
           live={live}
+          folders={folders}
           devices={devices}
           draft={cells}
-          onCycle={cycle}
+          onSet={set}
         />
       ) : (
-        <MatrixCards overview={overview} live={live} devices={devices} draft={cells} onSet={set} />
+        <MatrixCards
+          overview={overview}
+          live={live}
+          folders={folders}
+          devices={devices}
+          draft={cells}
+          onSet={set}
+        />
       )}
-      {/* Room for the bar fixed at the bottom on a phone, so it covers nothing. */}
-      {changes.length > 0 && <div className="h-32 sm:hidden" />}
+      {changes.length > 0 && (
+        // Always in sight while the matrix is, as the changed cell may be far from its end.
+        <div
+          ref={keepFocusAbove}
+          className="sticky bottom-0 z-30 border-t border-info-border bg-background shadow-[0_-4px_12px_rgb(0_0_0/0.12)]"
+        >
+          <div className="max-h-[30dvh] overflow-y-auto">
+            <Summary lines={draftSummary(overview, live, changes)} />
+            {added.length > 0 && (
+              <NewSharePaths
+                shares={added}
+                folders={overview.folders}
+                devices={devices}
+                paths={paths}
+                sending={sending}
+                onChange={draft.setPath}
+              />
+            )}
+          </div>
+          <DraftBar
+            changes={changes.length}
+            offline={offline}
+            onDiscard={draft.discard}
+            onApply={() => draft.apply(changes, appliedText(changes.length, offline))}
+            applying={sending !== undefined}
+          />
+        </div>
+      )}
       <div className="flex items-center gap-2 bg-subtle px-5 py-3 text-xs text-muted-foreground">
-        <Database className="size-3.5" aria-hidden="true" />
+        <Database className="size-3.5 shrink-0" aria-hidden="true" />
         {m.matrix_footer()}
       </div>
     </Card>
+  );
+}
+
+/** What the draft will do, one line per change. */
+function Summary({ lines }: { lines: readonly { key: string; text: string }[] }) {
+  return (
+    <ul
+      aria-label={m.draft_title()}
+      className="flex flex-col gap-1 border-b border-border px-5 py-3 text-[13px]"
+    >
+      {lines.map(({ key, text }) => (
+        <li key={key} className="wrap-anywhere">
+          {text}
+        </li>
+      ))}
+    </ul>
   );
 }
 
@@ -161,8 +214,7 @@ function DraftBar({
   applying: boolean;
 }) {
   return (
-    // On a phone fixed at the bottom: the changed cell may be far down the list.
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-info-border bg-info px-5 py-3 text-info-foreground max-sm:fixed max-sm:inset-x-0 max-sm:bottom-0 max-sm:z-30 max-sm:border-t max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))] max-sm:shadow-[0_-4px_12px_rgb(0_0_0/0.12)]">
+    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-info-border bg-info px-5 py-3 text-info-foreground max-sm:pb-[max(0.75rem,env(safe-area-inset-bottom))]">
       <div className="flex items-center gap-2.5">
         <span className="size-2 rounded-full bg-info-accent" />
         <span>

@@ -198,14 +198,21 @@ pub fn view(config: &Config, live: &Live, conflicts: &BTreeMap<String, Vec<Confl
     }
 }
 
-/// Changed files per device and folder: (device ID, folder ID, count). `modified_by` is the
-/// start of a Syncthing device ID (its short ID); changes from unknown devices are dropped.
+/// How many files a device changed and deleted in a folder.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Counted {
+    pub changed: usize,
+    pub deleted: usize,
+}
+
+/// Changed and deleted files per device and folder: (device ID, folder ID, counts). `modified_by`
+/// is the start of a Syncthing device ID (its short ID); changes from unknown devices are dropped.
 pub fn summarize_changes(
     config: &Config,
     changes: &[RemoteChange],
-) -> Vec<(String, String, usize)> {
+) -> Vec<(String, String, Counted)> {
     let folders = folder_ids(config);
-    let mut counts: BTreeMap<(String, String), usize> = BTreeMap::new();
+    let mut counts: BTreeMap<(String, String), Counted> = BTreeMap::new();
     for change in changes {
         let Some(folder) = folders.get(change.folder.as_str()) else {
             continue;
@@ -213,9 +220,14 @@ pub fn summarize_changes(
         let Some(device) = device_by_short_id(config, &change.modified_by) else {
             continue;
         };
-        *counts
+        let count = counts
             .entry((device.id.clone(), folder.to_string()))
-            .or_default() += 1;
+            .or_default();
+        if change.deleted {
+            count.deleted += 1;
+        } else {
+            count.changed += 1;
+        }
     }
     counts
         .into_iter()
@@ -328,25 +340,28 @@ mod tests {
 
     #[test]
     fn changes_are_counted_per_device_and_folder() {
-        let change = |by: &str, folder: &str| RemoteChange {
+        let of = |by: &str, folder: &str, deleted: bool| RemoteChange {
             folder: folder.into(),
             modified_by: by.into(),
             path: "x".into(),
-            deleted: false,
+            deleted,
         };
+        let change = |by, folder| of(by, folder, false);
         let changes = [
             change("AAAAAAA", "st-docs"),
             change("AAAAAAA", "st-docs"),
+            of("AAAAAAA", "st-docs", true),
             change("CCCCCCC", "st-docs"),
             change("ZZZZZZZ", "st-docs"),
             change("AAAAAAA", "unknown"),
             change("", "st-docs"),
         ];
+        let counted = |changed, deleted| Counted { changed, deleted };
         assert_eq!(
             summarize_changes(&config(), &changes),
             [
-                ("laptop".to_string(), "docs".to_string(), 2),
-                ("pc".to_string(), "docs".to_string(), 1)
+                ("laptop".to_string(), "docs".to_string(), counted(2, 1)),
+                ("pc".to_string(), "docs".to_string(), counted(1, 0))
             ]
         );
     }

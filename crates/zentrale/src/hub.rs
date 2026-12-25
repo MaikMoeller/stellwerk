@@ -9,12 +9,16 @@ use stellwerk_protocol::status::RemoteChange;
 use tokio::sync::{mpsc, watch};
 
 use crate::app::App;
-use crate::live::summarize_changes;
+use crate::live::{Counted, summarize_changes};
+use crate::webhook::{self, Event};
 use crate::{desired, phones, store};
 
 /// Changes arriving at the hub are collected this long before one activity entry per device
 /// and folder is written ("laptop changed 18 files in Projekte").
 pub const ACTIVITY_WINDOW: Duration = Duration::from_secs(30);
+
+/// From this many files deleted within one window on, someone is told.
+const MASS_DELETION: usize = 100;
 
 /// The first retry after a failed hub reconcile; each further one waits twice as long.
 const FIRST_RETRY: Duration = Duration::from_secs(1);
@@ -133,24 +137,48 @@ async fn record_activity(
         };
         let at = store::now();
         for (device, folder, count) in summarize_changes(&config, &batch) {
-            let _ = app
-                .store()
-                .add_event(
-                    at,
-                    Some(&device),
-                    Some(&folder),
-                    "changes",
-                    &count.to_string(),
-                )
-                .await;
+            record_counted(&app, at, &device, &folder, count).await;
         }
         app.tick();
     }
 }
 
+/// Changes and deletions as an entry each; many deletions also go to the webhook.
+async fn record_counted(app: &App, at: i64, device: &str, folder: &str, count: Counted) {
+    for (kind, files) in [("changes", count.changed), ("deletions", count.deleted)] {
+        if files > 0 {
+            let _ = app
+                .store()
+                .add_event(at, Some(device), Some(folder), kind, &files.to_string())
+                .await;
+        }
+    }
+    if is_mass_deletion(count) {
+        let files = count.deleted.to_string();
+        webhook::notify(app, Event::Deleted, Some(device), Some(folder), &files).await;
+    }
+}
+
+/// Many files gone at once, perhaps by mistake. A renamed directory counts as as many deleted as
+/// new files and is none, nor is one with a few files deleted besides.
+fn is_mass_deletion(count: Counted) -> bool {
+    count.deleted >= MASS_DELETION
+        && (count.deleted >= count.changed + MASS_DELETION || count.deleted > 2 * count.changed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn many_deleted_files_stand_out_but_not_a_renamed_directory() {
+        let count = |changed, deleted| Counted { changed, deleted };
+        assert!(is_mass_deletion(count(3, 100)));
+        assert!(!is_mass_deletion(count(0, 99)));
+        assert!(!is_mass_deletion(count(500, 500)), "a renamed directory");
+        assert!(!is_mass_deletion(count(500, 501)), "and one file deleted");
+        assert!(is_mass_deletion(count(500, 600)), "and many files deleted");
+    }
 
     #[test]
     fn failures_are_retried_with_a_growing_delay_until_one_succeeds() {

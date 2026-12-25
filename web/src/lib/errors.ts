@@ -11,6 +11,7 @@ export function errorMessage(error: Error): string {
     if (error.status === 401) return m.error_not_logged_in();
     if (error.status === 403) return m.error_forbidden();
     if (error.status >= 500) return m.error_server({ status: error.status });
+    if (error.message === "there is already a folder with this name") return m.folder_name_taken();
     return error.message;
   }
   // fetch rejects with a TypeError when the server cannot be reached at all.

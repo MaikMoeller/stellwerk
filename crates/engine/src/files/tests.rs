@@ -165,6 +165,38 @@ fn keeping_the_copy_archives_the_original() {
 }
 
 #[test]
+fn keeping_the_newer_looks_at_the_files_as_they_are_now() {
+    let (dir, copy) = folder_with_conflict();
+    let original = dir.path().join("src/config.ts");
+    let other = "src/config.sync-conflict-20261012-103113-HIJKLMN.ts";
+    std::fs::write(dir.path().join(other), "newest").unwrap();
+    let changed_at = |path: &std::path::Path, seconds| {
+        let at = std::time::UNIX_EPOCH + std::time::Duration::from_secs(seconds);
+        let file = std::fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(at).unwrap();
+    };
+    changed_at(&original, 20);
+    changed_at(&dir.path().join(&copy), 10);
+    changed_at(&dir.path().join(other), 30);
+    let newer = |copy: &str| resolve(dir.path(), copy, Keep::Newer, "x", 0, &utc);
+
+    newer(other).unwrap();
+    assert_eq!(std::fs::read_to_string(&original).unwrap(), "newest");
+    // Compared with the copy that took the name before, not with what was there first.
+    newer(&copy).unwrap();
+    assert_eq!(std::fs::read_to_string(&original).unwrap(), "newest");
+}
+
+#[test]
+fn the_newer_is_the_copy_when_the_original_is_gone() {
+    let (dir, copy) = folder_with_conflict();
+    let original = dir.path().join("src/config.ts");
+    std::fs::remove_file(&original).unwrap();
+    resolve(dir.path(), &copy, Keep::Newer, "x", 0, &utc).unwrap();
+    assert_eq!(std::fs::read_to_string(&original).unwrap(), "theirs");
+}
+
+#[test]
 fn keeping_both_names_the_copy_after_its_device() {
     let (dir, copy) = folder_with_conflict();
     let changed = resolve(dir.path(), &copy, Keep::Both, "büro pc", 0, &utc).unwrap();
@@ -261,4 +293,31 @@ fn resolving_does_not_lead_through_a_linked_directory() {
         no_linked_dirs(root.path(), Path::new("new/dir/y.txt")),
         "not there yet"
     );
+}
+
+#[test]
+fn the_newer_does_not_replace_a_directory_of_that_name() {
+    let (dir, copy) = folder_with_conflict();
+    let original = dir.path().join("src/config.ts");
+    std::fs::remove_file(&original).unwrap();
+    std::fs::create_dir(&original).unwrap();
+    std::fs::write(original.join("inside.txt"), "new").unwrap();
+    assert!(resolve(dir.path(), &copy, Keep::Newer, "x", 0, &utc).is_err());
+    assert!(original.join("inside.txt").exists());
+    assert!(dir.path().join(&copy).exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_link_that_points_nowhere_is_not_lost() {
+    let (dir, copy) = folder_with_conflict();
+    let original = dir.path().join("src/config.ts");
+    std::fs::remove_file(&original).unwrap();
+    std::os::unix::fs::symlink("not-here", &original).unwrap();
+    assert!(resolve(dir.path(), &copy, Keep::Newer, "x", 0, &utc).is_err());
+    assert!(std::fs::read_link(&original).is_ok());
+
+    resolve(dir.path(), &copy, Keep::Copy, "x", 0, &utc).unwrap();
+    let archived = dir.path().join(".stversions/src/config~19700101-000000.ts");
+    assert!(std::fs::read_link(archived).is_ok());
 }

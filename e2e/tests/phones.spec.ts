@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { pickMode } from "./pick-mode";
 
 // Android-Handys ohne Agent (Syncthing-Fork): koppeln über den QR-Code des Servers, Einladungen
 // und Status aus Sicht des Hubs. Die Demo hat pixel-9 und ein klopfendes Galaxy S25.
@@ -54,7 +55,6 @@ test("a typed device ID is checked before the phone is added", async ({ page }) 
 
 test("an open invitation shows on the folder and needs someone", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: /^Braucht dich/ }).click();
   const attention = page.getByRole("region", { name: "Braucht dich" });
   await expect(
     attention.getByText("Galaxy S25 wartet auf Freigabe", { exact: false }),
@@ -88,7 +88,7 @@ test("an open invitation shows on the folder and needs someone", async ({ page }
 
 test("a phone gets a folder in the matrix without being asked for a path", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: /^Music auf pixel-9: Aus/ }).click();
+  await pickMode(page, "Music auf pixel-9: Aus", "Beides");
   await expect(page.getByText("Wo soll es auf dem Gerät liegen?")).toBeHidden();
   await page.getByRole("button", { name: "Anwenden" }).click();
   await expect(

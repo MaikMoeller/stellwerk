@@ -75,8 +75,16 @@ impl From<Versioning> for VersioningConfig {
     }
 }
 
+/// So lange sammelt Syncthing Änderungen, bevor es sie einliest; sein Standard sind 10 s, und eine
+/// einzelne Datei kam damit erst nach gut 10 s auf dem anderen Gerät an.
+pub const WATCHER_DELAY_S: f64 = 2.0;
+/// Eine Datei, die sich ständig ändert, und Löschungen neben Änderungen liest Syncthing spätestens
+/// nach dieser Zeit ein. Ohne Angabe wäre es das Sechsfache der kurzen Wartezeit
+/// (lib/watchaggregator/aggregator.go, `notifyTimeout`); 60 s gelten bei seinem Standard.
+pub const WATCHER_TIMEOUT_S: f64 = 60.0;
+
 /// `folders[]` in the configuration.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct FolderConfig {
     pub id: String,
     #[serde(default)]
@@ -88,10 +96,14 @@ pub struct FolderConfig {
     pub devices: Vec<FolderDevice>,
     #[serde(default)]
     pub versioning: VersioningConfig,
+    #[serde(rename = "fsWatcherDelayS", default)]
+    pub watcher_delay_s: f64,
+    #[serde(rename = "fsWatcherTimeoutS", default)]
+    pub watcher_timeout_s: f64,
 }
 
 /// The managed part of `GET /rest/config`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Config {
     #[serde(default)]
     pub devices: Vec<DeviceConfig>,
@@ -100,7 +112,7 @@ pub struct Config {
 }
 
 /// What a running Syncthing has: its own device ID and its configuration.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Actual {
     pub my_id: String,
     pub config: Config,

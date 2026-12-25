@@ -40,7 +40,6 @@ for (const colorScheme of ["light", "dark"] as const) {
   }) => {
     await page.emulateMedia({ colorScheme });
     await page.goto("/");
-    await page.getByRole("button", { name: /^Braucht dich/ }).click();
     await expect(page.getByRole("link", { name: "Lösen" })).toBeVisible();
     expect(await violations(page)).toEqual([]);
   });

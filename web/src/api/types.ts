@@ -69,6 +69,8 @@ export const overviewSchema = z.object({
     address: z.string(),
     /** Free space where the hub keeps the folders; null where the Zentrale cannot read it. */
     freeBytes: z.number().nullable(),
+    /** Whether that is so little that someone should act. */
+    lowSpace: z.boolean().optional(),
   }),
   devices: z.array(deviceSchema),
   folders: z.array(folderSchema),
@@ -110,6 +112,8 @@ export const eventSchema = z.object({
   folderId: z.string().nullable(),
   kind: z.string(),
   text: z.string(),
+  /** The API token that changed the configuration; none in the browser and for other events. */
+  token: z.string().nullish(),
 });
 export type ActivityEvent = z.infer<typeof eventSchema>;
 
@@ -306,7 +310,8 @@ export type ApiToken = z.infer<typeof apiTokenSchema>;
 export const createdTokenSchema = apiTokenSchema.extend({ secret: z.string() });
 export type CreatedToken = z.infer<typeof createdTokenSchema>;
 
-export type Keep = "original" | "copy" | "both";
+/** What stays of a conflict; which is „newer“ the server decides from the files. */
+export type Keep = "original" | "copy" | "newer" | "both";
 
 /** One cell of the matrix as the API takes it; `mode: null` is "off". */
 export type ShareChange = {

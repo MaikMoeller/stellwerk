@@ -3,7 +3,6 @@ import { expect, test } from "@playwright/test";
 test("a conflict is shown side by side and resolved", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("row", { name: /Projects/ }).getByText("1 Konflikt")).toBeVisible();
-  await page.getByRole("button", { name: /^Braucht dich/ }).click();
   await expect(
     page.getByText("Projects: haul/src/config.ts wurde auf zwei Geräten gleichzeitig geändert."),
   ).toBeVisible();

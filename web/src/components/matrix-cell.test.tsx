@@ -35,7 +35,7 @@ const show = (d: Device) =>
             folder={folder}
             device={d}
             draft={new Map()}
-            onCycle={() => {}}
+            onSet={() => {}}
           />
         </tr>
       </tbody>

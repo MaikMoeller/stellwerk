@@ -343,3 +343,26 @@ fn calls_name_their_folder_for_error_reports() {
     assert_eq!(ApiCall::DeleteFolder("old".into()).folder(), Some("old"));
     assert_eq!(ApiCall::DeleteDevice(HUB.into()).folder(), None);
 }
+
+/// Von einer Version vor der kürzeren Wartezeit: Syncthing hat noch seine Standardwerte
+/// (lib/config/folderconfiguration.go, `FSWatcherDelayS` 10, `FSWatcherTimeoutS` 0).
+#[test]
+fn a_folder_that_waits_ten_seconds_for_changes_gets_the_short_wait_once() {
+    let state = desired(
+        &[HUB],
+        vec![folder("fotos", FolderMode::SendReceive, &[HUB])],
+    );
+    let mut actual = simulate(fresh(), &plan(&fresh(), &state).unwrap());
+    actual.config.folders[0].watcher_delay_s = 10.0;
+    actual.config.folders[0].watcher_timeout_s = 0.0;
+
+    let (first, second) = apply_twice(actual, &state);
+
+    let [ApiCall::PutFolder(folder)] = &first[..] else {
+        panic!("expected one folder put, got {first:?}");
+    };
+    let put = serde_json::to_value(folder).unwrap();
+    assert_eq!(put["fsWatcherDelayS"], 2.0);
+    assert_eq!(put["fsWatcherTimeoutS"], 60.0);
+    assert_eq!(second, []);
+}

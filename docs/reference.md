@@ -22,7 +22,7 @@ stellwerk fetch-syncthing <DIR>           download the pinned Syncthing to DIR a
 | `--lan-pairing` (`STELLWERK_LAN_PAIRING`) | `true` | announce the server via mDNS and let devices without a code wait for approval; `false` turns both off |
 | `--syncthing` (`STELLWERK_SYNCTHING`) | download the pinned release | use this Syncthing binary instead (the image sets `/opt/syncthing/syncthing`) |
 | `--ca-cert` (`STELLWERK_CA_CERT`) | – | the certificate (PEM) of a private CA behind the server's HTTPS; served at `/ca.crt`, its fingerprint goes into the pairing command ([private CA](installation.md#behind-a-private-ca)) |
-| `--webhook-url` (`STELLWERK_WEBHOOK_URL`) | – | send a notice to this `http`/`https` address on a new conflict, an error applying the configuration on a device and a device away too long ([Webhook](#webhook)) |
+| `--webhook-url` (`STELLWERK_WEBHOOK_URL`) | – | send a notice to this `http`/`https` address on a new conflict, an error applying the configuration on a device, a device away too long, many files deleted at once and a server running out of space ([Webhook](#webhook)) |
 | `--webhook-away-hours` (`STELLWERK_WEBHOOK_AWAY_HOURS`) | `72` | how long a device may be offline before the webhook reports it |
 | `--version`, `--help` | | |
 
@@ -50,14 +50,16 @@ ntfy, Gotify, Matrix or a script that writes a mail can tell you without opening
 | `event` | When | `text` |
 |---|---|---|
 | `conflict` | a new conflict on the hub, once per conflict copy, also across restarts | the path of the original in the folder |
-| `error` | a device could not apply part of the configuration; an error that stays is sent once, and again only after it was gone. At most 20 per device one by one, then one notice with the number of the others | the device's error |
+| `error` | a device could not apply part of the configuration; an error that stays is sent once, and again only after it was gone. At most 20 per device one by one, then one notice with the number of the others. `folder` is set when the error is about one | what Syncthing or the system said |
 | `away` | a device has been offline for `--webhook-away-hours`; once per absence, and again after the server restarts, five minutes after the start at the earliest | empty; `lastSeen` is when it was last connected |
+| `deleted` | a device deleted at least 100 files in a folder within 30 seconds, and either 100 more than it changed or over twice as many (so a renamed directory is none); the server still has them as versions, unless versions are off for the folder, which `message` says | how many |
+| `space` | the server's disk is nearly full: less than a tenth free, on a large disk less than 20 GB; once until there is enough again, and again after the server restarts | how much is left |
 
 `at` and `lastSeen` are Unix seconds; `device` and `folder` are names, or `null` where none
 applies; `message` is one English sentence to show as it is. The body holds names, never file
 contents. Each notice is sent once, in the background, with a 10 s timeout: a receiver that is
 down or slow holds nothing up, and the failure goes to the log (without the address, which may
-carry a token). What was reported once is remembered in the database, so a restart repeats neither a conflict nor an error; only a device that is still away is reported again.
+carry a token). What was reported once is remembered in the database, so a restart repeats neither a conflict nor an error; only a device that is still away and a disk that is still nearly full are reported again.
 
 ### Server data directory { #datenverzeichnis-der-zentrale }
 
@@ -199,12 +201,15 @@ server cannot be reached.
 | agent update | 170 s per file |
 | hub resync | after an error 1 s, doubling up to 60 s, until it works or the revision changes |
 | live status from a device | on change, at most about once a second |
-| activity “changed N files” | counted per device and folder over 30 seconds |
-| conflict scan on the hub | every 30 seconds and after resolving a conflict |
+| activity “changed N files”, “deleted N files” | counted per device and folder over 30 seconds |
+| reading in changed files | after 2 seconds; a file that keeps changing, and deletions while other files change, after 60 seconds at the latest |
+| conflict scan on the hub | 30 seconds after the last one, after a long scan 20 times as long as it took, at most 10 minutes; at once after resolving a conflict |
 | last seen | noted every minute for every device that is online |
 | webhook | a device away is checked every minute, first 5 minutes after the start; each notice gets 10 s |
 | conflict and version diff | UTF-8 text files up to 256 KB and 2,000 lines |
 | versions on the hub | staggered, 365 days for a new folder; per folder off, 30 or 90 days, 1 or 3 years ([Settings](user-guide.md#settings-rename-ignore-patterns-remove)) |
+| folder name | at most 100 characters, each name once, ignoring case |
+| free space on the server | checked every minute; low below a tenth of the disk, at most 20 GB |
 | default path of a new share | `~/Stellwerk/<folder name>`; characters and names Windows refuses are replaced |
 | search on a device | 8 levels deep, 50 hits, 10 s on the device; the server waits 15 s |
 | folder picker response | the server waits 5 s |

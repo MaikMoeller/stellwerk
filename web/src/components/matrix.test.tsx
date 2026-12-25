@@ -1,5 +1,5 @@
 import { onlineManager, QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
@@ -76,9 +76,10 @@ function show(folder?: string) {
 
 const click = (name: string) => userEvent.click(screen.getByRole("button", { name }));
 const saveButton = () => screen.getByRole<HTMLButtonElement>("button", { name: "Speichern" });
-/** Clicks a cell once per mode it shows on the way. */
-async function clickThrough(cellLabel: string, modes: string[]) {
-  for (const mode of modes) await userEvent.click(await cell(new RegExp(`^${cellLabel}: ${mode}`)));
+/** Opens the menu of the cell `cellLabel`, which shows `from`, and picks `to`. */
+async function pick(cellLabel: string, from: string, to: string) {
+  await userEvent.click(await cell(new RegExp(`^${cellLabel}: ${from}`)));
+  await userEvent.click(await screen.findByRole("menuitemradio", { name: to }));
 }
 
 const cell = (name: RegExp) => screen.findByRole("button", { name });
@@ -91,9 +92,9 @@ beforeEach(() => {
 it("keeps what was changed in the matrix while the draft was being applied", async () => {
   const { demo, applyShares, answer } = slowApi();
   show();
-  await userEvent.click(await cell(/^Photos auf laptop: Aus/));
+  await pick("Photos auf laptop", "Aus", "Beides");
   await userEvent.click(screen.getByRole("button", { name: "Anwenden" }));
-  await userEvent.click(await cell(/^Music auf office-pc: Aus/));
+  await pick("Music auf office-pc", "Aus", "Beides");
   await answer();
 
   await screen.findByText("1 ungespeicherte Änderung.");
@@ -108,11 +109,9 @@ it("keeps what was changed in the matrix while the draft was being applied", asy
 it("keeps a cell set back while its change was being applied", async () => {
   const { answer } = slowApi();
   show();
-  await userEvent.click(await cell(/^Photos auf laptop: Aus/));
+  await pick("Photos auf laptop", "Aus", "Beides");
   await userEvent.click(screen.getByRole("button", { name: "Anwenden" }));
-  for (const mode of ["Beides", "Sende", "Empf"]) {
-    await userEvent.click(await cell(new RegExp(`^Photos auf laptop: ${mode}`)));
-  }
+  await pick("Photos auf laptop", "Beides", "Aus");
   await answer();
   await screen.findByText("1 ungespeicherte Änderung.");
   await cell(/^Photos auf laptop: Aus/);
@@ -139,10 +138,11 @@ it.each([false, true])(
   async (fails) => {
     const { demo, answer } = slowApi({ fails });
     const { reload } = show();
-    await userEvent.click(await cell(/^Photos auf laptop: Aus/));
+    await pick("Photos auf laptop", "Aus", "Beides");
     await click("Anwenden");
-    await clickThrough("Music auf office-pc", ["Aus", "Beides", "Sende", "Empf"]);
-    await clickThrough("Photos auf laptop", ["Beides", "Sende", "Empf"]);
+    await pick("Music auf office-pc", "Aus", "Beides");
+    await pick("Music auf office-pc", "Beides", "Aus");
+    await pick("Photos auf laptop", "Beides", "Aus");
     await answer();
     // Set back while it was sent: an edit if that was saved, none if not.
     const left = fails ? null : "1 ungespeicherte Änderung.";
@@ -165,7 +165,7 @@ it.each([false, true])(
 it("fixes the path of a share under way", async () => {
   const { applyShares, answer } = slowApi();
   show();
-  await userEvent.click(await cell(/^Photos auf laptop: Aus/));
+  await pick("Photos auf laptop", "Aus", "Beides");
   const field = screen.getByRole<HTMLInputElement>("textbox", { name: /Photos.*laptop/ });
   await userEvent.type(field, "~/Bilder");
   await click("Anwenden");
@@ -178,12 +178,12 @@ it("fixes the path of a share under way", async () => {
 it("keeps a cell set back after leaving the page while its change was applied", async () => {
   const { answer } = slowApi();
   show();
-  await userEvent.click(await cell(/^Photos auf laptop: Aus/));
+  await pick("Photos auf laptop", "Aus", "Beides");
   await click("Anwenden");
   await click("Seite wechseln");
   await click("Seite wechseln");
   expect(screen.getByRole<HTMLButtonElement>("button", { name: "Anwenden" }).disabled).toBe(true);
-  await clickThrough("Photos auf laptop", ["Beides", "Sende", "Empf"]);
+  await pick("Photos auf laptop", "Beides", "Aus");
   await answer();
   await screen.findByText("1 ungespeicherte Änderung.");
   await cell(/^Photos auf laptop: Aus/);
@@ -192,10 +192,10 @@ it("keeps a cell set back after leaving the page while its change was applied", 
 it("sends only what was there at the click, also once the browser is online again", async () => {
   const { applyShares, answer } = slowApi();
   show();
-  await userEvent.click(await cell(/^Photos auf laptop: Aus/));
+  await pick("Photos auf laptop", "Aus", "Beides");
   onlineManager.setOnline(false);
   await click("Anwenden");
-  await userEvent.click(await cell(/^Music auf office-pc: Aus/));
+  await pick("Music auf office-pc", "Aus", "Beides");
   await act(async () => onlineManager.setOnline(true));
   await waitFor(() => expect(applyShares).toHaveBeenCalled());
   await answer();
@@ -276,10 +276,27 @@ it("follows a path changed elsewhere after its own was set back and saving faile
   await waitFor(async () => expect((await pathOnLaptop()).value).toBe("/elsewhere"));
 });
 
+/** Unfolds the devices without the folder on a phone, where laptop has no Photos yet. */
+const openOthers = async () => {
+  const photos = await screen.findByRole("listitem", { name: "Photos" });
+  await userEvent.click(within(photos).getByRole("button", { name: /ohne diesen Ordner/ }));
+};
+
+it("folds the devices without a folder on a phone", async () => {
+  slowApi();
+  onScreen("phone");
+  show();
+  await screen.findByRole("combobox", { name: /Photos.*macbook/ });
+  expect(screen.queryByRole("combobox", { name: /Photos.*laptop/ })).toBeNull();
+  await openOthers();
+  expect(screen.getByRole("combobox", { name: /Photos.*laptop/ })).toBeTruthy();
+});
+
 it("keeps a mode picked back on a phone while its change was being applied", async () => {
   const { answer } = slowApi();
   onScreen("phone");
   show();
+  await openOthers();
   const pick = async (mode: RegExp) => {
     await userEvent.click(await screen.findByRole("combobox", { name: /Photos.*laptop/ }));
     await userEvent.click(await screen.findByRole("option", { name: mode }));
@@ -296,6 +313,7 @@ it("draws only what fits the screen, and changes with it", async () => {
   slowApi();
   const turn = onScreen("phone");
   show();
+  await openOthers();
   await screen.findByRole("combobox", { name: /Photos.*laptop/ });
   expect(screen.queryByRole("table")).toBeNull();
   turn("tablet");

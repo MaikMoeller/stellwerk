@@ -105,7 +105,8 @@ function FolderPage() {
                   : undefined
               }
               className={cn(
-                "h-11 shrink-0 cursor-pointer border-b-2 px-2.5 text-sm whitespace-nowrap sm:px-3",
+                // The ring inside: the scrolling list would cut it off at the top.
+                "h-11 shrink-0 cursor-pointer focus-visible:-outline-offset-2 border-b-2 px-2.5 text-sm whitespace-nowrap sm:px-3",
                 tab === t
                   ? "border-primary font-medium"
                   : "border-transparent text-muted-foreground",

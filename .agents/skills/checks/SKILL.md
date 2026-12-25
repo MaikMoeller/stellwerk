@@ -21,6 +21,7 @@ cargo test                   # lädt das festgelegte Syncthing einmal nach .sync
 bun run --filter web check   # Biome, tsc --noEmit, Vitest, vite build
 bun checks                   # Dateigröße, Texte der Oberfläche, keine Ringe zwischen Modulen, kein `let` (checks.json, firsttris/workflows)
 bun run e2e                  # Playwright (bun --bun playwright test) auf dem Demo-Build, tests/server auf dem normalen
+bun run --filter e2e test:real  # Browser gegen den echten Server, nach Web-Build und cargo build; wenn API, Anmeldung oder eingebettete Dateien geändert sind
 zensical build --strict      # wenn docs/ oder mkdocs.yml geändert sind
 cargo deny check advisories licenses sources   # RustSec, Lizenzen, Quellen (deny.toml); wenn Cargo.lock, Cargo.toml oder deny.toml geändert sind
 bun audit                    # Meldungen zu den Paketen in bun.lock

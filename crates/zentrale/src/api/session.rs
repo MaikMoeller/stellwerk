@@ -110,10 +110,10 @@ fn session_cookie(headers: &HeaderMap, value: &str, max_age: i64) -> String {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
-    logged_in: bool,
-    password_set: bool,
+    pub(super) logged_in: bool,
+    pub(super) password_set: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    csrf_token: Option<String>,
+    pub(super) csrf_token: Option<String>,
 }
 
 pub async fn info(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<SessionInfo>> {

@@ -29,3 +29,21 @@ it("creates one camera folder although sharing it failed at first", async () => 
   await vi.waitFor(() => expect(holder.api.applyShares).toHaveBeenCalledTimes(2));
   expect(holder.api.createFolder).toHaveBeenCalledTimes(1);
 });
+
+it("gives the camera folder a number when an earlier phone left one of that name", async () => {
+  const demo = demoApi();
+  Object.assign(holder.api, demo, { createFolder: vi.fn(demo.createFolder) });
+  const phone = (await demo.overview()).devices.find((d) => !d.managed);
+  if (!phone) throw new Error("the demo has no phone");
+  await demo.createFolder(`Kamera ${phone.name}`);
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <PhoneSetup device={phone} onDone={() => undefined} />
+    </QueryClientProvider>,
+  );
+  await screen.findByText(new RegExp(`Kamera ${phone.name} 2`));
+  await userEvent.click(screen.getByRole("button", { name: /einrichten/i }));
+  await vi.waitFor(() =>
+    expect(holder.api.createFolder).toHaveBeenCalledWith(`Kamera ${phone.name} 2`),
+  );
+});

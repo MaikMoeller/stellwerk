@@ -87,19 +87,6 @@ pub fn remove(folders_dir: &Path, name: &str) -> Result<()> {
     removed.map_err(|err| FilesError::Failed(format!("{}: {err}", path.display())))
 }
 
-/// Freier Platz für das Verzeichnis in Bytes, so viel ein Benutzer ohne Root schreiben darf.
-#[cfg(unix)]
-pub fn free_bytes(path: &Path) -> Option<u64> {
-    let stats = rustix::fs::statvfs(path).ok()?;
-    Some(stats.f_bavail.saturating_mul(stats.f_frsize))
-}
-
-/// Ohne `unsafe` gibt es unter Windows keinen Weg dahin; die Zentrale läuft dort nicht.
-#[cfg(not(unix))]
-pub fn free_bytes(_path: &Path) -> Option<u64> {
-    None
-}
-
 /// Die Ordner, die noch in Gebrauch sind: in der Datenbank oder in der Konfiguration des Hubs.
 async fn in_use(app: &App) -> Result<BTreeSet<String>> {
     let config = app.store().config().await?;
@@ -225,11 +212,5 @@ mod tests {
             remove(&folders, "gone"),
             Err(FilesError::NotFound(_))
         ));
-    }
-
-    #[test]
-    fn free_space_is_known_on_unix() {
-        let tmp = tempfile::tempdir().unwrap();
-        assert!(free_bytes(tmp.path()).is_some_and(|bytes| bytes > 0));
     }
 }

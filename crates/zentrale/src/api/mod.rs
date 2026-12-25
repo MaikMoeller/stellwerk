@@ -3,6 +3,8 @@
 //! ([`access`]).
 
 pub mod access;
+#[cfg(test)]
+mod contract_tests;
 mod devices;
 pub(crate) use devices::needs_agent;
 mod error;

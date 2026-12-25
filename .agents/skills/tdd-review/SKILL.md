@@ -9,7 +9,7 @@ Ein unabhängiger Reviewer prüft einen Pull Request und meldet **nur Fehler, di
 
 ## 0. Wer reviewt?
 
-Zeigt `git diff --name-only origin/main...<branch>` nur Markdown (und die Konfiguration der Doku), gilt Skill `doku-pruefen` statt dieses Skills. Ändert der PR Code und Markdown, prüft dieser Skill nur den Code; für die Markdown-Dateien zugleich einen frischen Agenten oder Subagenten mit `doku-pruefen`, PR-Nummer und Branch starten. Berührt der Code Eingänge von außen, Rechte, Geheimnisse, neue Abhängigkeiten, Workflows oder Pfade aus `sicherheit` in .github/werkbank.json, startet ebenso parallel ein frischer Agent mit `sicherheit-pruefen` (dort Schritt 0). Gemergt wird erst, wenn alle fertig sind (Schritt 6).
+Zeigt `git diff --name-only origin/main...<branch>` nur Markdown (und die Konfiguration der Doku), gilt Skill `doku-pruefen` statt dieses Skills. Ändert der PR Code und Markdown, prüft dieser Skill nur den Code; für die Markdown-Dateien gilt zusätzlich `doku-pruefen`, bei sicherheitsrelevantem Code `sicherheit-pruefen` (Schritt 0 dort). Ein unabhängiger Prüfer darf mehrere übernehmen; schneller sind frische Agenten nebeneinander, je mit PR-Nummer und Branch. Gemergt wird erst, wenn alle fertig sind (Schritt 6).
 
 Wer mit Schreibrecht einen fremden PR reviewt, weist ihn sich vorher zu (`gh pr edit <nr> --add-assignee @me`); ist er schon jemand anderem als dem Autor und sich selbst zugewiesen, erst fragen (docs/mitwirken.md des Projekts, „Wer prüft gerade“).
 
@@ -40,10 +40,10 @@ Unabhängig ist, wer den Code nicht selbst geschrieben hat. Gemeint ist der Agen
   - Beleg im Finding („ungetestet“) ist die rote Ausgabe mit der Probeänderung. Danach die Probeänderung zurücksetzen.
 - Bleibt der Test zu einem vermuteten Fehler grün, wird bei der Gegenprobe schon ein vorhandener Test rot oder lässt sich der Verdacht nicht testen, wird er verworfen (höchstens als Notiz unter „Nicht belegt“).
 
-## 3. Findings in den PR posten
+## 3. Findings melden
 
-- Ein Kommentar im PR: je Finding Titel, Datei/Zeile, Testname, Ausgabe des roten Tests, kurze Erklärung; dazu die verworfenen Verdachte in je einem Satz.
-- Keine Findings: das kurz im PR vermerken und weiter mit Schritt 5.
+- Im Prüfkommentar (Vorlage in Skill `beitrag`, Schritt 6; als Subagent nur zurückgeben): je Finding Titel, Datei/Zeile, Testname, Ausgabe des roten Tests, kurze Erklärung; dazu die verworfenen Verdachte in je einem Satz.
+- Keine Findings: das dort vermerken und weiter mit Schritt 5.
 - Sprache Deutsch.
 
 ## 4. Fixen (Red → Green)
@@ -58,14 +58,14 @@ Unabhängig ist, wer den Code nicht selbst geschrieben hat. Gemeint ist der Agen
   - End-to-End-Tests nur, wenn die Oberfläche betroffen ist, und nur die passenden Spec-Dateien oder Tests;
   - Doku-Build nur, wenn `docs/` geändert ist;
   - breiter nur, wenn die Änderung viele Stellen trifft (Schema und Migrationen, viel genutzte gemeinsame Funktionen, globale Styles, Testkonfiguration, Abhängigkeiten): dann die Aufrufer mitprüfen.
-- Im Abschlusskommentar nennen, was lokal lief und was übersprungen wurde. Einen übersprungenen Test nie als bestanden melden.
+- Beim Abschluss nennen, was lokal lief und was übersprungen wurde. Einen übersprungenen Test nie als bestanden melden.
 - Alle Fixes der Runde mit einem Push auf den PR-Branch, nicht je Finding.
 
 ## 5. Grün prüfen
 
 - Die CI prüft die volle Suite; ohne grüne CI ist das Review nicht fertig. Auf Entwürfen läuft sie nicht: Dann ist der PR vor dem Merge auf „Ready for review“ zu setzen, nur auf Freigabe der Person.
 - Die CI-Checks des PR abwarten. Bei roten Checks nach docs/mitwirken.md des Projekts, „Review“: Log des Jobs einmal lesen (`gh run view <id> --log-failed` oder in der Web-Oberfläche), nur die fehlgeschlagenen Tests lokal wiederholen, beheben, einmal pushen. Keinen Test überspringen, keinen leeren Commit und keinen Neustart, um grün zu bekommen.
-- Abschlusskommentar im PR: welche Findings behoben sind, welche Tests neu sind, Stand der Checks, und ein Satz, falls `sicherheit-pruefen` mangels sicherheitsrelevanter Änderungen entfiel. Dazu ein Satz: Geprüft ist, ob der Code tut, was er soll; ob Ansatz und Datenmodell gewollt sind und dem Beschluss im Issue folgen, prüft `beitrag-pruefen`.
+- Zum Abschluss im Prüfkommentar: welche Findings behoben sind, welche Tests neu sind, Stand der Checks. Dazu ein Satz: Geprüft ist, ob der Code tut, was er soll; ob Ansatz und Datenmodell gewollt sind und dem Beschluss im Issue folgen, prüft `beitrag-pruefen`.
 
 ## Wie viele Runden
 
@@ -79,7 +79,7 @@ Die Regel steht in docs/mitwirken.md des Projekts, „Review“, „Runden“. S
 ## 6. Merge (Maintainer oder Collaborator mit Zustimmung)
 
 - Mergen darf, wer Maintainer des Projekts ist und das ausdrücklich will, oder ein Collaborator mit Zustimmung des Maintainers (docs/mitwirken.md des Projekts, „Wer mergt was“). Wer sonst beiträgt, hört nach Schritt 5 auf. Niemand reviewt oder mergt seinen eigenen Code ohne unabhängiges Review.
-- Vor dem Merge prüfen: alle Findings behoben oder nach „Wie viele Runden“ notiert, bei Markdown im PR auch `doku-pruefen` und bei sicherheitsrelevantem Code `sicherheit-pruefen` abgeschlossen, alle Checks grün auf dem aktuellen Stand (Ausnahme wie unter „Nicht mergen“), kein Konflikt mit `main`, Titel und Beschreibung passen zum Stand (sie werden der Squash-Commit auf `main`).
+- Vor dem Merge prüfen: alle Findings behoben oder nach „Wie viele Runden“ notiert, alle übrigen nötigen Prüfungen abgeschlossen, alle Checks grün auf dem aktuellen Stand (Ausnahme wie unter „Nicht mergen“), kein Konflikt mit `main`, Titel und Beschreibung passen zum Stand (sie werden der Squash-Commit auf `main`).
 - Merge-Methode: immer **Squash** des Pull Requests selbst.
 - **Nicht mergen**, wenn ein zu behebendes Finding offen ist, Checks rot bleiben (außer einem Check, der auf `main` genauso rot ist, nach „Wer mergt was“) oder der Fix eine fachliche Entscheidung braucht – dann zurückmelden und fragen.
 
