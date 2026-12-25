@@ -2672,7 +2672,7 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "stellwerk-agent"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2703,7 +2703,7 @@ dependencies = [
 
 [[package]]
 name = "stellwerk-engine"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "flate2",
  "rand 0.10.4",
@@ -2721,7 +2721,7 @@ dependencies = [
 
 [[package]]
 name = "stellwerk-protocol"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -2731,7 +2731,7 @@ dependencies = [
 
 [[package]]
 name = "stellwerk-zentrale"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "anyhow",
  "argon2",
