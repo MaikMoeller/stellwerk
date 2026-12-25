@@ -1,6 +1,6 @@
 ---
 name: checks
-description: "Prüfungen von Stellwerk ausführen (cargo fmt, clippy, Tests gegen das festgelegte Syncthing, Web-Checks, checks, Playwright, Doku). Vor jedem Push, im Review und wenn Rust, Bun, Syncthing oder ein Werkzeug für die Tests fehlt."
+description: "Prüfungen von Stellwerk ausführen (cargo fmt, clippy, Tests gegen das festgelegte Syncthing, Web-Checks, checks, Playwright, Doku, cargo deny, bun audit). Vor jedem Push, im Review und wenn Rust, Bun, Syncthing oder ein Werkzeug für die Tests fehlt."
 ---
 
 # Prüfungen
@@ -10,7 +10,8 @@ Pull Request nur die Jobs, die er kaputt machen kann (`scripts/ci-changes.sh`); 
 berührt.
 
 Voraussetzung: Rust stable (mindestens 1.94), Bun in der Version aus `packageManager` der `package.json`, für die
-Doku Python mit `pip install -r requirements-docs.txt`.
+Doku Python mit `pip install -r requirements-docs.txt`, für die Prüfung der Crates
+`cargo install --locked cargo-deny`.
 
 ```sh
 bun install --frozen-lockfile
@@ -22,6 +23,8 @@ bun checks                   # Dateigröße, Texte der Oberfläche, keine Ringe 
 bun run e2e                  # Playwright (bun --bun playwright test) auf dem Demo-Build, tests/server auf dem normalen
 bun run --filter e2e test:real  # Browser gegen den echten Server, nach Web-Build und cargo build; wenn API, Anmeldung oder eingebettete Dateien geändert sind
 zensical build --strict      # wenn docs/ oder mkdocs.yml geändert sind
+cargo deny check advisories licenses sources   # RustSec, Lizenzen, Quellen (deny.toml); wenn Cargo.lock, Cargo.toml oder deny.toml geändert sind
+bun audit                    # Meldungen zu den Paketen in bun.lock
 ```
 
 - `cargo test` startet echte Syncthing-Instanzen, nur isoliert und ohne ein laufendes Syncthing anzufassen

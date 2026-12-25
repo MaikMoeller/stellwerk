@@ -27,6 +27,7 @@ too.
 - [Bun](https://bun.com) (the version in `packageManager` of `package.json`): installs the packages
   and runs the scripts, Vite and the Playwright runner
 - for the docs: Python and `pip install -r requirements-docs.txt`
+- for the dependency check: `cargo install --locked cargo-deny`
 
 ## Building { #building }
 
@@ -99,6 +100,8 @@ behind the bar at the top. The login card has the same head (`components/brand.t
 | `bun run e2e` | Playwright against the demo build and, in `tests/server/`, the normal build with a stand-in for the server; runner and Vite on Bun (`bun --bun playwright test`), with axe on every page in light and dark and every page at 375 px without sideways scrolling; `PW_CHROMIUM=/path/to/chrome` outside the Playwright image, `PW_PORT` if 4173 or 4174 is taken (it uses that port and the next) |
 | `bun run --filter e2e test:real` | one run through the browser against the real server: log in, create a folder and a token, log out. Needs `web/dist` (`bun run --filter web build`) and then `cargo build -p stellwerk-zentrale`; it starts that build (a release build in `target/` goes first; `STELLWERK_BIN` picks another binary) in an empty directory on port 4175 (`PW_PORT`) and stops it. The CI runs it against the image, wherever that is built (`STELLWERK_URL`) |
 | `zensical build --strict` | the docs, with broken links as errors |
+| `cargo deny check advisories licenses sources` | the crates against `deny.toml`: open advisories in the [RustSec Advisory Database](https://rustsec.org/), licenses that don't fit [`LICENSE`](https://github.com/Speicherstadt/stellwerk/blob/main/LICENSE) and [`NOTICE`](https://github.com/Speicherstadt/stellwerk/blob/main/NOTICE), Git sources and registries other than crates.io (a copy in the repository, `path`, is not checked against advisories); an exception needs its reason in `deny.toml` |
+| `bun audit` | the packages in `bun.lock` against known advisories |
 
 The API's answers are declared twice, in Rust and in `web/src/api/types.ts`. `contract_tests.rs` in
 `crates/zentrale/src/api/` fills the answers once (all but the plain list of Proton prefixes and the search on a device, which the UI does not use) and compares it with `web/src/api/contract.json`;
@@ -123,7 +126,8 @@ discovery, no relays.
 
 | Workflow | When | Does |
 |---|---|---|
-| `ci.yml` | every push to `main` and every pull request (not for changes only to docs, skills or `.github/werkbank.json`) | Rust: fmt, clippy and tests (`cargo nextest`, each test in its own process, all at once) on Linux, Windows and macOS, then the service smoke test with the agent the tests built; web checks; `bun checks`; E2E in the Playwright image; the Docker image is built, started and used in a browser (`test:real`). A pull request runs only what it can break (`scripts/ci-changes.sh`): a change only in `web/` skips Rust (unless it is `contract.json`), one only in `crates/` skips the UI checks, and the image is built only if `docker/`, a lockfile, a `package.json`, `e2e/real` or `ci.yml` itself changed |
+| `ci.yml` | every push to `main` and every pull request (not for changes only to docs, skills or `.github/werkbank.json`) | Rust: fmt, clippy and tests (`cargo nextest`, each test in its own process, all at once) on Linux, Windows and macOS, then the service smoke test with the agent the tests built; web checks with `bun audit`; `bun checks`; E2E in the Playwright image; the Docker image is built, started and used in a browser (`test:real`). A pull request runs only what it can break (`scripts/ci-changes.sh`): a change only in `web/` skips Rust (unless it is `contract.json`), one only in `crates/` skips the UI checks, and the image is built only if `docker/`, a lockfile, a `package.json`, `e2e/real` or `ci.yml` itself changed |
+| `deny.yml` | pushes to `main` and pull requests that change `Cargo.lock`, a `Cargo.toml`, `deny.toml` or the workflow, every Monday, or by hand | `cargo deny check advisories licenses sources`; the weekly run reports new advisories when nothing in the repository changed |
 | `pr-regeln.yml` | every pull request, drafts too | the pull request rules from the [Werkbank](https://github.com/Speicherstadt/werkbank), configured in `.github/werkbank.json`: title, references to issues, new dependencies, skills, hints about long functions, grown files, code without docs and fix without test ([Contributing](mitwirken.md#automatische-pruefungen)); `pr-regeln-kommentar.yml` posts the result as a comment |
 | `board.yml`, `uebernehmen.yml` | issues and pull requests | move the cards on the board and handle `/übernehmen` and `/freigeben` ([Contributing](mitwirken.md#etwas-uebernehmen)); without a board in `.github/werkbank.json` they do nothing |
 | `agents.yml` | pushes to `main`, from `release.yml` or by hand | the agent for each platform; on Windows also the installer and its test (silent install, restart after a crash, renewed task, failed pairing, uninstall); `SHA256SUMS` and the install scripts. On `main` it keeps the release build cache warm, and a broken release build shows up there |

@@ -1,0 +1,38 @@
+# Prüft die Crates mit cargo-deny nach deny.toml: offene Meldungen der RustSec Advisory Database,
+# Lizenzen, die nicht zu LICENSE und NOTICE passen, und Quellen außer crates.io. Auch wöchentlich, denn
+# eine Meldung erscheint, ohne dass sich Cargo.lock ändert. Die Pakete der Oberfläche prüft `bun audit`
+# im Job web von ci.yml.
+name: Cargo deny
+
+on:
+  push:
+    branches: [main]
+    paths: ["Cargo.lock", "**/Cargo.toml", "deny.toml", ".github/workflows/deny.yml"]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ["Cargo.lock", "**/Cargo.toml", "deny.toml", ".github/workflows/deny.yml"]
+  schedule:
+    - cron: "23 5 * * 1"        # montags früh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Ein neuer Push auf einen Pull Request bricht dessen veralteten Lauf ab
+concurrency:
+  group: deny-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  deny:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      # Ein fertiges Binary, wie cargo-nextest in ci.yml
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny
+      # --locked: geprüft wird genau das eingecheckte Cargo.lock
+      - run: cargo deny --locked check advisories licenses sources

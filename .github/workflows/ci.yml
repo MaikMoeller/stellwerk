@@ -113,6 +113,8 @@ jobs:
       - run: bun run --filter web typecheck
       - run: bun run --filter web test
       - run: bun run --filter web build
+      # Offene Sicherheitsmeldungen zu den Paketen in bun.lock; die Crates prüft deny.yml
+      - run: bun audit
 
   # Die Regeln der Checks aus firsttris/workflows (README, „Checks“) bei jedem Pull Request und Push,
   # für Rust und Oberfläche: Dateien über 400 Zeilen, Texte der Oberfläche, Ringe zwischen Modulen.
