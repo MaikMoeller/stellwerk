@@ -1,6 +1,7 @@
 //! Login for the one admin: session cookie (HttpOnly, SameSite=Strict) plus a CSRF token the
 //! UI sends back in `X-CSRF-Token` on every change.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
@@ -22,7 +23,7 @@ const CSRF_HEADER: &str = "x-csrf-token";
 const SESSION_LIFETIME_SECS: i64 = 30 * 24 * 60 * 60;
 /// The wait after a first failed login; it doubles with every further failure in a row.
 const FAILED_LOGIN_DELAY: Duration = Duration::from_millis(500);
-/// The longest wait, so the admin is not locked out for long by someone guessing.
+/// Die längste Strafzeit eines Fehlversuchs; die Strafzeiten mehrerer laufen nacheinander.
 const MAX_FAILED_LOGIN_DELAY: Duration = Duration::from_secs(8);
 
 /// How long to wait after the `failures`-th failed login in a row.
@@ -128,6 +129,30 @@ pub struct Login {
     password: String,
 }
 
+/// Prüft das Passwort; ein falsches wartet seine Strafzeit ab, bevor die Antwort kommt.
+///
+/// Geprüft wird einzeln. Die Sperre hält die Prüfung selbst: argon2 läuft auch dann zu Ende und
+/// zählt, wenn der Absender die Verbindung vorher trennt (tokio, `spawn_blocking`: „cannot be
+/// aborted“). Die Strafzeit läuft danach unter einer eigenen Sperre: Falsche Anmeldungen warten
+/// nacheinander, parallel geraten kommen ihre Antworten also nicht schneller, und die richtige
+/// wartet nicht hinter ihnen.
+async fn password_accepted(app: &App, password: String, hash: String) -> bool {
+    let mut failures = Arc::clone(app.login_failures()).lock_owned().await;
+    let check = tokio::task::spawn_blocking(move || {
+        let valid = verify_password(&password, &hash);
+        *failures = if valid { 0 } else { failures.saturating_add(1) };
+        *failures
+    });
+    // Bricht die Prüfung ab, gilt das Passwort als falsch.
+    let failures = check.await.unwrap_or(1);
+    if failures == 0 {
+        return true;
+    }
+    let _turn = app.login_penalty().lock().await;
+    tokio::time::sleep(failed_login_delay(failures)).await;
+    false
+}
+
 pub async fn login(
     State(app): State<App>,
     headers: HeaderMap,
@@ -139,20 +164,9 @@ pub async fn login(
             "no password set yet; run `stellwerk set-password` on the server",
         )
     })?;
-    // One check at a time, and the delay after a failure is served while still holding the
-    // lock: many parallel guesses neither run argon2 in parallel nor go faster than one.
-    let mut failures = app.login_failures().lock().await;
-    let password = login.password;
-    let valid = tokio::task::spawn_blocking(move || verify_password(&password, &hash))
-        .await
-        .unwrap_or(false);
-    if !valid {
-        *failures = failures.saturating_add(1);
-        tokio::time::sleep(failed_login_delay(*failures)).await;
+    if !password_accepted(&app, login.password, hash).await {
         return Err(ApiError::new(StatusCode::UNAUTHORIZED, "wrong password"));
     }
-    *failures = 0;
-    drop(failures);
     let token = new_token();
     let session = Session {
         token_hash: token_hash(&token),
