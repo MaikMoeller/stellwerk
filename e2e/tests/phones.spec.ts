@@ -71,9 +71,8 @@ test("an open invitation shows on the folder and needs someone", async ({ page }
   await expect(cell).toHaveAttribute("title", /In der App: Ordnertyp „Nur empfangen“$/);
 
   await page.getByRole("link", { name: "Documents" }).first().click();
-  const path = page.getByLabel("Pfad auf pixel-9");
-  await expect(path).toBeDisabled();
-  await expect(path).toHaveAttribute("placeholder", "Pfad wählst du in der App");
+  await expect(page.getByLabel("Pfad auf pixel-9")).toHaveCount(0);
+  await expect(page.getByText("Pfad wählst du in der App")).toBeVisible();
   await expect(page.getByText("Einladung offen – in der App annehmen")).toBeVisible();
   await expect(page.getByText("In der App: Ordnertyp „Nur empfangen“")).toBeVisible();
 

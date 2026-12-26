@@ -325,8 +325,8 @@ type the path instead.
   device: Syncthing scans the new place, keeps files that are already there and fetches the rest.
   The files at the old path stay where they are; Stellwerk never moves or deletes them.
 - **Status**: in sync, syncing with progress, being set up, error, unknown, or how much is waiting for
-  a device that is offline (*Offline · deletions pending* when only deletions are left). **View files** next to it opens the
-  [files that are not in sync](#why-not-100).
+  a device that is offline (*Offline · deletions pending* when only deletions are left). **View files**
+  below it opens the [files that are not in sync](#why-not-100).
 
 Changes to modes and paths are a draft as [in the matrix](#the-matrix): **Save** applies them as one
 revision, **Discard** forgets them.

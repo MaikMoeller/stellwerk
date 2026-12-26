@@ -103,13 +103,15 @@ test("a new folder starts from a folder picked on a device", async ({ page }) =>
 test("the picker walks a Windows device's drives and is off for offline devices", async ({
   page,
 }) => {
-  await page.goto("/folders");
-  await page.getByRole("link", { name: /Photos/ }).click();
+  await page.goto("/folders/documents");
   await expect(
     page.getByRole("button", { name: "office-pc ist offline – Pfad von Hand eintragen" }),
   ).toBeDisabled();
-  // Not on the laptop yet: the picker opens once the folder is.
-  await expect(page.getByRole("button", { name: "Ordner auf laptop auswählen" })).toBeDisabled();
+  await page.goto("/folders");
+  await page.getByRole("link", { name: /Photos/ }).click();
+  // Not on the laptop yet: no path and no picker until the folder is.
+  await expect(page.getByRole("combobox", { name: "Modus für laptop" })).toHaveText("Aus");
+  await expect(page.getByRole("button", { name: "Ordner auf laptop auswählen" })).toHaveCount(0);
   await page.getByRole("combobox", { name: "Modus für laptop" }).click();
   await page.getByRole("option", { name: "Senden & empfangen" }).click();
 
