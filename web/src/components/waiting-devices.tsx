@@ -81,6 +81,7 @@ function WaitingRow({ device }: { device: WaitingDevice }) {
         <Button
           variant="outline"
           size="sm"
+          className="min-w-24"
           disabled={busy}
           onClick={() => reject.mutate()}
           aria-label={m.waiting_reject_device({ device: device.name })}
@@ -89,6 +90,7 @@ function WaitingRow({ device }: { device: WaitingDevice }) {
         </Button>
         <Button
           size="sm"
+          className="min-w-24"
           disabled={busy}
           onClick={() => approve.mutate()}
           aria-label={m.waiting_approve_device({ device: device.name })}

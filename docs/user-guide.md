@@ -169,19 +169,20 @@ the open page can no longer read what it sends.
 ![The device list](screenshot-devices.png)
 
 One card per paired device, devices that need you first, then the online ones, then the offline
-ones; the server comes last. A card says, from top to bottom:
+ones; the server comes last. On top a card has the device's name and **its state in one word**:
+*Error in 1 folder*, *1 own version*, *Invitation open* (a phone has not accepted a folder in its app
+yet), *Update available*, *Offline for 3 days*, *Syncing · 72 %*, *Being set up*, *State unknown*,
+*In sync* or *Blocked*. Below, every card has the same lines:
 
-- **its state in one word**: *Error in 1 folder*, *1 own version*, *Invitation open* (a phone has
-  not accepted a folder in its app yet), *Update available*, *Offline for 3 days*, *Syncing · 72 %*,
-  *Being set up*, *State unknown*, *In sync* or *Blocked*;
-- its name and kind, and what it is doing now (“Receiving 18 changes · 72 %”);
-- how many folders it holds, and by name only those with a problem (“PAW Patrol World: own
-  version”);
-- in small print when it was last seen, its system and its agent version, marked when an update is
-  due;
-- what there is to do: **Look at** the folder with a problem and, whenever an update is due and the
-  device is online, **Update** or **See the update command**; a blocked device only offers
-  **Unblock**.
+| Line | Says |
+|---|---|
+| **Now** | what the device is doing (“Receiving 18 changes · 72 %”); a blocked device has **Unblock** here |
+| **Folders** | how many it holds; a folder with a problem by name (“PAW Patrol World: own version”), which leads there |
+| **Agent** | its version; when an update is due, both versions and **Update** or **Update command** (only while the device is online) |
+| **Seen** | when it was last connected |
+| **System** | Linux, Windows, macOS or the app on a phone |
+
+The card of the server has its **Version** and the **Address** for the devices instead of the last three.
 
 A click on the card opens the device: its facts (status, last seen, fingerprint, Syncthing
 version), the agent update with the command for agents that cannot update themselves, and its

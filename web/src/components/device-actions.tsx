@@ -9,8 +9,11 @@ import { m } from "../paraglide/messages.js";
 import { Button } from "./ui/button";
 import { ErrorNote } from "./ui/feedback";
 
-/** Rename, block or remove a device; a failure shows under the menu. */
-export function DeviceActions({ device }: { device: Device }) {
+/**
+ * Rename, block or remove a device; a failure shows under the menu, in the head of a card on a
+ * line of its own, so that the name keeps its room.
+ */
+export function DeviceActions({ device, inCard = false }: { device: Device; inCard?: boolean }) {
   const queryClient = useQueryClient();
   const update = useMutation({
     mutationFn: (patch: Parameters<typeof api.updateDevice>[1]) =>
@@ -36,12 +39,13 @@ export function DeviceActions({ device }: { device: Device }) {
   const item =
     "flex h-9 cursor-pointer items-center rounded px-2.5 text-sm outline-none pointer-coarse:h-11 data-[highlighted]:bg-muted";
   return (
-    <div className="flex flex-col items-end gap-1">
+    <div className={inCard ? "contents" : "flex flex-col items-end gap-1"}>
       <DropdownMenu.Root>
         <DropdownMenu.Trigger asChild>
           <Button
             variant="ghost"
             size="icon"
+            className={cn(inCard && "relative z-10 -mt-2 -mr-2")}
             aria-label={m.devices_actions({ device: device.name })}
           >
             <Ellipsis aria-hidden="true" />
@@ -68,7 +72,10 @@ export function DeviceActions({ device }: { device: Device }) {
           </DropdownMenu.Content>
         </DropdownMenu.Portal>
       </DropdownMenu.Root>
-      <ErrorNote error={error} className="max-w-48 text-right text-xs" />
+      <ErrorNote
+        error={error}
+        className={cn("text-xs", inCard ? "basis-full" : "max-w-48 text-right")}
+      />
     </div>
   );
 }

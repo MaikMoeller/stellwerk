@@ -168,7 +168,10 @@ function Toolbar({
   );
 }
 
-/** The devices as cards: one column on a phone, two on a tablet, three or four on a desktop. */
+/** The card's six rows are rows of this grid, so the lines of neighbours are level. */
+const CARD_CELL = "row-span-6 mb-4 grid grid-rows-subgrid";
+
+/** The devices as cards: one column on a phone, two on a tablet, three on a desktop. */
 function DeviceCards({
   overview,
   live,
@@ -185,19 +188,19 @@ function DeviceCards({
   return (
     <ul
       aria-label={m.devices_list()}
-      className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,272px),1fr))] gap-4"
+      className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,320px),1fr))] gap-x-4"
     >
       {devices.map((device) => {
         const state = states.get(device.id);
         return (
           state && (
-            <li key={device.id}>
+            <li key={device.id} className={CARD_CELL}>
               <DeviceCard overview={overview} live={live} device={device} state={state} now={now} />
             </li>
           )
         );
       })}
-      <li>
+      <li className={CARD_CELL}>
         <HubCard overview={overview} />
       </li>
     </ul>

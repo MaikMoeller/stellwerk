@@ -30,6 +30,7 @@ export function useAgentUpdate(overview: Overview, live: Live | undefined, devic
     due,
     canUpdate,
     status,
+    started: !update.isIdle,
     start: () => update.mutate(overview.version),
     disabled: !device.online || update.isPending || updated,
   };

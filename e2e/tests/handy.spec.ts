@@ -186,6 +186,36 @@ test("a new folder picks its device from a list inside the dialog", async ({ pag
   );
 });
 
+test("the ID of a waiting phone has the width of the screen, its buttons stand below", async ({
+  page,
+}) => {
+  await page.goto("/devices");
+  const waiting = page.getByRole("region", { name: "Wartende Geräte" });
+  const id = await waiting.getByText("Geräte-ID", { exact: false }).last().boundingBox();
+  const accept = await waiting.getByRole("button", { name: "Galaxy S25 annehmen" }).boundingBox();
+  expect(id?.width).toBeGreaterThan(200);
+  expect(accept?.y).toBeGreaterThanOrEqual((id?.y ?? 0) + (id?.height ?? 0));
+});
+
+test("each of several problem folders on a card can be hit with a finger", async ({ page }) => {
+  await page.goto("/devices");
+  const link = page.getByRole("link", { name: "Documents: Fehler" });
+  await expect(link).toBeVisible();
+  // The demo has one such folder per device at most; a second one stands below it.
+  const heights = await link.evaluate((first) => {
+    const line = first.parentElement as HTMLElement;
+    const second = line.appendChild(first.cloneNode(true) as HTMLElement);
+    for (const each of [first as HTMLElement, second]) each.style.flexBasis = "100%";
+    line.scrollIntoView({ block: "center" });
+    return [first, second].map((each) => {
+      const { left, top, height } = each.getBoundingClientRect();
+      const rows = Array.from({ length: Math.round(height) }, (_, y) => top + y + 0.5);
+      return rows.filter((y) => document.elementFromPoint(left + 10, y) === each).length;
+    });
+  });
+  expect(Math.min(...heights)).toBeGreaterThanOrEqual(44);
+});
+
 test("device cards stack in one column", async ({ page }) => {
   await page.goto("/devices");
   const cards = page.getByRole("list", { name: "Geräteliste" }).getByRole("region");

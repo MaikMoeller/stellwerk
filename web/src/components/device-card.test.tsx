@@ -51,7 +51,7 @@ describe("DeviceCard", () => {
   it("updates the agent although a folder needs a look", async () => {
     api.updateAgent.mockResolvedValue(undefined);
     await show({ version: "9.0.0", canUpdate: true });
-    expect(screen.getByRole("link", { name: "PAW Patrol World ansehen" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "PAW Patrol World: eigene Fassung" })).toBeTruthy();
     await userEvent.click(screen.getByRole("button", { name: "Aktualisieren" }));
     expect(api.updateAgent).toHaveBeenCalledWith("steamdeck");
   });
@@ -65,19 +65,19 @@ describe("DeviceCard", () => {
 
   it("leads to the update command although a folder needs a look", async () => {
     await show({ version: "9.0.0", canUpdate: false });
-    expect(screen.getByRole("link", { name: "PAW Patrol World ansehen" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Update-Befehl ansehen" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "PAW Patrol World: eigene Fassung" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Update-Befehl" })).toBeTruthy();
   });
 
   it("offers no update to a current agent", async () => {
     await show({ version: "0.1.18", canUpdate: true });
-    expect(screen.getByRole("link", { name: "PAW Patrol World ansehen" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "PAW Patrol World: eigene Fassung" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Aktualisieren" })).toBeNull();
   });
 
   it("offers no update while the device is offline", async () => {
     await show({ version: "9.0.0", canUpdate: true, online: false });
-    expect(screen.getByRole("link", { name: "PAW Patrol World ansehen" })).toBeTruthy();
+    expect(screen.getByRole("link", { name: "PAW Patrol World: eigene Fassung" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Aktualisieren" })).toBeNull();
   });
 });

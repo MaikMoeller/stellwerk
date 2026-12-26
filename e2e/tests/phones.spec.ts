@@ -31,7 +31,8 @@ test("a phone scans the server's ID, is accepted and backs up its camera", async
   await dialog.getByRole("button", { name: "Fertig" }).click();
   await expect(dialog).toBeHidden();
 
-  await expect(card(page, "Galaxy S25")).toContainText("Android · Syncthing-Fork · ohne Agent");
+  await expect(card(page, "Galaxy S25")).toContainText("Android · Syncthing-Fork");
+  await expect(card(page, "Galaxy S25")).toContainText("ohne Agent");
   await page.getByRole("link", { name: "Übersicht" }).click();
   await expect(
     page.getByRole("button", { name: /^Kamera Galaxy S25 auf Galaxy S25: Senden/ }),
@@ -110,7 +111,8 @@ test("a phone's card says the invitation is open and leads to the folder", async
   await expect(pixel).toContainText("Einladung offen");
   await expect(pixel).toContainText("1 Einladung offen – in der App annehmen");
   await expect(pixel).toContainText("Documents: Einladung offen");
-  await expect(pixel).toContainText("Android · Syncthing-Fork · ohne Agent");
+  await expect(pixel).toContainText("Android · Syncthing-Fork");
+  await expect(pixel).toContainText("ohne Agent");
   await expect(pixel).not.toContainText("Agent 0.");
   // Vor den Geräten, mit denen alles in Ordnung ist: Jemand muss in der App annehmen.
   const names = await page
@@ -118,7 +120,7 @@ test("a phone's card says the invitation is open and leads to the folder", async
     .getByRole("heading", { level: 2 })
     .allTextContents();
   expect(names.indexOf("pixel-9")).toBeLessThan(names.indexOf("office-pc"));
-  await pixel.getByRole("link", { name: "Documents ansehen" }).click();
+  await pixel.getByRole("link", { name: "Documents: Einladung offen" }).click();
   await expect(page.getByRole("heading", { name: "Documents", level: 1 })).toBeVisible();
   await expect(page.getByText("Einladung offen – in der App annehmen")).toBeVisible();
 });

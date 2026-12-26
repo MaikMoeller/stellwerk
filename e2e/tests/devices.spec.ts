@@ -62,27 +62,46 @@ test("a blocked device says so and can be unblocked from its card", async ({ pag
   await expect(laptop.getByText("Gesperrt")).toBeHidden();
 });
 
-test("cards say first what needs someone and sort problems first", async ({ page }) => {
+test("cards say below the name what needs someone and sort problems first", async ({ page }) => {
   await page.goto("/devices");
   const cards = devicesList(page).getByRole("region");
   // The demo (src/demo/fixtures.ts): laptop fails files in Documents, the Steamdeck keeps its
   // own save, the phone pixel-9 has not accepted Documents in its app, office-pc is offline;
   // every agent but the Steamdeck's is older than the Zentrale.
   await expect(cards).toHaveText([
-    /^Update verfügbar.*workbench/,
-    /^Fehler in 1 Ordner.*laptop.*Documents: Fehler/,
-    /^Update verfügbar.*macbook/,
-    /^1 eigene Fassung.*steamdeck.*PAW Patrol World: eigene Fassung/,
-    /^Einladung offen.*pixel-9.*Documents: Einladung offen/,
-    /^Offline seit 3 Tagen.*office-pc/,
-    /^Online.*Server/,
+    /^workbenchUpdate verfügbar/,
+    /^laptopFehler in 1 Ordner.*Documents: Fehler/,
+    /^macbookUpdate verfügbar/,
+    /^steamdeck1 eigene Fassung.*PAW Patrol World: eigene Fassung/,
+    /^pixel-9Einladung offen.*Documents: Einladung offen/,
+    /^office-pcOffline seit 3 Tagen/,
+    /^ServerOnline/,
   ]);
   // The card leads to the files with the problem.
   await cards
     .filter({ hasText: "steamdeck" })
-    .getByRole("link", { name: "PAW Patrol World ansehen" })
+    .getByRole("link", { name: "PAW Patrol World: eigene Fassung" })
     .click();
   await expect(page).toHaveURL(/\/folders\/paw\/devices\/steamdeck$/);
+});
+
+test("the lines of neighbouring cards are level, whatever they say", async ({ page }) => {
+  await page.setViewportSize({ width: 1500, height: 1000 });
+  await page.goto("/devices");
+  const cards = devicesList(page).getByRole("region");
+  await expect(cards).toHaveCount(7);
+  // The second row: the Steamdeck's first line wraps, its neighbours' do not.
+  const tops = await Promise.all(
+    ["steamdeck", "pixel-9", "office-pc"].map((name) =>
+      cards
+        .filter({ has: page.getByRole("heading", { name }) })
+        .locator("dt")
+        .evaluateAll((lines) => lines.map((line) => Math.round(line.getBoundingClientRect().top))),
+    ),
+  );
+  expect(tops[0]).toHaveLength(5);
+  expect(tops[1]).toEqual(tops[0]);
+  expect(tops[2]).toEqual(tops[0]);
 });
 
 test("the list keeps the order, and the choice is remembered", async ({ page }) => {
