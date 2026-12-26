@@ -5,6 +5,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use super::activity;
+use super::describe::describe;
 use super::schemas::{
     activity_input, browse_input, create_folder_input, draft_input, no_input, search_input,
     update_folder_input,
@@ -12,6 +13,7 @@ use super::schemas::{
 use super::views::{self, DraftChange};
 use crate::api::{ApiError, needs_agent};
 use crate::app::App;
+use crate::audit::{self, By};
 use crate::browse::BrowseError;
 use crate::live::view;
 use crate::store::{self, Scope, ShareChange, StoreError, now};
@@ -185,8 +187,8 @@ impl From<BrowseError> for CallError {
 
 type CallResult = Result<Value, CallError>;
 
-/// Runs a tool for a caller of this scope.
-pub async fn call(app: &App, scope: Scope, name: &str, args: Value) -> CallResult {
+/// Runs a tool for a caller of this scope; what it changes is logged as done `by` them.
+pub async fn call(app: &App, scope: Scope, by: &By, name: &str, args: Value) -> CallResult {
     let tool = TOOLS
         .iter()
         .find(|tool| tool.name == name)
@@ -201,9 +203,9 @@ pub async fn call(app: &App, scope: Scope, name: &str, args: Value) -> CallResul
         "browse_device" => browse_device(app, arguments(args)?).await,
         "search_device" => search_device(app, arguments(args)?).await,
         "preview_shares" => preview_shares(app, arguments(args)?).await,
-        "create_folder" => create_folder(app, arguments(args)?).await,
-        "update_folder" => update_folder(app, arguments(args)?).await,
-        "apply_shares" => apply_shares(app, arguments(args)?).await,
+        "create_folder" => create_folder(app, by, arguments(args)?).await,
+        "update_folder" => update_folder(app, by, arguments(args)?).await,
+        "apply_shares" => apply_shares(app, by, arguments(args)?).await,
         other => Err(CallError::Unknown(other.to_string())),
     }
 }
@@ -271,8 +273,9 @@ struct NewFolder {
     label: String,
 }
 
-async fn create_folder(app: &App, args: NewFolder) -> CallResult {
+async fn create_folder(app: &App, by: &By, args: NewFolder) -> CallResult {
     let folder = app.store().create_folder(&args.label, now()).await?;
+    audit::folder_created(app, by, &folder.id).await;
     app.changed().await?;
     to_value(folder)
 }
@@ -285,29 +288,28 @@ struct FolderUpdate {
     ignore_patterns: Option<Vec<String>>,
 }
 
-async fn update_folder(app: &App, args: FolderUpdate) -> CallResult {
+async fn update_folder(app: &App, by: &By, args: FolderUpdate) -> CallResult {
     if args.label.is_none() && args.ignore_patterns.is_none() {
         return Err(CallError::Failed(
             "give a new label, ignorePatterns, or both".into(),
         ));
     }
     let config = app.store().config().await?;
-    let id = views::find_folder(&config, &args.folder)
-        .map_err(CallError::Failed)?
-        .id
-        .clone();
+    let found = views::find_folder(&config, &args.folder).map_err(CallError::Failed)?;
+    let before = found.clone();
     let update = store::FolderUpdate {
         label: args.label,
         ignore_patterns: args.ignore_patterns,
         versioning: None,
     };
-    app.store().update_folder(&id, &update).await?;
+    app.store().update_folder(&before.id, &update).await?;
+    audit::folder_updated(app, by, &before).await;
     app.changed().await?;
     let config = app.store().config().await?;
     let live = view(&config, &app.live(), &app.conflicts());
     let folder = views::folders(&config, &live)
         .into_iter()
-        .find(|folder| folder.id == id);
+        .find(|folder| folder.id == before.id);
     to_value(folder)
 }
 
@@ -325,7 +327,7 @@ async fn planned(
     let planned = views::plan(&config, &app.online_everywhere(&config), &draft.changes)
         .map_err(CallError::Failed)?;
     let live = view(&config, &app.live(), &app.conflicts());
-    let summary = views::describe(&planned, &live, &config);
+    let summary = describe(&planned, &live, &config);
     let described = json!({ "summary": summary, "changes": planned });
     Ok((planned, described))
 }
@@ -334,7 +336,7 @@ async fn preview_shares(app: &App, draft: Draft) -> CallResult {
     Ok(planned(app, &draft).await?.1)
 }
 
-async fn apply_shares(app: &App, draft: Draft) -> CallResult {
+async fn apply_shares(app: &App, by: &By, draft: Draft) -> CallResult {
     let (planned, mut described) = planned(app, &draft).await?;
     let changes: Vec<ShareChange> = planned
         .into_iter()
@@ -344,9 +346,10 @@ async fn apply_shares(app: &App, draft: Draft) -> CallResult {
     let revision = if changes.is_empty() {
         app.store().revision().await?
     } else {
-        let revision = app.store().apply_shares(&changes).await?;
+        let applied = app.store().apply_shares(&changes).await?;
+        audit::shares(app, by, &applied.changed).await;
         app.changed().await?;
-        revision
+        applied.revision
     };
     described["revision"] = json!(revision);
     described["applied"] = json!(changes.len());

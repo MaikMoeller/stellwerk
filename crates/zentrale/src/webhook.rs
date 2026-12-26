@@ -1,7 +1,9 @@
 //! Telling someone else when something needs attention: a small JSON per event, sent by POST to
 //! an address of the admin's choice (`STELLWERK_WEBHOOK_URL`), e.g. ntfy, Gotify or a script
-//! that writes a mail. Sent for a new conflict, an error applying the configuration on a device,
-//! and a device that has been away longer than [`Settings::away`], once per absence.
+//! that writes a mail. Sent for new conflicts, an error applying the configuration on a device, a
+//! folder that stopped ([`crate::stopped`]), a device that has been away longer than
+//! [`Settings::away`], once per absence, many files deleted at once, and a server whose disk is
+//! nearly full ([`crate::disk`]).
 //!
 //! Sending never holds anything up: each notice goes out in its own task, and a receiver that
 //! does not answer only shows up in the log.
@@ -10,6 +12,7 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 use serde::Serialize;
+use stellwerk_protocol::Versioning;
 
 use crate::app::App;
 use crate::model::Config;
@@ -37,8 +40,9 @@ pub struct Settings {
 impl Settings {
     /// Settings for `url`, checked to be an `http` or `https` address.
     pub fn new(url: &str, away: Duration) -> anyhow::Result<Self> {
+        // Ohne die Adresse selbst: Sie kann ein Token enthalten, und der Fehler landet im Log.
         let url = reqwest::Url::parse(url)
-            .map_err(|err| anyhow::anyhow!("webhook address {url:?}: {err}"))?;
+            .map_err(|err| anyhow::anyhow!("the webhook address is not a valid URL: {err}"))?;
         anyhow::ensure!(
             matches!(url.scheme(), "http" | "https"),
             "webhook address must start with http:// or https://"
@@ -64,10 +68,18 @@ pub struct Webhook {
 pub enum Event {
     /// A new conflict on the hub; `text` is the original's path.
     Conflict,
-    /// A device could not apply part of the configuration; `text` is its error.
+    /// Many new conflicts in one folder at once; `text` is how many.
+    #[serde(rename = "conflict")]
+    Conflicts,
+    /// A device could not apply part of the configuration, or a folder stopped on it or on the
+    /// server (then without a device); `text` is the error.
     Error,
     /// A device has been offline longer than the set time; see `lastSeen`.
     Away,
+    /// A device deleted many files at once; `text` is how many.
+    Deleted,
+    /// The server's disk is nearly full; `text` says how much is left.
+    Space,
 }
 
 /// The JSON body of a notice. Names of devices and folders, never file contents.
@@ -90,7 +102,10 @@ pub struct Notice {
 
 impl Webhook {
     pub fn new(settings: Settings) -> anyhow::Result<Self> {
-        let client = reqwest::Client::builder().timeout(SEND_TIMEOUT).build()?;
+        let client = reqwest::Client::builder()
+            .timeout(SEND_TIMEOUT)
+            .redirect(keeping_the_notice())
+            .build()?;
         Ok(Self { settings, client })
     }
 
@@ -103,6 +118,10 @@ impl Webhook {
                 .await
                 .and_then(reqwest::Response::error_for_status)
             {
+                Ok(answer) if answer.status().is_redirection() => {
+                    let status = answer.status();
+                    tracing::warn!(event = ?notice.event, %status, "webhook failed: the receiver redirects; set the address it redirects to");
+                }
                 Ok(_) => tracing::debug!(event = ?notice.event, "webhook sent"),
                 Err(err) => {
                     tracing::warn!(event = ?notice.event, err = %without_url(&err), "webhook failed");
@@ -110,6 +129,22 @@ impl Webhook {
             }
         });
     }
+}
+
+/// So vielen Weiterleitungen folgt eine Meldung höchstens.
+const MAX_REDIRECTS: usize = 5;
+
+/// Folgt nur 307 und 308: Bei 301 bis 303 wird aus dem POST ein GET ohne Inhalt (reqwest,
+/// `redirect.rs`), und die Meldung ginge still verloren.
+fn keeping_the_notice() -> reqwest::redirect::Policy {
+    reqwest::redirect::Policy::custom(|attempt| {
+        let keeps = matches!(attempt.status().as_u16(), 307 | 308);
+        if keeps && attempt.previous().len() <= MAX_REDIRECTS {
+            attempt.follow()
+        } else {
+            attempt.stop()
+        }
+    })
 }
 
 /// The error without the address, which may carry a token in its path or query.
@@ -130,7 +165,7 @@ pub fn enable(app: &App, settings: Settings) -> anyhow::Result<tokio::task::Join
     Ok(tokio::spawn(watch_away(app, settings)))
 }
 
-/// Reports a conflict or an error, if a webhook is set; names come from the current config.
+/// Reports what happened, if a webhook is set; names come from the current config.
 pub async fn notify(
     app: &App,
     event: Event,
@@ -147,20 +182,28 @@ pub async fn notify(
         }
     };
     let device = device_id.and_then(|id| device_name(&config, id));
-    let folder = folder_id.and_then(|id| {
-        config
-            .folders
-            .iter()
-            .find(|f| f.id == id)
-            .map(|f| f.label.clone())
-    });
+    let folder = folder_id.and_then(|id| config.folders.iter().find(|f| f.id == id));
+    let versions = folder.is_some_and(|f| f.versioning != Versioning::None);
+    let folder = folder.map(|f| f.label.clone());
     let message = match event {
         Event::Conflict => format!(
             "Conflict in {}: {text}",
             folder.as_deref().unwrap_or("a folder")
         ),
-        Event::Error => format!("{}: {text}", device.as_deref().unwrap_or("A device")),
-        Event::Away => text.to_string(),
+        Event::Conflicts => format!(
+            "{text} new conflicts in {}",
+            folder.as_deref().unwrap_or("a folder")
+        ),
+        Event::Error => {
+            let unnamed = device_id.map_or("The server", |_| "A device");
+            let place = device.as_deref().unwrap_or(unnamed);
+            match &folder {
+                Some(folder) => format!("{place}, {folder}: {text}"),
+                None => format!("{place}: {text}"),
+            }
+        }
+        Event::Deleted => deleted_message(device.as_deref(), folder.as_deref(), text, versions),
+        Event::Away | Event::Space => text.to_string(),
     };
     webhook.send(Notice {
         event,
@@ -171,6 +214,24 @@ pub async fn notify(
         last_seen: None,
         message,
     });
+}
+
+fn deleted_message(
+    device: Option<&str>,
+    folder: Option<&str>,
+    count: &str,
+    versions: bool,
+) -> String {
+    let rest = if versions {
+        "the server keeps their versions"
+    } else {
+        "the folder keeps no versions"
+    };
+    format!(
+        "{} deleted {count} files in {}; {rest}",
+        device.unwrap_or("A device"),
+        folder.unwrap_or("a folder")
+    )
 }
 
 fn device_name(config: &Config, id: &str) -> Option<String> {
@@ -241,6 +302,19 @@ mod tests {
     use super::*;
     use crate::model::{Device, DeviceKind};
 
+    #[test]
+    fn deleted_files_are_only_called_kept_where_the_folder_keeps_versions() {
+        let message = |versions| deleted_message(Some("Laptop"), Some("Fotos"), "120", versions);
+        assert_eq!(
+            message(true),
+            "Laptop deleted 120 files in Fotos; the server keeps their versions"
+        );
+        assert_eq!(
+            message(false),
+            "Laptop deleted 120 files in Fotos; the folder keeps no versions"
+        );
+    }
+
     fn device(id: &str, approved: bool, last_seen: Option<i64>) -> Device {
         Device {
             id: id.to_string(),
@@ -301,5 +375,18 @@ mod tests {
         assert_eq!(json["event"], "away");
         assert_eq!(json["lastSeen"], 1);
         assert_eq!(json["folder"], serde_json::Value::Null);
+    }
+
+    /// Die Adresse kann ein Token enthalten; die Fehlermeldung landet im Log.
+    #[test]
+    fn an_unreadable_address_is_not_repeated_in_the_error() {
+        for url in [
+            "https://[ntfy.sh/geheim",
+            "ntfy.sh/geheim",
+            "ftp://x/geheim",
+        ] {
+            let error = Settings::new(url, Duration::from_secs(60)).unwrap_err();
+            assert!(!format!("{error:#}").contains("geheim"), "{error:#}");
+        }
     }
 }

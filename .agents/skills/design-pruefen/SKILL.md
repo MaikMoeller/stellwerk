@@ -61,9 +61,9 @@ Nach dem Bericht die Befunde in **kleine, unabhängige Umsetzungspakete** schnei
 
 Erst auf Freigabe:
 - je Paket ein Issue nach Skill `issue-schreiben`;
-- je Paket ein kleiner Pull Request nach Skill `beitrag` mit Selbstprüfung (`beitrag-pruefen`), unabhängigem `tdd-review` (plus `doku-pruefen` bei Markdown und `sicherheit-pruefen` bei sicherheitsrelevantem Code);
+- je Paket ein kleiner Pull Request nach Skill `beitrag` mit den dort nötigen Prüfungen;
 - nach Änderungen am Aussehen Screenshots aktualisieren und die neuen Bilder ansehen.
 
 ### Modus PR-Prüfung
 
-Den Bericht kompakt auf den PR-Umfang zuschneiden und im Umgangston von `beitrag-pruefen` trennen in **Vor dem Merge (`P0`/`P1`)**, **Vorschläge (`P2`/`P3`)** und **Folge-Issue** (außerhalb des PR-Umfangs, gesichtet nach Skill `funde-sichten`). Bei reiner Durchsicht ohne Auftrag erst der Person vorlegen, nicht ungefragt kommentieren.
+Den Bericht kompakt auf den PR-Umfang zuschneiden und im Umgangston von `beitrag-pruefen` trennen in **Vor dem Merge (`P0`/`P1`)**, **Vorschläge (`P2`/`P3`)** und **Folge-Issue** (außerhalb des PR-Umfangs, gesichtet nach Skill `funde-sichten`). Bei reiner Durchsicht ohne Auftrag erst der Person vorlegen, nicht ungefragt kommentieren; sonst steht er im Prüfkommentar (Vorlage in Skill `beitrag`, Schritt 6).

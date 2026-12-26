@@ -11,10 +11,15 @@ use std::time::Duration;
 
 use rand::RngExt;
 use rand::distr::Alphanumeric;
+use reqwest::Method;
+use serde::{Deserialize, Serialize};
 use tokio::process::{Child, Command};
 
+use crate::atomic::{is_written, write_atomically};
 use crate::client::Client;
 use crate::error::{Error, Result, io_at};
+
+mod output_log;
 
 /// Syncthing's defaults for the GUI and for sync connections; never used here.
 pub const STANDARD_PORTS: [u16; 2] = [8384, 22000];
@@ -22,7 +27,11 @@ pub const STANDARD_PORTS: [u16; 2] = [8384, 22000];
 /// So viele Minuten darf Syncthing bis zu seiner API brauchen.
 const STARTUP_MINUTES: u64 = 30;
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
-const LOG_FILE: &str = "stellwerk-syncthing.log";
+
+/// `CREATE_NO_WINDOW` (Process Creation Flags, winbase.h): Ein Konsolenprogramm, das ein Programm
+/// ohne Konsole startet, öffnete sonst ein Fenster.
+#[cfg(windows)]
+pub const NO_WINDOW: u32 = 0x0800_0000;
 
 #[derive(Debug, Clone)]
 pub struct SpawnOptions {
@@ -31,7 +40,7 @@ pub struct SpawnOptions {
     pub home: PathBuf,
     /// Where Syncthing accepts sync connections, e.g. `tcp://127.0.0.1:41234`. Only written
     /// into a new `config.xml`; a home that has one keeps its address, so a port picked here
-    /// matters on the first start only.
+    /// matters on the first start only. [`Instance::listen_on`] changes it afterwards.
     pub listen_address: String,
     /// Global and local discovery, relays and NAT traversal.
     pub discovery: bool,
@@ -50,6 +59,14 @@ impl SpawnOptions {
     }
 }
 
+/// The part of `/rest/config/options` that [`Instance::listen_on`] sets
+/// (lib/config/optionsconfiguration.go).
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ListenOptions {
+    listen_addresses: Vec<String>,
+}
+
 /// A running Syncthing; killed when dropped.
 #[derive(Debug)]
 pub struct Instance {
@@ -57,6 +74,7 @@ pub struct Instance {
     client: Client,
     listen_address: String,
     home: PathBuf,
+    log: output_log::Copying,
 }
 
 impl Instance {
@@ -64,8 +82,9 @@ impl Instance {
         &self.client
     }
 
-    /// The sync address other devices dial, as given in [`SpawnOptions`]: true for a home
-    /// started fresh, not necessarily for one that already had a `config.xml`.
+    /// The sync address other devices dial, as given in [`SpawnOptions`] or to
+    /// [`Self::listen_on`]: true for a home started fresh or after `listen_on`, not necessarily
+    /// for one that already had a `config.xml`.
     pub fn listen_address(&self) -> &str {
         &self.listen_address
     }
@@ -74,11 +93,37 @@ impl Instance {
         &self.home
     }
 
+    /// Nimmt Verbindungen ab jetzt nur noch auf `address` an, auch wenn in einer vorhandenen
+    /// `config.xml` eine andere steht. Syncthing übernimmt das ohne Neustart
+    /// (lib/connections/service.go, `CommitConfiguration`).
+    pub async fn listen_on(&mut self, address: &str) -> Result<()> {
+        let path = ["rest", "config", "options"];
+        let options: ListenOptions = self.client.get_json(&path).await?;
+        if options.listen_addresses != [address] {
+            let wanted = ListenOptions {
+                listen_addresses: vec![address.to_string()],
+            };
+            let url = self.client.url(&path);
+            self.client
+                .send_to(Method::PATCH, url, |request| request.json(&wanted))
+                .await?;
+            tracing::warn!(
+                address,
+                before = ?options.listen_addresses,
+                "Syncthing listened on another address until now; it is replaced"
+            );
+        }
+        self.listen_address = address.to_string();
+        Ok(())
+    }
+
     /// Completes when Syncthing has exited, after a crash or a restart asked for over the API:
     /// it runs with `--no-restart`, so a caller that should keep syncing has to start it again.
-    /// Cancel-safe, for use in `select!`.
+    /// Cancel-safe, for use in `select!`. Der Grund eines Absturzes steht dann schon im Log.
     pub async fn exited(&mut self) -> Result<ExitStatus> {
-        self.child.wait().await.map_err(io_at(&self.home))
+        let status = self.child.wait().await.map_err(io_at(&self.home))?;
+        self.log.finished().await;
+        Ok(status)
     }
 
     /// Asks Syncthing to shut down and kills it if it does not.
@@ -91,6 +136,7 @@ impl Instance {
         if !exited {
             self.child.kill().await.map_err(io_at(&self.home))?;
         }
+        self.log.finished().await;
         Ok(())
     }
 }
@@ -101,18 +147,25 @@ pub async fn start(options: &SpawnOptions) -> Result<Instance> {
     let home = &options.home;
     std::fs::create_dir_all(home).map_err(io_at(home))?;
     let config = home.join("config.xml");
-    if !config.exists() {
+    if !is_written(&config) {
         let xml = seed_config(&options.listen_address, options.discovery);
-        std::fs::write(&config, xml).map_err(io_at(&config))?;
+        write_atomically(&config, xml.as_bytes(), false)?;
     }
 
-    let gui = format!("http://127.0.0.1:{}", free_port()?);
+    // Eine vorhandene kann auf einer anderen Adresse lauschen als `options`.
+    let written = std::fs::read_to_string(&config).map_err(io_at(&config))?;
+    let taken = listen_ports(&written, &options.listen_address);
+    let gui = format!("http://127.0.0.1:{}", api_port(&taken, free_port)?);
     let api_key = random_key();
-    let log_path = rotate_log(home)?;
-    let log = std::fs::File::create(&log_path).map_err(io_at(&log_path))?;
-    let log_err = log.try_clone().map_err(io_at(&log_path))?;
+    let (output, log) = output_log::start(home)?;
+    let errors = output.try_clone().map_err(io_at(home))?;
 
-    let child = Command::new(&options.binary)
+    let mut command = Command::new(&options.binary);
+    // Auch sein Strg-C bekommt es damit nicht mehr aus der Konsole des Agenten; beendet wird es
+    // über seine API ([`Instance::stop`]).
+    #[cfg(windows)]
+    command.creation_flags(NO_WINDOW);
+    command
         .arg("serve")
         .arg("--home")
         .arg(home)
@@ -128,11 +181,12 @@ pub async fn start(options: &SpawnOptions) -> Result<Instance> {
         // --no-restart ohnehin abstellt.
         .env("STMONITORED", "yes")
         .stdin(Stdio::null())
-        .stdout(log)
-        .stderr(log_err)
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(io_at(&options.binary))?;
+        .stdout(output)
+        .stderr(errors)
+        .kill_on_drop(true);
+    let child = command.spawn().map_err(io_at(&options.binary))?;
+    // Es hält die Enden der Leitung zum Log; solange sie offen sind, endet das Log nicht.
+    drop(command);
 
     let client = Client::new(gui.parse().expect("valid GUI URL"), api_key);
     let mut instance = Instance {
@@ -140,6 +194,7 @@ pub async fn start(options: &SpawnOptions) -> Result<Instance> {
         client,
         listen_address: options.listen_address.clone(),
         home: home.clone(),
+        log,
     };
     wait_until_ready(&mut instance).await?;
     Ok(instance)
@@ -154,18 +209,20 @@ async fn wait_until_ready(instance: &mut Instance) -> Result<()> {
         child,
         client,
         home,
+        log,
         ..
     } = instance;
     tokio::select! {
         status = child.wait() => {
             let status = status.map_err(io_at(&*home))?;
-            Err(Error::Startup(format!("exited with {status}\n{}", log_tail(home))))
+            log.finished().await;
+            Err(Error::Startup(why_it_exited(status, home, &output_log::tail(home))))
         }
         () = answers(client) => Ok(()),
         () = report_waiting(home) => Err(Error::Startup(format!(
             "API did not answer within {} min\n{}",
             STARTUP_MINUTES,
-            log_tail(home)
+            output_log::tail(home)
         ))),
     }
 }
@@ -183,50 +240,76 @@ async fn report_waiting(home: &Path) {
         tokio::time::sleep(Duration::from_secs(60)).await;
         tracing::info!(
             minutes,
-            log = %home.join(LOG_FILE).display(),
+            log = %home.join(output_log::FILE).display(),
             "Syncthing is still starting, probably migrating its database; waiting"
         );
     }
 }
 
-/// The path of a fresh log; the one of the previous run is kept as `….log.1`, so the log of
-/// a crash survives the restart that follows it.
-fn rotate_log(home: &Path) -> Result<PathBuf> {
-    let log = home.join(LOG_FILE);
-    if log.exists() {
-        let previous = home.join(format!("{LOG_FILE}.1"));
-        std::fs::rename(&log, &previous).map_err(io_at(&log))?;
-    }
-    Ok(log)
+/// Warum der Start scheiterte. Hält ein anderes Syncthing die Sperre auf `home`, etwa weil sein
+/// Agent hart beendet wurde, hilft kein neuer Versuch; beenden muss es jemand, der weiß, wem es
+/// gehört. Der Text im Log ist aus cmd/syncthing/main.go, `syncthingMain`.
+fn why_it_exited(status: ExitStatus, home: &Path, log: &str) -> String {
+    let in_use = log.contains("Failed to acquire lock: is another Syncthing");
+    let hint = if in_use {
+        format!(
+            "another Syncthing still runs with {}, probably left behind by a run that was killed; it has to end first\n",
+            home.display()
+        )
+    } else {
+        String::new()
+    };
+    format!("{hint}exited with {status}\n{log}")
 }
 
-fn log_tail(home: &Path) -> String {
-    let log = std::fs::read_to_string(home.join(LOG_FILE)).unwrap_or_default();
-    let start = log.len().saturating_sub(4000);
-    log.get(start..).unwrap_or(&log).to_string()
-}
-
-/// Completes on Ctrl-C, and on SIGTERM where there is one (Docker, systemd), so that
-/// Syncthing is shut down cleanly instead of being killed.
-pub async fn shutdown_signal() {
-    #[cfg(unix)]
-    {
-        use tokio::signal::unix::{SignalKind, signal};
-        match signal(SignalKind::terminate()) {
-            Ok(mut terminate) => {
-                tokio::select! {
-                    _ = tokio::signal::ctrl_c() => {}
-                    _ = terminate.recv() => {}
-                }
-            }
-            Err(_) => {
-                let _ = tokio::signal::ctrl_c().await;
-            }
+/// Completes on Ctrl-C, when the console window closes (Windows) and on SIGTERM where there is one
+/// (Docker, systemd), so that Syncthing is shut down cleanly instead of being killed.
+///
+/// Listens from the call on, not from the first poll: a stop in between would end the process at
+/// once. Call it in a Tokio runtime, before starting what has to be stopped.
+#[cfg(unix)]
+pub fn shutdown_signal() -> impl Future<Output = ()> {
+    use tokio::signal::unix::{Signal, SignalKind, signal};
+    async fn received(signal: std::io::Result<Signal>) {
+        match signal {
+            Ok(mut signal) => drop(signal.recv().await),
+            Err(_) => std::future::pending().await,
         }
     }
-    #[cfg(not(unix))]
-    {
-        let _ = tokio::signal::ctrl_c().await;
+    let interrupt = signal(SignalKind::interrupt());
+    let terminate = signal(SignalKind::terminate());
+    async move {
+        tokio::select! {
+            () = received(interrupt) => {}
+            () = received(terminate) => {}
+        }
+    }
+}
+
+/// Wie unter Unix ab dem Aufruf. Syncthing hat keine Konsole (`NO_WINDOW`): Schließt jemand das
+/// Fenster des Agenten, erfährt es das nur von ihm.
+#[cfg(windows)]
+pub fn shutdown_signal() -> impl Future<Output = ()> {
+    use tokio::signal::windows::{ctrl_c, ctrl_close};
+    let interrupt = ctrl_c();
+    let closed = ctrl_close();
+    let interrupted = async move {
+        match interrupt {
+            Ok(mut interrupt) => drop(interrupt.recv().await),
+            Err(_) => std::future::pending().await,
+        }
+    };
+    let window_closed = async move {
+        match closed {
+            Ok(mut closed) => drop(closed.recv().await),
+            Err(_) => std::future::pending().await,
+        }
+    };
+    async move {
+        tokio::select! {
+            () = interrupted => {}
+            () = window_closed => {}
+        }
     }
 }
 
@@ -273,6 +356,29 @@ pub fn free_port() -> Result<u16> {
     }
 }
 
+/// Ein freier Port für die API, auf dem Syncthing nicht schon Verbindungen annimmt: Es öffnet
+/// beide, und am zweiten scheitert der Start.
+fn api_port(taken: &[u16], mut free: impl FnMut() -> Result<u16>) -> Result<u16> {
+    loop {
+        let port = free()?;
+        if !taken.contains(&port) {
+            return Ok(port);
+        }
+    }
+}
+
+/// Die Ports, auf denen Syncthing laut seiner `config.xml` lauscht, und der aus den Optionen, auf
+/// den [`Instance::listen_on`] gleich danach wechseln kann.
+fn listen_ports(config: &str, wanted: &str) -> Vec<u16> {
+    config
+        .split("<listenAddress>")
+        .skip(1)
+        .filter_map(|rest| Some(rest.split_once('<')?.0))
+        .chain([wanted])
+        .filter_map(|address| address.rsplit_once(':')?.1.parse().ok())
+        .collect()
+}
+
 fn random_key() -> String {
     rand::rng()
         .sample_iter(&Alphanumeric)
@@ -282,111 +388,5 @@ fn random_key() -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn seed_config_listens_where_told_and_reports_nothing() {
-        let xml = seed_config("tcp://127.0.0.1:41000", false);
-        assert!(xml.contains("<listenAddress>tcp://127.0.0.1:41000</listenAddress>"));
-        assert!(xml.contains("<globalAnnounceEnabled>false</globalAnnounceEnabled>"));
-        assert!(xml.contains("<urAccepted>-1</urAccepted>"));
-        assert!(xml.contains("<autoUpgradeIntervalH>0</autoUpgradeIntervalH>"));
-    }
-
-    #[test]
-    fn free_ports_are_never_the_standard_ones() {
-        for _ in 0..20 {
-            assert!(!STANDARD_PORTS.contains(&free_port().unwrap()));
-        }
-    }
-
-    #[test]
-    fn the_previous_log_is_kept_once() {
-        let home = tempfile::tempdir().unwrap();
-        let write = |text: &str| std::fs::write(rotate_log(home.path()).unwrap(), text).unwrap();
-        write("first run");
-        write("crashed run");
-        write("this run");
-        let read = |name: &str| std::fs::read_to_string(home.path().join(name)).unwrap();
-        assert_eq!(read(LOG_FILE), "this run");
-        assert_eq!(read(&format!("{LOG_FILE}.1")), "crashed run");
-    }
-
-    #[test]
-    fn api_keys_are_random() {
-        assert_ne!(random_key(), random_key());
-        assert_eq!(random_key().len(), 32);
-    }
-
-    /// Dauert eine Migration der Datenbank länger als 5 s, antwortet Syncthing auf jeden Pfad mit
-    /// 200 und diesem Text (cmd/syncthing/main.go, `migratingAPI`); die API gibt es da noch nicht.
-    #[tokio::test]
-    async fn the_page_shown_during_a_migration_is_not_the_api() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let url = format!("http://{}", listener.local_addr().unwrap());
-        tokio::spawn(async move {
-            for body in [
-                "*** Database migration in progress ***\n\n",
-                r#"{"ping":"pong"}"#,
-            ] {
-                let (mut socket, _) = listener.accept().await.unwrap();
-                let _ = socket.read(&mut [0; 1024]).await.unwrap();
-                let length = body.len();
-                let head = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Length: {length}\r\nConnection: close\r\n\r\n"
-                );
-                socket.write_all(head.as_bytes()).await.unwrap();
-                socket.write_all(body.as_bytes()).await.unwrap();
-            }
-        });
-        let client = Client::new(url.parse().unwrap(), "key");
-        assert!(client.ping().await.is_err(), "the page of the migration");
-        client.ping().await.unwrap();
-    }
-
-    /// Ein Programm, das läuft und nie eine API öffnet. Die Shell schreibt es, damit in diesem
-    /// Prozess keine Datei zum Schreiben offen ist, während ein anderer Test ein Programm startet
-    /// (sonst „Text file busy“).
-    #[cfg(unix)]
-    fn silent_syncthing(dir: &Path) -> PathBuf {
-        let binary = dir.join("syncthing");
-        let script = r#"printf '#!/bin/sh\nexec sleep 3600\n' > "$0" && chmod +x "$0""#;
-        let written = std::process::Command::new("sh")
-            .args(["-c", script])
-            .arg(&binary)
-            .status()
-            .unwrap();
-        assert!(written.success());
-        binary
-    }
-
-    /// Eine Migration der Datenbank läuft, bevor es die API gibt; wer Syncthing dabei beendet,
-    /// macht sie rückgängig.
-    #[cfg(unix)]
-    #[tokio::test(start_paused = true)]
-    async fn a_syncthing_that_still_runs_gets_half_an_hour() {
-        let dir = tempfile::tempdir().unwrap();
-        let home = dir.path().join("home");
-        let options = SpawnOptions::isolated(silent_syncthing(dir.path()), home).unwrap();
-        let starting = start(&options);
-        tokio::pin!(starting);
-        let early = tokio::time::timeout(Duration::from_secs(29 * 60), &mut starting).await;
-        assert!(early.is_err(), "gave up early: {early:?}");
-        let late = tokio::time::timeout(Duration::from_secs(2 * 60), &mut starting).await;
-        assert!(matches!(late, Ok(Err(Error::Startup(_)))), "{late:?}");
-    }
-
-    #[cfg(unix)]
-    #[tokio::test]
-    async fn a_syncthing_that_exits_fails_at_once() {
-        let dir = tempfile::tempdir().unwrap();
-        let options = SpawnOptions::isolated("false".into(), dir.path().join("home")).unwrap();
-        let ended = tokio::time::timeout(Duration::from_secs(20), start(&options)).await;
-        let Ok(Err(Error::Startup(reason))) = ended else {
-            panic!("{ended:?}");
-        };
-        assert!(reason.contains("exited with"), "{reason}");
-    }
-}
+#[path = "process_tests.rs"]
+mod tests;

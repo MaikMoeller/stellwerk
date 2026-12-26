@@ -1,18 +1,13 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { Database } from "lucide-react";
+import type { ReactNode } from "react";
 import type { Device, Live, Overview } from "../api/types";
 import { api } from "../backend";
 import { refresh } from "../backend/queries";
-import {
-  type DeviceState,
-  deviceSystem,
-  type FolderIssue,
-  folderIssues,
-  issueText,
-} from "../lib/device-state";
+import { type DeviceState, type FolderIssue, folderIssues, issueText } from "../lib/device-state";
 import { agentOutdated } from "../lib/devices";
-import { ago } from "../lib/format";
+import { ago, osLabel } from "../lib/format";
 import { byCount } from "../lib/i18n";
 import { deviceFolderCount, deviceSummary, waitingChanges } from "../lib/live";
 import { isWaiting } from "../lib/matrix";
@@ -21,11 +16,13 @@ import { m } from "../paraglide/messages.js";
 import { useAgentUpdate } from "./agent-update";
 import { DeviceActions } from "./device-actions";
 import { DeviceIcon } from "./device-icon";
-import { Button } from "./ui/button";
 import { Badge, Card } from "./ui/card";
+import { ErrorNote } from "./ui/feedback";
 
-// A device as a card: first its state in one word, then its name, its folders with what is
-// wrong in them, the small print, and at most one thing to do. The whole card opens the device.
+// A device as a card: its name and state on top, then the same lines in the same order on every
+// card, each with its label. A line is as high on every card of a row (subgrid), so the eye finds
+// the same thing at the same place. What there is to do stands in the line it is about. The whole
+// card opens the device. Spielstand's device cards are built the same way.
 
 const DOT = {
   neutral: "bg-offline",
@@ -44,6 +41,14 @@ export function StateBadge({ state }: { state: DeviceState }) {
     </Badge>
   );
 }
+
+const STATE_COLOR = {
+  neutral: "text-muted-strong",
+  ok: "text-ok-foreground",
+  info: "text-info-foreground dark:text-info-accent",
+  warn: "text-warn-foreground",
+  danger: "text-danger",
+} as const;
 
 /** The name as the link to the device; `stretch` makes the whole card the link's target. */
 export function DeviceName({
@@ -140,29 +145,24 @@ export function AgentVersion({ overview, device }: { overview: Overview; device:
   );
 }
 
-/**
- * What there is to do, if anything: unblock, or else look at the folder with a problem and update
- * the agent. Neither hides the other. Above the card's link, so a tap does this and does not open
- * the device.
- */
-function CardActions({
-  overview,
-  live,
-  device,
-}: {
-  overview: Overview;
-  live: Live | undefined;
-  device: Device;
-}) {
-  if (!device.approved) return <UnblockAction device={device} />;
-  const issue = folderIssues(overview, live, device)[0];
+/** One line of a card: its label, then what it says. */
+function Line({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="relative z-10 flex flex-wrap items-center gap-2 self-start empty:hidden">
-      {issue && <LookAction issue={issue} device={device} />}
-      <UpdateAction overview={overview} live={live} device={device} />
+    <div className="grid min-h-9 grid-cols-[4.5rem_minmax(0,1fr)] items-baseline gap-3 border-t border-border py-2 pointer-coarse:min-h-11 pointer-coarse:py-3">
+      <dt className="text-xs text-muted-foreground">{label}</dt>
+      <dd className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-[13px] leading-5 pointer-coarse:gap-y-7">
+        {children}
+      </dd>
     </div>
   );
 }
+
+/**
+ * Above the card's link, so a tap does this and does not open the device. For a finger 44 px high,
+ * reaching into the gap of the line (`Line`), which is wide enough for two of them.
+ */
+const ACTION =
+  "relative z-10 cursor-pointer font-medium text-info-foreground underline-offset-4 hover:underline disabled:cursor-default disabled:text-muted-foreground disabled:no-underline pointer-coarse:-my-3 pointer-coarse:py-3 dark:text-info-accent";
 
 function UnblockAction({ device }: { device: Device }) {
   const queryClient = useQueryClient();
@@ -171,40 +171,41 @@ function UnblockAction({ device }: { device: Device }) {
     onSuccess: () => refresh(queryClient),
   });
   return (
-    <Button
-      variant="outline"
-      size="sm"
-      className="relative z-10 self-start"
-      onClick={() => unblock.mutate()}
-      disabled={unblock.isPending}
-    >
-      {m.devices_unblock()}
-    </Button>
+    <>
+      <button
+        type="button"
+        className={ACTION}
+        onClick={() => unblock.mutate()}
+        disabled={unblock.isPending}
+      >
+        {m.devices_unblock()}
+      </button>
+      <ErrorNote error={unblock.error} className="basis-full" />
+    </>
   );
 }
 
 /** On a phone the problem can be an open invitation: its folder says which type to pick in the app. */
-function LookAction({ issue, device }: { issue: FolderIssue; device: Device }) {
-  const text = m.device_action_look({ folder: issue.label });
-  return (
-    <Button asChild variant="outline" size="sm">
-      {issue.kind === "own" ? (
-        <Link
-          to="/folders/$folderId/devices/$deviceId"
-          params={{ folderId: issue.folderId, deviceId: device.id }}
-        >
-          {text}
-        </Link>
-      ) : (
-        <Link to="/folders/$folderId" params={{ folderId: issue.folderId }}>
-          {text}
-        </Link>
-      )}
-    </Button>
+function IssueLink({ issue, device }: { issue: FolderIssue; device: Device }) {
+  const text = `${issue.label}: ${issueText(issue)}`;
+  const className = cn(ACTION, "min-w-0 break-words");
+  return issue.kind === "own" ? (
+    <Link
+      to="/folders/$folderId/devices/$deviceId"
+      params={{ folderId: issue.folderId, deviceId: device.id }}
+      className={className}
+    >
+      {text}
+    </Link>
+  ) : (
+    <Link to="/folders/$folderId" params={{ folderId: issue.folderId }} className={className}>
+      {text}
+    </Link>
   );
 }
 
-function UpdateAction({
+/** The agent's version; when a newer one is due, both and the way to get it. */
+function AgentFact({
   overview,
   live,
   device,
@@ -214,25 +215,73 @@ function UpdateAction({
   device: Device;
 }) {
   const update = useAgentUpdate(overview, live, device);
-  if (!update.due || !device.online) return null;
-  if (!update.canUpdate) {
-    return (
-      <Button asChild variant="outline" size="sm">
-        <Link to="/devices/$deviceId" params={{ deviceId: device.id }}>
-          {m.device_action_update_how()}
-        </Link>
-      </Button>
-    );
-  }
+  if (!device.managed) return m.device_agent_none();
+  if (!update.due)
+    return <span className="font-mono text-xs leading-5">{device.agentVersion || "–"}</span>;
   return (
     <>
-      <Button variant="outline" size="sm" onClick={update.start} disabled={update.disabled}>
-        {m.update_button()}
-      </Button>
-      <span className="text-xs text-muted-foreground" role="status">
-        {update.status()}
+      <span className="font-mono text-xs leading-5 whitespace-nowrap text-warn-foreground">
+        {device.agentVersion} → {overview.version}
+      </span>
+      {device.online &&
+        (update.canUpdate ? (
+          <button
+            type="button"
+            className={ACTION}
+            onClick={update.start}
+            disabled={update.disabled}
+            title={m.update_hint()}
+          >
+            {m.update_button()}
+          </button>
+        ) : (
+          <Link to="/devices/$deviceId" params={{ deviceId: device.id }} className={ACTION}>
+            {m.device_action_update_how()}
+          </Link>
+        ))}
+      <span className="basis-full text-xs text-muted-foreground empty:sr-only" role="status">
+        {update.started && update.status()}
       </span>
     </>
+  );
+}
+
+/** Six rows of the grid around it: the head and five lines, each as high as on its neighbours. */
+const CARD = "row-span-6 grid grid-rows-subgrid gap-0 px-5 pt-5 pb-3";
+const LINES = "row-span-5 grid grid-rows-subgrid gap-0";
+
+/** Icon, name and state; what can be done with the device at the top right. */
+function CardHead({
+  icon,
+  state,
+  children,
+  actions,
+}: {
+  icon: ReactNode;
+  state: DeviceState;
+  children: ReactNode;
+  actions?: ReactNode;
+}) {
+  return (
+    <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-1 pb-4">
+      <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted">{icon}</span>
+      <div className="flex min-w-0 flex-1 flex-col">
+        {children}
+        <span
+          className={cn(
+            "flex items-center gap-1.5 text-[13px] font-medium",
+            STATE_COLOR[state.tone],
+          )}
+        >
+          <span
+            className={cn("size-1.5 shrink-0 rounded-full", DOT[state.tone])}
+            aria-hidden="true"
+          />
+          {state.text}
+        </span>
+      </div>
+      {actions}
+    </div>
   );
 }
 
@@ -253,37 +302,36 @@ export function DeviceCard({
   return (
     <Card
       aria-labelledby={id}
-      className="relative flex h-full flex-col gap-4 bg-background p-5 transition-colors hover:border-border-strong"
+      className={cn(CARD, "relative bg-background transition-colors hover:border-border-strong")}
     >
-      <div className="flex items-start justify-between gap-2">
-        <StateBadge state={state} />
-        <div className="relative z-10 -mt-2 -mr-2">
-          <DeviceActions device={device} />
-        </div>
-      </div>
-      <div className="flex min-w-0 items-center gap-3">
-        <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted">
-          <DeviceIcon kind={device.kind} className="size-5" />
-        </span>
-        <div className="flex min-w-0 flex-col">
-          <h2 id={id} className="flex min-w-0 text-lg">
-            <DeviceName device={device} stretch />
-          </h2>
-          <span className="text-[13px] text-muted-foreground">
-            {statusLine(overview, live, device)}
-          </span>
-        </div>
-      </div>
-      <FolderSummary overview={overview} live={live} device={device} />
-      <div className="mt-auto flex flex-col gap-3">
-        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
-          <span>{m.device_seen({ when: lastSeen(device, now) })}</span>
-          <span aria-hidden="true">·</span>
-          <span>{deviceSystem(device)}</span>
-          <AgentVersion overview={overview} device={device} />
-        </div>
-        <CardActions overview={overview} live={live} device={device} />
-      </div>
+      <CardHead
+        icon={<DeviceIcon kind={device.kind} className="size-5" />}
+        state={state}
+        actions={<DeviceActions device={device} inCard />}
+      >
+        <h2 id={id} className="flex min-w-0 text-base leading-6">
+          <DeviceName device={device} stretch />
+        </h2>
+      </CardHead>
+      <dl className={LINES}>
+        <Line label={m.device_line_now()}>
+          {statusLine(overview, live, device)}
+          {!device.approved && <UnblockAction device={device} />}
+        </Line>
+        <Line label={m.devices_column_folders()}>
+          {deviceFolderCount(overview, device)}
+          {folderIssues(overview, live, device).map((issue) => (
+            <IssueLink key={issue.folderId} issue={issue} device={device} />
+          ))}
+        </Line>
+        <Line label={m.devices_column_agent()}>
+          <AgentFact overview={overview} live={live} device={device} />
+        </Line>
+        <Line label={m.device_line_seen()}>{lastSeen(device, now)}</Line>
+        <Line label={m.device_line_system()}>
+          {device.managed ? osLabel(device.os) : m.device_system_phone()}
+        </Line>
+      </dl>
     </Card>
   );
 }
@@ -291,24 +339,27 @@ export function DeviceCard({
 /** The server as the last card: always there, holding every folder. */
 export function HubCard({ overview }: { overview: Overview }) {
   return (
-    <Card aria-labelledby="device-hub" className="flex h-full flex-col gap-4 bg-subtle p-5">
-      <div>
-        <StateBadge state={{ tone: "ok", text: m.devices_online(), rank: 1 }} />
-      </div>
-      <div className="flex min-w-0 items-center gap-3">
-        <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-muted">
-          <Database className="size-5" aria-hidden="true" />
-        </span>
-        <h2 id="device-hub" className="font-mono text-lg font-semibold">
+    <Card aria-labelledby="device-hub" className={cn(CARD, "bg-subtle")}>
+      <CardHead
+        icon={<Database className="size-5" aria-hidden="true" />}
+        state={{ tone: "ok", text: m.devices_online(), rank: 1 }}
+      >
+        <h2 id="device-hub" className="font-mono text-base leading-6 font-semibold">
           {m.server()}
         </h2>
-      </div>
-      <span className="text-sm text-muted-foreground">
-        {m.devices_hub_holds({ count: overview.folders.length })}
-      </span>
-      <span className="mt-auto truncate font-mono text-xs text-muted-foreground">
-        {overview.hub.address}
-      </span>
+      </CardHead>
+      <dl className={LINES}>
+        <Line label={m.device_line_now()}>{m.device_hub_role()}</Line>
+        <Line label={m.devices_column_folders()}>{overview.folders.length}</Line>
+        <Line label={m.device_line_version()}>
+          <span className="font-mono text-xs leading-5">{overview.version}</span>
+        </Line>
+        <Line label={m.device_line_address()}>
+          <span className="min-w-0 font-mono text-xs leading-5 break-all">
+            {overview.hub.address}
+          </span>
+        </Line>
+      </dl>
     </Card>
   );
 }

@@ -8,6 +8,7 @@ variables (in parentheses); an option on the command line wins over the variable
 ```text
 stellwerk [OPTIONS]                       start the server (the default)
 stellwerk set-password                    set the admin password
+stellwerk backup <DIR>                    back up the database and the hub's identity to a new directory
 stellwerk healthcheck                     exit 0 if the server at --listen is healthy (/api/health)
 stellwerk fetch-syncthing <DIR>           download the pinned Syncthing to DIR and verify it
 ```
@@ -16,19 +17,24 @@ stellwerk fetch-syncthing <DIR>           download the pinned Syncthing to DIR a
 |---|---|---|
 | `--data-dir` (`STELLWERK_DATA`) | `data` (`/data` in the image) | database, hub Syncthing and the hub's copy of every folder; for every command |
 | `--listen` (`STELLWERK_LISTEN`) | `0.0.0.0:8080` | address of the web UI, the API and the agents' WebSocket |
-| `--hub-listen` (`STELLWERK_HUB_LISTEN`) | `tcp://0.0.0.0:22001` | where the hub Syncthing accepts sync connections |
+| `--hub-listen` (`STELLWERK_HUB_LISTEN`) | `tcp://0.0.0.0:22001` | where the hub Syncthing accepts sync connections; applied at every start |
 | `--hub-address` (`STELLWERK_HUB_ADDRESS`) | `tcp://<hostname>:<hub port>` | where the devices reach the hub; set it in a container and behind NAT |
 | `--public-url` (`STELLWERK_PUBLIC_URL`) | – | the address the devices use for the web port, e.g. `https://sync.example.org`; announced in the LAN |
 | `--lan-pairing` (`STELLWERK_LAN_PAIRING`) | `true` | announce the server via mDNS and let devices without a code wait for approval; `false` turns both off |
 | `--syncthing` (`STELLWERK_SYNCTHING`) | download the pinned release | use this Syncthing binary instead (the image sets `/opt/syncthing/syncthing`) |
-| `--ca-cert` (`STELLWERK_CA_CERT`) | – | the certificate (PEM) of a private CA behind the server's HTTPS; served at `/ca.crt`, its fingerprint goes into the pairing command ([private CA](installation.md#behind-a-private-ca)) |
-| `--webhook-url` (`STELLWERK_WEBHOOK_URL`) | – | send a notice to this `http`/`https` address on a new conflict, an error applying the configuration on a device and a device away too long ([Webhook](#webhook)) |
+| `--ca-cert` (`STELLWERK_CA_CERT`) | – | the certificate (PEM) of a private CA behind the server's HTTPS; the first certificate in the file is served at `/ca.crt`, its fingerprint goes into the pairing command ([private CA](installation.md#behind-a-private-ca)) |
+| `--webhook-url` (`STELLWERK_WEBHOOK_URL`) | – | send a notice to this `http`/`https` address on new conflicts, an error applying the configuration on a device, a folder that stopped, a device away too long, many files deleted at once and a server running out of space ([Webhook](#webhook)) |
 | `--webhook-away-hours` (`STELLWERK_WEBHOOK_AWAY_HOURS`) | `72` | how long a device may be offline before the webhook reports it |
 | `--version`, `--help` | | |
 
 `set-password` stores the password's argon2id hash and logs out every session. At a terminal it
 asks twice and doesn't show what you type; otherwise it reads one line from standard input, e.g.
 `stellwerk set-password <<< 'a long password'`.
+
+`backup` creates the directory, copies the database and the hub's `cert.pem` and `key.pem` into it and
+lets only its owner read them. It works while the server runs, and refuses a directory that exists.
+The files of the folders and the hub's index are not in it
+([Backup and restore](installation.md#sichern-und-wiederherstellen)).
 
 ### Webhook { #webhook }
 
@@ -49,21 +55,25 @@ ntfy, Gotify, Matrix or a script that writes a mail can tell you without opening
 
 | `event` | When | `text` |
 |---|---|---|
-| `conflict` | a new conflict on the hub, once per conflict copy, also across restarts | the path of the original in the folder |
-| `error` | a device could not apply part of the configuration; an error that stays is sent once, and again only after it was gone. At most 20 per device one by one, then one notice with the number of the others | the device's error |
+| `conflict` | a new conflict on the hub, once per conflict copy, also across restarts; more than five in a folder at once are one notice | the path of the original in the folder, or how many |
+| `error` | a device could not apply part of the configuration; an error that stays is sent once, and again only after it was gone. At most 20 per device one by one, then one notice with the number of the others. `folder` is set when the error is about one. Also a folder that Syncthing stopped on a device or on the server (then `device` is `null`), for example because a drive is not mounted: after one to two minutes, once until it runs again, and again after the server restarts; more than five on one device are one notice | what Syncthing or the system said |
 | `away` | a device has been offline for `--webhook-away-hours`; once per absence, and again after the server restarts, five minutes after the start at the earliest | empty; `lastSeen` is when it was last connected |
+| `deleted` | a device deleted at least 100 files in a folder within 30 seconds, and either 100 more than it changed or over twice as many (so a renamed directory is none); the server still has them as versions, unless versions are off for the folder, which `message` says | how many |
+| `space` | the server's disk is nearly full: less than a tenth free, on a large disk less than 20 GB; once until there is enough again, and again after the server restarts | how much is left |
 
 `at` and `lastSeen` are Unix seconds; `device` and `folder` are names, or `null` where none
 applies; `message` is one English sentence to show as it is. The body holds names, never file
 contents. Each notice is sent once, in the background, with a 10 s timeout: a receiver that is
 down or slow holds nothing up, and the failure goes to the log (without the address, which may
-carry a token). What was reported once is remembered in the database, so a restart repeats neither a conflict nor an error; only a device that is still away is reported again.
+carry a token). A receiver that redirects with 307 or 308 gets the notice at the new address; any
+other redirect would drop its contents, so it counts as a failure. What was reported once is remembered in the database, so a restart repeats neither a conflict nor an error; only a device that is still away, a folder that is still stopped and a disk that is still nearly full are reported again.
 
 ### Server data directory { #datenverzeichnis-der-zentrale }
 
 | Path | Contents |
 |---|---|
-| `stellwerk.db` | SQLite database: admin, sessions, devices, folders, shares, pairing codes, activity |
+| `stellwerk.db` | SQLite database: admin, sessions, devices, folders, shares, pairing codes, activity; while the server runs also `stellwerk.db-wal` and `stellwerk.db-shm` |
+| `stellwerk.db.schema-<number>` | the database as it was before an update migrated it from this schema ([Going back](installation.md#going-back)) |
 | `hub/` | home of the hub Syncthing: `cert.pem`/`key.pem` (its identity), `config.xml`, index database, `stellwerk-syncthing.log` |
 | `folders/<Syncthing folder ID>/` | the hub's copy of every folder; old versions in `.stversions/` inside it |
 | `syncthing-bin/` | the downloaded and verified Syncthing release |
@@ -78,6 +88,7 @@ stellwerk-agent run [--name NAME] [--syncthing PATH]
 stellwerk-agent status [--json]              how the running agent is doing
 stellwerk-agent service install              run in the background from login on
 stellwerk-agent service uninstall            stop and remove the background service
+stellwerk-agent licenses                     the third-party libraries in it and their licenses
 ```
 
 | Option | Applies to | What it does |
@@ -121,7 +132,7 @@ agent.
 is given, and starts it. Run it again after moving the binary, or to restart the agent.
 
 On Windows there is a second program, `stellwerk-agent-background.exe`: the same agent without a
-console window, which the task starts at login. It runs `run` and writes its log to `agent.log`.
+console window, which the task starts at login and whenever it doesn't run. It runs `run` and writes its log to `agent.log`.
 
 ### Agent data directory { #agent-data-directory }
 
@@ -136,10 +147,12 @@ By default:
 | Path | Contents |
 |---|---|
 | `agent.json` | the server's address, the device's secret key and, until pairing, the code; readable only by the user |
-| `syncthing/` | home of the agent's Syncthing: identity, configuration, index database |
+| `syncthing/` | home of the agent's Syncthing: identity, configuration, index database; `replaced-ignores/` holds the ignore patterns that folders had before Stellwerk took them over |
 | `syncthing-bin/` | the downloaded and verified Syncthing release |
 | `agent.log` | the log on macOS and Windows (on Linux it goes to the journal) |
 | `status.json` | the running agent's status for `stellwerk-agent status`; rewritten on every change and once a minute, removed when the agent stops |
+| `agent.lock` | locked while an agent runs, so that no second one starts with this directory |
+| `update.json` | after an update, until the new version has proved itself: the versions and the number of starts |
 | `stop` | written by `service uninstall` to ask a running agent to stop; removed by the agent |
 | `ignore.d/*.list` | exclusions that other programs on this device write (below) |
 
@@ -159,8 +172,12 @@ pattern from the folder's root that matches exactly that path (characters that S
 read specially are escaped, with `\` or `|` on Windows). A path that reaches the folder through a
 link counts as inside it. The pattern goes before the first line with `!` or `#include`, because
 Syncthing stops at the first matching pattern. The agent applies the lists with every desired state
-and rereads them every 10 seconds, so a changed list takes effect without the server; if applying
-fails, it tries again after a pause that grows up to an hour. The lists stay on the device: the
+and rereads them every 10 seconds, so a changed list takes effect without the server, once two
+readings in a row are the same; if applying fails, it tries again after a pause that grows up to an
+hour. While a list cannot be read, the exclusions stay as they were. If the agent has not read the
+lists since it last connected, it changes nothing in Syncthing and shows the reason as an error on
+the device. Programs should write a list to another name and rename it, so that the agent never sees
+half of it. The lists stay on the device: the
 patterns from the server are unchanged, and every other device gets the same exclusions from its
 own list.
 
@@ -168,10 +185,10 @@ own list.
 
 Both programs log to standard error, at level `info` by default. `RUST_LOG` changes that, e.g.
 `RUST_LOG=debug` or `RUST_LOG=stellwerk_engine=debug,info`. The Syncthing instances log to
-`stellwerk-syncthing.log` in their home directory; the log of the previous start stays as
-`stellwerk-syncthing.log.1`. The agent warns once about a connection problem; while the same problem
-repeats, it logs each further attempt only at level `debug`, so `agent.log` doesn't grow while the
-server cannot be reached.
+`stellwerk-syncthing.log` in their home directory. The log starts over at every start and at 10 MB;
+the previous one stays as `stellwerk-syncthing.log.1`. The agent warns once about a connection
+problem; while the same problem repeats, it logs each further attempt only at level `debug`, so
+`agent.log` doesn't grow while the server cannot be reached.
 
 ## Ports { #ports }
 
@@ -187,7 +204,7 @@ server cannot be reached.
 
 | What | Value |
 |---|---|
-| pairing code | valid for 15 minutes, works once; only its hash is stored |
+| pairing code | valid for 15 minutes, works once; only its hash is stored, and deleted with a new code a day later |
 | API token | until revoked or until a new admin password is set; only its hash is stored |
 | login session | 30 days; logins are checked one after another, and a failed login waits half a second, twice as long with each further failure in a row, up to 8 s |
 | waiting devices (LAN pairing) | at most 20, in memory, gone when the agent disconnects or the server restarts |
@@ -200,12 +217,16 @@ server cannot be reached.
 | agent update | 170 s per file |
 | hub resync | after an error 1 s, doubling up to 60 s, until it works or the revision changes |
 | live status from a device | on change, at most about once a second |
-| activity “changed N files” | counted per device and folder over 30 seconds |
-| conflict scan on the hub | every 30 seconds and after resolving a conflict |
+| activity “changed N files”, “deleted N files” | counted per device and folder over 30 seconds |
+| reading in changed files | after 2 seconds; a file that keeps changing, and deletions while other files change, after 60 seconds at the latest |
+| stopped folders | checked every minute, reported when two checks in a row find one |
+| conflict scan on the hub | 30 seconds after the last one, after a long scan 20 times as long as it took, at most 10 minutes; at once after resolving a conflict |
 | last seen | noted every minute for every device that is online |
 | webhook | a device away is checked every minute, first 5 minutes after the start; each notice gets 10 s |
 | conflict and version diff | UTF-8 text files up to 256 KB and 2,000 lines |
 | versions on the hub | staggered, 365 days for a new folder; per folder off, 30 or 90 days, 1 or 3 years ([Settings](user-guide.md#settings-rename-ignore-patterns-remove)) |
+| folder name | at most 100 characters, each name once, ignoring case |
+| free space on the server | checked every minute; low below a tenth of the disk, at most 20 GB |
 | default path of a new share | `~/Stellwerk/<folder name>`; characters and names Windows refuses are replaced |
 | search on a device | 8 levels deep, 50 hits, 10 s on the device; the server waits 15 s |
 | folder picker response | the server waits 5 s |

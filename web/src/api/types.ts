@@ -69,6 +69,8 @@ export const overviewSchema = z.object({
     address: z.string(),
     /** Free space where the hub keeps the folders; null where the Zentrale cannot read it. */
     freeBytes: z.number().nullable(),
+    /** Whether that is so little that someone should act. */
+    lowSpace: z.boolean().optional(),
   }),
   devices: z.array(deviceSchema),
   folders: z.array(folderSchema),
@@ -80,6 +82,10 @@ export type Overview = z.infer<typeof overviewSchema>;
 export const leftoverSchema = z.object({ name: z.string(), bytes: z.number() });
 export type Leftover = z.infer<typeof leftoverSchema>;
 export const leftoversSchema = z.array(leftoverSchema);
+
+/** What became of a removed folder's copy on the hub, if it was to go too. */
+export const removedSchema = z.object({ hubCopyDeleted: z.boolean() });
+export type Removed = z.infer<typeof removedSchema>;
 
 /** The answer to a change of shares: the revision it became. */
 export const revisionSchema = z.object({ revision: z.number() });
@@ -110,6 +116,8 @@ export const eventSchema = z.object({
   folderId: z.string().nullable(),
   kind: z.string(),
   text: z.string(),
+  /** The API token that changed the configuration; none in the browser and for other events. */
+  token: z.string().nullish(),
 });
 export type ActivityEvent = z.infer<typeof eventSchema>;
 
@@ -184,6 +192,13 @@ export const pendingPhoneSchema = z.object({
 });
 export type PendingPhone = z.infer<typeof pendingPhoneSchema>;
 
+const applyErrorsSchema = z.object({
+  folders: z.record(z.string(), z.string()),
+  device: z.string().optional(),
+  /** About a folder it should not have any more. */
+  other: z.string().optional(),
+});
+
 /** What is happening right now (crates/zentrale/src/live.rs), by the Zentrale's IDs. */
 export const liveSchema = z.object({
   devices: z.record(
@@ -200,14 +215,17 @@ export const liveSchema = z.object({
     folders: z.record(z.string(), folderViewSchema),
     completion: z.record(z.string(), z.record(z.string(), completionSchema)),
   }),
+  /** By device ID, as long as it reports them. */
+  applyErrors: z.record(z.string(), applyErrorsSchema).optional(),
   conflicts: z.record(z.string(), z.array(conflictSchema)),
   waiting: z.array(waitingSchema).default([]),
   pending: z.array(pendingPhoneSchema).default([]),
 });
 export type Live = z.infer<typeof liveSchema>;
 
+/** A `patch` is put together with the state before it first (backend/live.ts). */
 export const uiMessageSchema = z.object({
-  type: z.literal("update"),
+  type: z.enum(["update", "patch"]),
   revision: z.number(),
   online: z.array(z.string()),
   status: liveSchema,
@@ -306,7 +324,8 @@ export type ApiToken = z.infer<typeof apiTokenSchema>;
 export const createdTokenSchema = apiTokenSchema.extend({ secret: z.string() });
 export type CreatedToken = z.infer<typeof createdTokenSchema>;
 
-export type Keep = "original" | "copy" | "both";
+/** What stays of a conflict; which is „newer“ the server decides from the files. */
+export type Keep = "original" | "copy" | "newer" | "both";
 
 /** One cell of the matrix as the API takes it; `mode: null` is "off". */
 export type ShareChange = {
@@ -327,8 +346,11 @@ export type Api = {
   overview(): Promise<Overview>;
   createFolder(label: string): Promise<Folder>;
   updateFolder(id: string, patch: FolderPatch): Promise<void>;
-  /** With `deleteHubCopy`, the copy on the hub goes too, with all its versions. */
-  deleteFolder(id: string, deleteHubCopy?: boolean): Promise<void>;
+  /**
+   * With `deleteHubCopy`, the copy on the hub goes too, with all its versions; if the hub does not
+   * let go of it in time, the folder is removed all the same and the copy stays a leftover.
+   */
+  deleteFolder(id: string, deleteHubCopy?: boolean): Promise<Removed>;
   /** Directories on the hub that no folder uses any more. */
   leftovers(): Promise<Leftover[]>;
   deleteLeftover(name: string): Promise<void>;

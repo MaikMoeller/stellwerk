@@ -1,23 +1,22 @@
 //! Shared state of a running Zentrale: the store, the hub, the current revision and who is
 //! connected right now.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
 
 use tokio::sync::{Notify, watch};
 
 use stellwerk_engine::Client;
 use stellwerk_engine::files::Conflict;
 use stellwerk_engine::monitor::Snapshot;
-use stellwerk_protocol::messages::{Directory, Matches, Status};
-use stellwerk_protocol::out_of_sync::{FolderFiles, Reverted};
+use stellwerk_protocol::messages::{ApplyError, Status};
 
 use crate::arrivals::{Arrival, Arrivals};
-use crate::browse::{self, BrowseError, Jobs, Request};
+use crate::browse::Jobs;
 use crate::ca::Ca;
 use crate::files::Conflicts;
+use crate::folder_locks::FolderLocks;
 use crate::live::{DeviceLive, Live};
 use crate::model::{Config, Hub};
 use crate::phones;
@@ -47,6 +46,7 @@ struct Inner {
     /// Held during a search for conflicts, so that a slow one does not overwrite a newer one.
     conflict_search: tokio::sync::Mutex<()>,
     conflict_search_wanted: Notify,
+    folder_locks: FolderLocks,
     revision: watch::Sender<u64>,
     /// Connected agents by device ID.
     online: Mutex<BTreeMap<String, Connection>>,
@@ -58,8 +58,14 @@ struct Inner {
     lan_pairing: AtomicBool,
     waiting: Mutex<Waiting>,
     arrivals: Mutex<Arrivals>,
-    /// Failed logins in a row; held while a password is checked, so checks run one at a time.
-    login_failures: tokio::sync::Mutex<u32>,
+    /// Syncthing IDs of removed computers the hub has yet to turn away.
+    turned_away: Mutex<BTreeSet<String>>,
+    /// Falsche Anmeldungen in Folge; gesperrt, solange ein Passwort geprüft wird, damit die
+    /// Prüfungen einzeln laufen.
+    login_failures: Arc<tokio::sync::Mutex<u32>>,
+    /// Gesperrt, solange eine falsche Anmeldung ihre Strafzeit wartet, damit die Strafzeiten
+    /// nacheinander laufen.
+    login_penalty: tokio::sync::Mutex<()>,
     /// The private CA devices are told to trust, set once at start.
     ca: OnceLock<Ca>,
     webhook: OnceLock<Webhook>,
@@ -76,6 +82,7 @@ impl App {
                 conflicts: Mutex::default(),
                 conflict_search: tokio::sync::Mutex::default(),
                 conflict_search_wanted: Notify::new(),
+                folder_locks: FolderLocks::default(),
                 revision: watch::Sender::new(revision),
                 online: Mutex::default(),
                 connections: AtomicU64::new(0),
@@ -84,7 +91,9 @@ impl App {
                 lan_pairing: AtomicBool::new(false),
                 waiting: Mutex::default(),
                 arrivals: Mutex::default(),
-                login_failures: tokio::sync::Mutex::default(),
+                turned_away: Mutex::default(),
+                login_failures: Arc::default(),
+                login_penalty: tokio::sync::Mutex::default(),
                 ca: OnceLock::new(),
                 webhook: OnceLock::new(),
             }),
@@ -102,6 +111,11 @@ impl App {
     /// The hub's Syncthing API.
     pub fn hub_client(&self) -> &Client {
         &self.inner.hub_client
+    }
+
+    /// Held while the files of a folder on the hub are changed.
+    pub fn folder_locks(&self) -> &FolderLocks {
+        &self.inner.folder_locks
     }
 
     pub fn conflicts(&self) -> BTreeMap<String, Vec<Conflict>> {
@@ -145,18 +159,21 @@ impl App {
     /// Call after every change: agents and hub get the new desired state.
     pub async fn changed(&self) -> Result<()> {
         let revision = self.inner.store.revision().await?;
-        self.inner.revision.send_if_modified(|current| {
-            let modified = *current != revision;
-            *current = revision;
-            modified
-        });
+        self.inner
+            .revision
+            .send_if_modified(|reported| advance(reported, revision));
         self.tick();
         Ok(())
     }
 
-    /// Failed logins in a row. Lock it around checking a password.
-    pub fn login_failures(&self) -> &tokio::sync::Mutex<u32> {
+    /// Falsche Anmeldungen in Folge. Sperren, solange ein Passwort geprüft wird.
+    pub fn login_failures(&self) -> &Arc<tokio::sync::Mutex<u32>> {
         &self.inner.login_failures
+    }
+
+    /// Sperren, solange eine falsche Anmeldung ihre Strafzeit wartet.
+    pub fn login_penalty(&self) -> &tokio::sync::Mutex<()> {
+        &self.inner.login_penalty
     }
 
     /// Something the UI shows changed.
@@ -187,6 +204,30 @@ impl App {
             },
         );
         self.tick();
+    }
+
+    /// What the device could not apply when it last tried; without any, it is up to date.
+    pub fn set_apply_errors(&self, device_id: &str, errors: &[ApplyError]) {
+        {
+            let open = &mut lock(&self.inner.live).apply_errors;
+            if errors.is_empty() {
+                open.remove(device_id);
+            } else {
+                open.insert(device_id.to_string(), errors.to_vec());
+            }
+        }
+        self.tick();
+    }
+
+    /// The hub should turn away the Syncthing of a computer that was removed: it runs on with its
+    /// agent and would knock like a new phone. [`crate::hub`] does it with its next reconcile.
+    pub fn turn_away(&self, syncthing_id: &str) {
+        lock(&self.inner.turned_away).insert(syncthing_id.to_string());
+    }
+
+    /// Whom to turn away since the last time.
+    pub fn take_turned_away(&self) -> BTreeSet<String> {
+        std::mem::take(&mut lock(&self.inner.turned_away))
     }
 
     pub fn set_hub_snapshot(&self, snapshot: Snapshot) {
@@ -258,65 +299,9 @@ impl App {
         online
     }
 
-    /// A directory on a connected device, for the folder picker.
-    pub async fn browse(&self, device_id: &str, path: String) -> Result<Directory, BrowseError> {
-        let request = Request::Browse { path };
-        browse::listing(self.ask(device_id, request, browse::ANSWER_TIMEOUT).await?)
-    }
-
-    /// Directories on a connected device whose name matches `query`, below `path` (its home
-    /// directory when empty).
-    pub async fn search(
-        &self,
-        device_id: &str,
-        path: String,
-        query: String,
-    ) -> Result<Matches, BrowseError> {
-        let request = Request::Search { path, query };
-        browse::matches(self.ask(device_id, request, browse::SEARCH_TIMEOUT).await?)
-    }
-
-    /// Asks a connected agent to replace itself with this Zentrale's version.
-    pub async fn update_agent(&self, device_id: &str) -> Result<(), BrowseError> {
-        let version = env!("CARGO_PKG_VERSION").to_string();
-        let request = Request::Update { version };
-        browse::updated(self.ask(device_id, request, browse::UPDATE_TIMEOUT).await?)
-    }
-
-    /// Why a folder (its engine ID) is not complete on a connected device; `paths` are what the
-    /// hub counts as missing there.
-    pub async fn out_of_sync(
-        &self,
-        device_id: &str,
-        folder: String,
-        paths: Vec<String>,
-        limit: u32,
-    ) -> Result<FolderFiles, BrowseError> {
-        let request = Request::OutOfSync {
-            folder,
-            paths,
-            limit,
-        };
-        browse::out_of_sync(
-            self.ask(device_id, request, browse::OUT_OF_SYNC_TIMEOUT)
-                .await?,
-        )
-    }
-
-    /// Gives up the local changes in a folder (its engine ID) that a device only receives.
-    pub async fn revert(&self, device_id: &str, folder: String) -> Result<Reverted, BrowseError> {
-        let request = Request::Revert { folder };
-        browse::reverted(self.ask(device_id, request, browse::REVERT_TIMEOUT).await?)
-    }
-
-    async fn ask(
-        &self,
-        device_id: &str,
-        request: Request,
-        timeout: Duration,
-    ) -> Result<browse::Answer, BrowseError> {
-        let jobs = self.online().get(device_id).map(|c| c.jobs.clone());
-        browse::ask(jobs, request, timeout).await
+    /// Where requests to a connected device's agent go; `None` while it is offline.
+    pub(crate) fn jobs(&self, device_id: &str) -> Option<Jobs> {
+        self.online().get(device_id).map(|c| c.jobs.clone())
     }
 
     pub fn ca(&self) -> Option<&Ca> {
@@ -394,4 +379,28 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Setzt die gemeldete Revision, aber nie zurück: Von zwei Änderungen, die sich überholen, kann die
+/// spätere ihre schon gemeldet haben. Sagt, ob sie neu ist.
+fn advance(reported: &mut u64, revision: u64) -> bool {
+    let newer = revision > *reported;
+    if newer {
+        *reported = revision;
+    }
+    newer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::advance;
+
+    #[test]
+    fn the_reported_revision_never_goes_back() {
+        let mut reported = 78;
+        assert!(advance(&mut reported, 80));
+        assert!(!advance(&mut reported, 79), "overtaken by 80");
+        assert_eq!(reported, 80);
+        assert!(!advance(&mut reported, 80), "nothing new");
+    }
 }

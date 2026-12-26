@@ -5,13 +5,13 @@ import type { Conflict, Device, FileContent, Folder, Keep } from "../api/types";
 import { api } from "../backend";
 import { eventsQuery, statusQuery } from "../backend/queries";
 import { conflictLines, type DiffLine } from "../lib/diff";
-import { errorMessage } from "../lib/errors";
 import { ago, bothName, nowSeconds } from "../lib/format";
 import { formatBytes } from "../lib/live";
 import { m } from "../paraglide/messages.js";
 import { DiffText } from "./diff-text";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
+import { ErrorNote } from "./ui/feedback";
 
 function Side({
   title,
@@ -101,7 +101,7 @@ export function ConflictCard({
           <span className="text-[13px] text-muted-foreground">{m.conflict_explained()}</span>
         </div>
       </div>
-      {content.error && <p className="text-sm text-danger">{errorMessage(content.error)}</p>}
+      <ErrorNote error={content.error} />
       <div className="grid grid-cols-[repeat(auto-fit,minmax(min(320px,100%),1fr))] gap-3">
         <Side
           title={m.conflict_current()}
@@ -132,7 +132,7 @@ export function ConflictCard({
           {m.conflict_keep_both()}
         </Button>
       </div>
-      {resolve.error && <p className="text-sm text-danger">{errorMessage(resolve.error)}</p>}
+      <ErrorNote error={resolve.error} />
     </Card>
   );
 }

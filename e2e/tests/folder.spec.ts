@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { pickMode } from "./pick-mode";
 
 test("mode and path are set per device", async ({ page }) => {
   await page.goto("/folders");
@@ -78,39 +79,39 @@ test("a new folder starts from a folder picked on a device", async ({ page }) =>
 
   await page.getByRole("button", { name: "Ordner auf workbench auswählen" }).click();
   const picker = page.getByRole("dialog", { name: "Ordner auf workbench" });
+  // Not in Pictures or Projects, which are folders of their own there: the server refuses that.
   await picker.getByRole("button", { name: "Pictures" }).click();
-  await picker.getByRole("button", { name: "Holidays 2026" }).click();
-  await expect(picker.getByLabel("Pfad", { exact: true })).toHaveValue(
-    "/home/demo/Pictures/Holidays 2026",
-  );
+  await picker.getByRole("button", { name: "Eine Ebene höher" }).click();
+  await picker.getByRole("button", { name: "Downloads" }).click();
+  await expect(picker.getByLabel("Pfad", { exact: true })).toHaveValue("/home/demo/Downloads");
   await picker.getByRole("button", { name: "Diesen Ordner wählen" }).click();
   await expect(picker).toBeHidden();
 
   await expect(page.getByRole("textbox", { name: "Ordner auf workbench" })).toHaveValue(
-    "/home/demo/Pictures/Holidays 2026",
+    "/home/demo/Downloads",
   );
-  await expect(page.getByLabel("Name")).toHaveValue("Holidays 2026");
+  await expect(page.getByLabel("Name")).toHaveValue("Downloads");
   await page.getByRole("button", { name: "Anlegen" }).click();
 
-  await page.getByRole("link", { name: "Holidays 2026" }).click();
+  await page.getByRole("link", { name: "Downloads" }).click();
   await expect(page.getByRole("combobox", { name: "Modus für workbench" })).toHaveText(
     "Senden & empfangen",
   );
-  await expect(page.getByLabel("Pfad auf workbench")).toHaveValue(
-    "/home/demo/Pictures/Holidays 2026",
-  );
+  await expect(page.getByLabel("Pfad auf workbench")).toHaveValue("/home/demo/Downloads");
 });
 
 test("the picker walks a Windows device's drives and is off for offline devices", async ({
   page,
 }) => {
-  await page.goto("/folders");
-  await page.getByRole("link", { name: /Photos/ }).click();
+  await page.goto("/folders/documents");
   await expect(
     page.getByRole("button", { name: "office-pc ist offline – Pfad von Hand eintragen" }),
   ).toBeDisabled();
-  // Not on the laptop yet: the picker opens once the folder is.
-  await expect(page.getByRole("button", { name: "Ordner auf laptop auswählen" })).toBeDisabled();
+  await page.goto("/folders");
+  await page.getByRole("link", { name: /Photos/ }).click();
+  // Not on the laptop yet: no path and no picker until the folder is.
+  await expect(page.getByRole("combobox", { name: "Modus für laptop" })).toHaveText("Aus");
+  await expect(page.getByRole("button", { name: "Ordner auf laptop auswählen" })).toHaveCount(0);
   await page.getByRole("combobox", { name: "Modus für laptop" }).click();
   await page.getByRole("option", { name: "Senden & empfangen" }).click();
 
@@ -156,9 +157,9 @@ test("unsaved rows outlive leaving the page and follow what is saved elsewhere",
 
   // The matrix changes the mode meanwhile: only the path is still unsaved.
   await page.getByRole("link", { name: "Übersicht" }).click();
-  await page.getByRole("button", { name: /^Projects auf laptop: Beides/ }).click();
+  await pickMode(page, "Projects auf laptop: Beides", "Senden");
   await page.getByRole("button", { name: "Anwenden" }).click();
-  await expect(page.getByText(/^Angewendet/)).toBeVisible();
+  await expect(page.getByText("Gespeichert, wird an die Geräte übertragen.")).toBeVisible();
   await page.getByRole("link", { name: "Projects", exact: true }).click();
   await expect(path).toHaveValue("D:\\Code");
   await expect(page.getByRole("combobox", { name: "Modus für laptop" })).toHaveText(/Nur senden/);

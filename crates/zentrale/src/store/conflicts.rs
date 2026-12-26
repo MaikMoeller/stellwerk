@@ -71,9 +71,9 @@ mod tests {
             "ALTER TABLE devices DROP COLUMN apply_errors",
             "DELETE FROM _sqlx_migrations WHERE version = 5",
         ] {
-            sqlx::query(undo).execute(&store.pool).await.unwrap();
+            sqlx::query(undo).execute(&store.writer).await.unwrap();
         }
-        store.pool.close().await;
+        store.close().await;
 
         let store = Store::open(&file).await.unwrap();
         let hub = Hub {

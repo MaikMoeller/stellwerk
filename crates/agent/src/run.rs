@@ -2,22 +2,23 @@
 //! a growing pause when the connection drops.
 
 use std::future::Future;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use tokio::sync::watch;
 use tokio::task::JoinSet;
 
-use stellwerk_engine::Client;
 use stellwerk_engine::download::ensure_syncthing;
 use stellwerk_engine::monitor::{self, Snapshot};
 use stellwerk_engine::pin::SYNCTHING_VERSION;
 use stellwerk_engine::process::{Instance, SpawnOptions, free_port, start};
 
 use crate::config::{self, AgentConfig};
-use crate::session::{self, End, Ended, Report};
+use crate::session::{self, Agent, End, Ended, Report};
 use crate::status::Feed;
 use crate::status_file;
+use crate::trial::Trial;
+use crate::updates::Updates;
 
 /// Where the agent's Syncthing accepts sync connections.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -48,9 +49,20 @@ pub fn tray_wanted(setting: Option<&str>) -> bool {
 const MIN_PAUSE: Duration = Duration::from_secs(1);
 const MAX_PAUSE: Duration = Duration::from_secs(30);
 const REJECTED_PAUSE: Duration = Duration::from_secs(60);
+/// So lange hat die Antwort auf ein Update Zeit, bevor der Agent in die neue Version neu startet.
+const ANSWER_TIME: Duration = Duration::from_secs(5);
 
 /// Runs until `shutdown` completes, then stops Syncthing.
 pub async fn run(options: Options, shutdown: impl Future<Output = ()>) -> anyhow::Result<()> {
+    run_on_trial(options, None, shutdown).await
+}
+
+/// [`run`] für eine Version, die sich nach einem Update vielleicht noch bewähren muss.
+pub async fn run_on_trial(
+    options: Options,
+    trial: Option<Trial>,
+    shutdown: impl Future<Output = ()>,
+) -> anyhow::Result<()> {
     let data_dir = &options.data_dir;
     let mut config = config::load(data_dir)?;
     tokio::pin!(shutdown);
@@ -89,23 +101,28 @@ pub async fn run(options: Options, shutdown: impl Future<Output = ()>) -> anyhow
         feed.subscribe(),
         status.clone(),
     ));
+    if let Some(trial) = trial {
+        tasks.spawn(trial.watch(feed.subscribe()));
+    }
     #[cfg(target_os = "linux")]
     if options.tray {
         spawn_tray(&mut tasks, &config, &report, &feed, &status);
     }
 
-    let session = Session {
+    let updates = Updates::default();
+    let agent = Agent {
         data_dir,
-        client: &client,
+        syncthing: &client,
         report: &report,
         feed: &feed,
+        updates: &updates,
     };
     // Syncthing runs with --no-restart: when it exits, the agent exits with an error and the
-    // service manager (systemd Restart=on-failure, launchd KeepAlive, the task's
-    // RestartOnFailure) starts both again, instead of the agent reporting a dead Syncthing.
+    // service manager (systemd Restart=on-failure, launchd KeepAlive, the trigger of the Windows
+    // task that repeats every minute) starts both again, instead of the agent reporting a dead Syncthing.
     let mut updated = false;
     let exited = tokio::select! {
-        () = follow_zentrale(session, &mut config, &mut status) => {
+        () = follow_zentrale(agent, &mut config, &mut status) => {
             updated = true;
             None
         }
@@ -164,35 +181,20 @@ fn spawn_tray(
     crate::tray::spawn(tasks, feed.subscribe(), snapshots.clone(), context);
 }
 
-/// Was jede Sitzung mit der Zentrale braucht und sich zwischen ihnen nicht ändert.
-#[derive(Clone, Copy)]
-struct Session<'a> {
-    data_dir: &'a Path,
-    client: &'a Client,
-    report: &'a Report,
-    feed: &'a Feed,
-}
-
 /// Hält die Verbindung zur Zentrale, mit wachsender Pause nach Fehlern; endet nur nach einem
 /// Update.
 async fn follow_zentrale(
-    session: Session<'_>,
+    agent: Agent<'_>,
     config: &mut AgentConfig,
     status: &mut watch::Receiver<Snapshot>,
 ) {
     let mut pause = MIN_PAUSE;
     let mut last_problem: Option<String> = None;
     loop {
-        let Ended { welcomed, how } = session::run(
-            session.data_dir,
-            config,
-            session.client,
-            session.report,
-            status,
-            session.feed,
-            session::HEARTBEAT,
-        )
-        .await;
+        let Ended { welcomed, how } = tokio::select! {
+            ended = session::run(agent, config, status, session::HEARTBEAT) => ended,
+            () = replaced_and_answered(agent.updates) => return,
+        };
         if matches!(how, Ok(End::Updated)) {
             return;
         }
@@ -219,8 +221,18 @@ async fn follow_zentrale(
         last_problem = problem;
         let (wait, next) = backoff(how.as_ref().ok(), pause);
         pause = next;
-        tokio::time::sleep(wait).await;
+        tokio::select! {
+            () = tokio::time::sleep(wait) => {}
+            () = agent.updates.replaced() => return,
+        }
     }
+}
+
+/// Endet nach einem Update, dessen Sitzung nicht selbst endete: Sie ist längst weg, oder die
+/// Antwort kommt nicht durch.
+async fn replaced_and_answered(updates: &Updates) {
+    updates.replaced().await;
+    tokio::time::sleep(ANSWER_TIME).await;
 }
 
 /// How long to wait before connecting again after a session that `ended` (`None`: failed), and

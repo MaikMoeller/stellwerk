@@ -47,17 +47,19 @@ pub fn for_device(config: &Config, hub: &Hub, device_id: &str) -> Option<Desired
 }
 
 /// The desired state of the hub: every approved device a peer, every folder present. Two
-/// devices reporting the same Syncthing ID (a copied Syncthing home) count once, so the
-/// reconciler does not refuse the whole state for a duplicate peer.
+/// devices with the same Syncthing ID (a copied Syncthing home, or stored twice by an older
+/// version) are one peer, so the reconciler does not refuse the whole state for a duplicate; that
+/// peer gets the folders of both.
 pub fn for_hub(config: &Config, hub: &Hub) -> DesiredState {
-    let mut seen = BTreeSet::from([hub.syncthing_id.as_str()]);
+    let mut seen = BTreeSet::new();
     let approved: Vec<&Device> = config
         .devices
         .iter()
-        .filter(|device| device.approved && seen.insert(device.syncthing_id.as_str()))
+        .filter(|device| device.approved && device.syncthing_id != hub.syncthing_id)
         .collect();
     let peers = approved
         .iter()
+        .filter(|device| seen.insert(device.syncthing_id.as_str()))
         .map(|device| Peer {
             device_id: DeviceId::new(&device.syncthing_id),
             name: device.name.clone(),

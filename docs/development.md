@@ -27,6 +27,7 @@ too.
 - [Bun](https://bun.com) (the version in `packageManager` of `package.json`): installs the packages
   and runs the scripts, Vite and the Playwright runner
 - for the docs: Python and `pip install -r requirements-docs.txt`
+- for the dependency check: `cargo install --locked cargo-deny`
 
 ## Building { #building }
 
@@ -97,7 +98,15 @@ behind the bar at the top. The login card has the same head (`components/brand.t
 | `bun run --filter web check` | Biome, `tsc --noEmit`, Vitest, `vite build` |
 | `bun checks` | files over 400 lines, the UI texts, import cycles between modules (the folders of `web/src`), `let` outside tests and that `e2e/tests/accessibility.spec.ts` opens every page of the router, with the [checks from firsttris/workflows](https://github.com/firsttris/workflows#checks) and `checks.json`; older large files, texts and `let` are listed in `.checks/` and may only shrink. `bun checks pr` gives hints on the branch, such as a function that is new or has grown past 80 lines |
 | `bun run e2e` | Playwright against the demo build and, in `tests/server/`, the normal build with a stand-in for the server; runner and Vite on Bun (`bun --bun playwright test`), with axe on every page in light and dark and every page at 375 px without sideways scrolling; `PW_CHROMIUM=/path/to/chrome` outside the Playwright image, `PW_PORT` if 4173 or 4174 is taken (it uses that port and the next) |
+| `bun run --filter e2e test:real` | one run through the browser against the real server: log in, create a folder and a token, log out. Needs `web/dist` (`bun run --filter web build`) and then `cargo build -p stellwerk-zentrale`; it starts that build (a release build in `target/` goes first; `STELLWERK_BIN` picks another binary) in an empty directory on port 4175 (`PW_PORT`) and stops it. The CI runs it against the image, wherever that is built (`STELLWERK_URL`) |
 | `zensical build --strict` | the docs, with broken links as errors |
+| `cargo deny check advisories licenses sources` | the crates against `deny.toml`: open advisories in the [RustSec Advisory Database](https://rustsec.org/), licenses that don't fit [`LICENSE`](https://github.com/Speicherstadt/stellwerk/blob/main/LICENSE) and [`NOTICE`](https://github.com/Speicherstadt/stellwerk/blob/main/NOTICE), Git sources and registries other than crates.io (a copy in the repository, `path`, is not checked against advisories); an exception needs its reason in `deny.toml` |
+| `bun audit` | the packages in `bun.lock` against known advisories |
+
+The API's answers are declared twice, in Rust and in `web/src/api/types.ts`. `contract_tests.rs` in
+`crates/zentrale/src/api/` fills the answers once (all but the plain list of Proton prefixes and the search on a device, which the UI does not use) and compares it with `web/src/api/contract.json`;
+`contract.test.ts` beside that file reads it with the UI's schemas and fails on a field they do not
+know. After a change of the API, run `UPDATE_CONTRACT=1 cargo test -p stellwerk-zentrale contract`.
 
 The integration tests are the roadmap's milestones:
 
@@ -117,17 +126,39 @@ discovery, no relays.
 
 | Workflow | When | Does |
 |---|---|---|
-| `ci.yml` | every push to `main` and every pull request (not for changes only to docs, skills or `.github/werkbank.json`) | Rust: fmt, clippy and tests (`cargo nextest`, each test in its own process, all at once) on Linux, Windows and macOS, then the service smoke test with the agent the tests built; web checks; `bun checks`; E2E in the Playwright image; the Docker image is built and started. A pull request runs only what it can break (`scripts/ci-changes.sh`): a change only in `web/` skips Rust, one only in `crates/` skips the UI checks, and the image is built only if `docker/`, a lockfile or a `package.json` changed |
+| `ci.yml` | every push to `main` and every pull request (not for changes only to docs, skills or `.github/werkbank.json`) | Rust: fmt, clippy and tests (`cargo nextest`, each test in its own process, all at once) on Linux, Windows and macOS, then the service smoke test with the agent the tests built; web checks; `bun checks`; E2E in the Playwright image; the Docker image is built, started and used in a browser (`test:real`). A pull request runs only what it can break (`scripts/ci-changes.sh`): a change only in `web/` skips Rust (unless it is `contract.json`), one only in `crates/` skips the UI checks, and the image is built only if `docker/`, a lockfile, a `package.json`, `e2e/real` or `ci.yml` itself changed |
+| `deny.yml` | pushes to `main` and pull requests that change `Cargo.lock`, a `Cargo.toml`, `deny.toml`, `bun.lock`, a `package.json` or the workflow, every Monday, or by hand | `cargo deny check advisories licenses sources` and `bun audit`; the weekly run reports new advisories when nothing in the repository changed. Not part of `ci.yml`, because `release.yml` calls that one and a new advisory shouldn't hold up a release |
 | `pr-regeln.yml` | every pull request, drafts too | the pull request rules from the [Werkbank](https://github.com/Speicherstadt/werkbank), configured in `.github/werkbank.json`: title, references to issues, new dependencies, skills, hints about long functions, grown files, code without docs and fix without test ([Contributing](mitwirken.md#automatische-pruefungen)); `pr-regeln-kommentar.yml` posts the result as a comment |
 | `board.yml`, `uebernehmen.yml` | issues and pull requests | move the cards on the board and handle `/übernehmen` and `/freigeben` ([Contributing](mitwirken.md#etwas-uebernehmen)); without a board in `.github/werkbank.json` they do nothing |
-| `agents.yml` | pushes to `main`, from `release.yml` or by hand | the agent for each platform; on Windows also the installer and its test for silent install and uninstall; `SHA256SUMS` and the install scripts. On `main` it keeps the release build cache warm, and a broken release build shows up there |
+| `agents.yml` | pushes to `main`, from `release.yml` or by hand | the agent for each platform; on Windows also the installer and its test (silent install, restart after a crash, renewed task, failed pairing, uninstall); `SHA256SUMS` and the install scripts. On `main` it keeps the release build cache warm, and a broken release build shows up there |
 | `docs.yml` | pushes to `main` and pull requests that change `docs/`, `overrides/`, `mkdocs.yml`, `requirements-docs.txt` or `web/` | builds the docs with [Zensical](https://zensical.org/), the successor of MkDocs Material (`zensical build --strict`; the date under each page is written by `scripts/docs-revision-date` from the last commit of its file, until Zensical can do it itself; the `privacy` plugin downloads fonts and the Mermaid script at build time, so the site loads nothing from third parties) as well as the demo without a server (`bun run build:demo` to `site/demo`); on `main` it publishes both to GitHub Pages |
 | `screenshots.yml` | after each successful release if something the pictures show changed, or by hand: **Actions → Update screenshots** | generates the images in `docs/` from the demo data and commits them |
 | `bump.yml` | by hand: **Actions → Bump version** | bumps the version and tags it, which starts `release.yml` |
-| `release.yml` | a tag `vX.Y.Z`, or by hand | CI, agents, the multi-arch image on Docker Hub and GHCR, the GitHub release with the agents; afterwards it closes the issues merged with `Umgesetzt #…` since the previous version |
+| `release.yml` | a tag `vX.Y.Z`, or by hand | CI, agents, the GitHub release with the agents, then the multi-arch image on Docker Hub and GHCR; afterwards it closes the issues merged with `Umgesetzt #…` since the previous version |
 
 The reusable parts (bump, “tested on main”, Docker release, screenshots) come from
 [firsttris/workflows](https://github.com/firsttris/workflows).
+
+The list of third-party libraries with their license texts is made with every release build, from
+`Cargo.lock` and `bun.lock`, so a new dependency is in it by itself.
+`scripts/third-party-licenses.py` lists the crates compiled into a program and takes the texts from
+the crates; `web/licenses.mjs` does the same for the web UI during `vite build`. The agent prints
+its list with `stellwerk-agent licenses`, the image has one at
+`/usr/share/doc/stellwerk/THIRD-PARTY-LICENSES.txt`
+([`NOTICE`](https://github.com/Speicherstadt/stellwerk/blob/main/NOTICE)). A library without a
+license text fails CI, except an MIT package of the web UI: it gets the standard text with its author. To see an agent's list from a build of your own:
+
+```sh
+scripts/third-party-licenses.py stellwerk-agent x86_64-unknown-linux-gnu > /tmp/licenses.txt
+STELLWERK_LICENSES=/tmp/licenses.txt cargo run -p stellwerk-agent -- licenses
+```
+
+Actions and shared workflows are pinned to a commit, with the version as a comment behind it
+(`actions/checkout@3d3c… # v7.0.1`), so moving that tag changes nothing here. The workflows of the
+Werkbank need the same commit once more as `werkbank-ref`, because they fetch their scripts from
+there. Renovate raises all of it: third-party actions once a month, the shared workflows in a pull
+request of their own that waits for a person. The actions a shared workflow uses itself still
+follow tags; they can only be pinned in its own repository.
 
 ## Making a release { #ein-release-machen }
 
@@ -136,12 +167,13 @@ The reusable parts (bump, “tested on main”, Docker release, screenshots) com
 2. The tag starts `release.yml`, which runs nothing twice. `tested-on-main.yml` from
    firsttris/workflows checks whether CI on `main` was green for the commit before the release
    commit, which only bumps the version; only if not does the release run CI first. The agents are
-   built from the start, alongside the image `tristanteu/stellwerk` and
+   built from the start. Once they are built and the checks passed, the GitHub release gets the agents,
+   the Windows installer, the install scripts and `SHA256SUMS`. Only then the image is published, so
+   `latest` never points to a version whose agents cannot be downloaded: `tristanteu/stellwerk` and
    `ghcr.io/speicherstadt/stellwerk` for `linux/amd64` and `linux/arm64` (tags `x.y.z`, `x.y`,
    `latest`, the description on Docker Hub from the README). The image's build cache is the one the
    CI's Docker job fills, and `cargo-chef` keeps the compiled dependencies in it, so only
-   Stellwerk's own crates are compiled. Finally the GitHub release gets the agents, the Windows
-   installer, the install scripts and `SHA256SUMS`.
+   Stellwerk's own crates are compiled.
 
 Started by hand on `main`, `release.yml` publishes the image only as `edge`, without a release: a
 dry run of publishing.
@@ -153,9 +185,10 @@ token.
 
 The version and the SHA-256 of each platform's archive are in `crates/engine/src/pin.rs`. Renovate
 (`.github/renovate.json5`) opens a pull request for every new Syncthing release; on its branch,
-`syncthing-pin.yml` fills in the checksums from the release's `sha256sum.txt.asc` and starts CI,
-whose integration tests must be green with the new version. By hand: enter the version and the
-checksums and run `cargo test`. Syncthing's sources (`lib/config`, `lib/api`) are the reference for
+`syncthing-pin.yml` checks that Syncthing's release key (`.github/syncthing-release-key.asc`) signed the
+release's `sha256sum.txt.asc`, fills in the checksums from it and starts CI, whose integration tests
+must be green with the new version. By hand: enter the version and the checksums that
+`scripts/verify-syncthing-sums.sh sha256sum.txt.asc` prints, and run `cargo test`. Syncthing's sources (`lib/config`, `lib/api`) are the reference for
 everything the engine relies on.
 
 ## Documentation { #dokumentation }

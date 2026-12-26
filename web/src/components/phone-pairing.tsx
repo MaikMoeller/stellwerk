@@ -3,13 +3,13 @@ import { useState } from "react";
 import type { Device } from "../api/types";
 import { api } from "../backend";
 import { overviewQuery, refresh, statusQuery } from "../backend/queries";
-import { errorMessage } from "../lib/errors";
 import { SYNCTHING_FORK_FDROID, SYNCTHING_FORK_URL } from "../lib/phones";
 import { m } from "../paraglide/messages.js";
 import { CopyableCode } from "./copyable-code";
 import { PendingPhoneRow } from "./pending-phones";
 import { QrCode } from "./qr-code";
 import { Button } from "./ui/button";
+import { ErrorNote } from "./ui/feedback";
 import { Field, Input } from "./ui/input";
 
 /** How often the dialog asks whether a phone knocked: as fast as the agent's pairing. */
@@ -110,7 +110,7 @@ function PasteId({ onAdded }: { onAdded: (device: Device) => void }) {
           </div>
         )}
       </Field>
-      {add.error && <span className="text-sm text-danger">{errorMessage(add.error)}</span>}
+      <ErrorNote error={add.error} />
     </form>
   );
 }

@@ -4,6 +4,19 @@ import { ago, nowSeconds } from "./format";
 import { byCount, intlLocale } from "./i18n";
 import { isWaiting } from "./matrix";
 import { invitation, invitationText, openInvitations } from "./phones";
+import {
+  deviceFailure,
+  type Failure,
+  failure,
+  hubMissing,
+  hubReports,
+  keepsOwn,
+  standing,
+  syncProgress,
+} from "./progress";
+import { sharesOfDevice, sharesOfFolder } from "./share-index";
+
+export { completion, deviceFailure, keepsOwn, syncProgress } from "./progress";
 
 // What the live state means for a folder or a device, in the UI's words. Pure functions.
 
@@ -27,68 +40,39 @@ export function formatBytes(bytes: number): string {
   return `${unit === 0 ? value : decimal.format(value)} ${units[unit]}`;
 }
 
-/** How much of a folder a device has, from the hub's view; `undefined` if unknown. */
-export function completion(live: Live | undefined, folderId: string, deviceId: string) {
-  return live?.hub.completion[folderId]?.[deviceId];
-}
-
-/**
- * What a device really still has to fetch. The hub counts every item changed locally in a
- * receive-only folder as missing (not the ones only the device has, which it never heard of),
- * so a device reporting such changes corrects its numbers:
- * what it lacks itself, or what is left of the hub's count without them, whichever is more
- * (the hub may hold changes the device has not heard of yet). `undefined` if unknown.
- */
-export function syncProgress(live: Live | undefined, folderId: string, deviceId: string) {
-  const done = completion(live, folderId, deviceId);
-  // A phone that has not accepted the folder yet is not behind, it has not started.
-  if (!done || done.share === "offered") return undefined;
-  const own = live?.devices[deviceId]?.folders[folderId];
-  const localChanges = own?.localChanges ?? 0;
-  if (!own || localChanges === 0) {
-    // 99.99 % reads as "100 %" once rounded although files are missing: never above 99 then.
-    const percent = done.needItems > 0 ? Math.min(done.percent, 99) : done.percent;
-    return { percent, missing: done.needItems, localChanges };
-  }
-  const counted = own.localChangesOnHub ?? localChanges;
-  const missing = Math.max(own.needItems ?? 0, done.needItems - counted);
-  if (missing === 0) return { percent: 100, missing, localChanges };
-  const have = own.globalBytes > 0 ? 100 * (1 - own.needBytes / own.globalBytes) : done.percent;
-  return { percent: Math.min(have, 99), missing, localChanges };
-}
-
 /** Devices holding the folder; a blocked device keeps its shares but gets nothing. */
 export function holders(overview: Overview, folderId: string): Device[] {
-  const ids = new Set(
-    overview.shares.filter((s) => s.folderId === folderId).map((s) => s.deviceId),
-  );
+  const ids = new Set(sharesOfFolder(overview, folderId).map((s) => s.deviceId));
   return overview.devices.filter((d) => d.approved && ids.has(d.id));
 }
 
 /** How many folders a device gets: none while it is blocked. */
 export function deviceFolderCount(overview: Overview, device: Device): number {
-  return device.approved ? overview.shares.filter((s) => s.deviceId === device.id).length : 0;
+  return device.approved ? sharesOfDevice(overview, device.id).length : 0;
 }
 
-/** Errors in a folder anywhere: on the hub (`deviceId` null) or on a device. */
+/** "folder path missing" as Syncthing says it, or how many files it could not write. */
+export function failureText({ error, files }: Failure): string {
+  if (error) return error;
+  // Stopped without a word about why, and no file named.
+  if (files === 0) return m.error_folder_stopped();
+  return byCount(files, m.error_files_failed_one, () =>
+    m.error_files_failed_other({ count: formatCount(files) }),
+  );
+}
+
+/** Errors in a folder anywhere: on the hub (`deviceId` null) or on a device ([`Failure`]). */
 export function folderErrors(overview: Overview, live: Live | undefined, folderId: string) {
-  const found: { deviceId: string | null; device: string; message: string }[] = [];
-  const hub = live?.hub.folders[folderId];
-  if (hub?.error) found.push({ deviceId: null, device: m.server(), message: hub.error });
-  for (const device of holders(overview, folderId)) {
-    const status = live?.devices[device.id]?.folders[folderId];
-    if (!device.online || !status) continue;
-    if (status.error)
-      found.push({ deviceId: device.id, device: device.name, message: status.error });
-    else if (status.errors > 0) {
-      const count = status.errors;
-      const message = byCount(count, m.error_files_failed_one, () =>
-        m.error_files_failed_other({ count: formatCount(count) }),
-      );
-      found.push({ deviceId: device.id, device: device.name, message });
-    }
-  }
-  return found;
+  return [
+    { deviceId: null, device: m.server(), failed: failure(live?.hub.folders[folderId]) },
+    ...holders(overview, folderId).map((device) => ({
+      deviceId: device.id,
+      device: device.name,
+      failed: deviceFailure(live, folderId, device),
+    })),
+  ].flatMap(({ deviceId, device, failed }) =>
+    failed ? [{ deviceId, device, message: failureText(failed), whole: failed.whole }] : [],
+  );
 }
 
 /** Where Syncthing cannot watch a folder and finds changes late; an error there says more. */
@@ -107,17 +91,53 @@ export function unwatched(overview: Overview, live: Live | undefined, folderId: 
 }
 
 /**
- * Changes a device made itself in a folder it only receives that the others lack: they stay
- * until someone decides (files only the device has count for nothing).
+ * What still runs in a folder: a device receiving, the hub at work or lacking files, a device that
+ * has not taken the folder yet.
  */
-export function keepsOwn(live: Live | undefined, folderId: string, deviceId: string): boolean {
-  const own = live?.devices[deviceId]?.folders[folderId];
-  return (own?.localChangesOnHub ?? own?.localChanges ?? 0) > 0;
+function runningBadge(
+  live: Live,
+  folderId: string,
+  online: readonly Device[],
+  revision: number,
+): Badge | undefined {
+  const percents = online
+    .map((d) => syncProgress(live, folderId, d.id)?.percent ?? 100)
+    .filter((p) => p < 100);
+  if (percents.length > 0) {
+    const percent = Math.floor(Math.min(...percents));
+    return { tone: "info", text: m.badge_running_percent({ percent }) };
+  }
+  const hub = live.hub.folders[folderId];
+  if (hub && ["syncing", "scanning", "waiting"].includes(hub.state)) {
+    return { tone: "info", text: m.badge_running() };
+  }
+  const missing = hubMissing(hub);
+  if (missing > 0) return { tone: "info", text: hubMissingText(missing) };
+  const taking = online.filter((d) => standing(live, folderId, d, revision) === "setup");
+  if (hub && taking.length === 0) return undefined;
+  const onlyPhones = taking.length > 0 && taking.every((d) => !d.managed);
+  return { tone: "info", text: onlyPhones ? m.device_state_invited() : m.badge_setup() };
 }
+
+/** "Dem Server fehlen 5 Dateien". */
+export const hubMissingText = (missing: number) =>
+  byCount(missing, m.badge_hub_missing_one, () =>
+    m.badge_hub_missing_other({ count: formatCount(missing) }),
+  );
+
+/**
+ * Whether a device that is offline lacks something of the folder, as far as anyone knows. Not that
+ * it has yet to hear of the current revision: that may be about any other folder.
+ */
+const isBehind = (overview: Overview, live: Live, folderId: string, device: Device) =>
+  standing(live, folderId, device, overview.revision) !== "known" ||
+  // Below 100 % with nothing to fetch, deletions are left.
+  (syncProgress(live, folderId, device.id)?.percent ?? 100) < 100;
 
 /**
  * The badge next to a folder: conflicts, error, a device keeping its own version, running with
- * the lowest progress, in sync.
+ * the lowest progress, devices that are offline and behind, in sync. „In sync“ only when the hub
+ * and every device are known to have everything.
  */
 export function folderBadge(overview: Overview, live: Live | undefined, folderId: string): Badge {
   if (!live) return { tone: "neutral", text: "…" };
@@ -133,28 +153,26 @@ export function folderBadge(overview: Overview, live: Live | undefined, folderId
   if (folderErrors(overview, live, folderId).length > 0) {
     return { tone: "warn", text: m.badge_error() };
   }
-  const receiving = overview.shares.filter(
-    (s) => s.folderId === folderId && s.mode === "receiveOnly",
-  );
+  const receiving = sharesOfFolder(overview, folderId).filter((s) => s.mode === "receiveOnly");
   if (receiving.some((s) => keepsOwn(live, folderId, s.deviceId))) {
     return { tone: "warn", text: m.badge_own_version() };
   }
-  const running = holders(overview, folderId)
-    .filter((d) => d.online)
-    .map((d) => syncProgress(live, folderId, d.id)?.percent ?? 100)
-    .filter((p) => p < 100);
-  const hub = live.hub.folders[folderId];
-  if (running.length > 0) {
-    return {
-      tone: "info",
-      text: m.badge_running_percent({ percent: Math.floor(Math.min(...running)) }),
-    };
+  if (!hubReports(live) || live.hub.folders[folderId]?.state === "unknown") {
+    return { tone: "neutral", text: m.state_unknown() };
   }
-  if (hub && (hub.state === "syncing" || hub.state === "scanning")) {
-    return { tone: "info", text: m.badge_running() };
-  }
-  if (holders(overview, folderId).length === 0) {
-    return { tone: "neutral", text: m.badge_server_only() };
+  const devices = holders(overview, folderId);
+  const running = runningBadge(
+    live,
+    folderId,
+    devices.filter((d) => d.online),
+    overview.revision,
+  );
+  if (running) return running;
+  if (devices.length === 0) return { tone: "neutral", text: m.badge_server_only() };
+  const behind = devices.filter((d) => !d.online && isBehind(overview, live, folderId, d)).length;
+  if (behind > 0) {
+    const text = byCount(behind, m.badge_behind_one, () => m.badge_behind_other({ count: behind }));
+    return { tone: "neutral", text };
   }
   return { tone: "ok", text: m.badge_in_sync() };
 }
@@ -182,15 +200,15 @@ export function folderSubline(overview: Overview, live: Live | undefined, folder
 
 /** Changes the hub holds for a device that it does not have yet, over all its folders. */
 export function waitingChanges(overview: Overview, live: Live | undefined, deviceId: string) {
-  return overview.shares
-    .filter((s) => s.deviceId === deviceId)
-    .reduce((sum, s) => sum + (syncProgress(live, s.folderId, deviceId)?.missing ?? 0), 0);
+  return sharesOfDevice(overview, deviceId).reduce(
+    (sum, s) => sum + (syncProgress(live, s.folderId, deviceId)?.missing ?? 0),
+    0,
+  );
 }
 
 /** Lowest progress of a device over its folders, `undefined` when all are complete. */
 export function deviceProgress(overview: Overview, live: Live | undefined, deviceId: string) {
-  const percents = overview.shares
-    .filter((s) => s.deviceId === deviceId)
+  const percents = sharesOfDevice(overview, deviceId)
     .map((s) => syncProgress(live, s.folderId, deviceId)?.percent ?? 100)
     .filter((p) => p < 100);
   return percents.length > 0 ? Math.floor(Math.min(...percents)) : undefined;
@@ -210,6 +228,13 @@ const inSyncWith = (inSync: string, local: string | undefined) =>
 const loadingWith = (loading: string, local: string | undefined) =>
   local ? `${loading} · ${local}` : loading;
 
+/** "2 Ordner werden eingerichtet": the device has not taken them yet. */
+const setupText = (count: number) =>
+  byCount(count, m.device_setup_one, () => m.device_setup_other({ count }));
+
+/** "…" until the state is loaded, then "unknown" as long as the server does not know it either. */
+export const unknownText = (live: Live | undefined) => (live ? m.state_unknown() : "…");
+
 /** The second line of a device's status. */
 export function deviceSummary(overview: Overview, live: Live | undefined, device: Device): string {
   if (!device.approved) return m.device_gets_no_folders();
@@ -219,20 +244,37 @@ export function deviceSummary(overview: Overview, live: Live | undefined, device
       m.phone_invitations_other({ count: invited }),
     );
   }
+  const shares = sharesOfDevice(overview, device.id);
+  const unclear = shares.filter(
+    (s) => standing(live, s.folderId, device, overview.revision) !== "known",
+  ).length;
+  const unknown = shares.some(
+    (s) => standing(live, s.folderId, device, overview.revision) === "unknown",
+  );
   const waiting = waitingChanges(overview, live, device.id);
   const count = formatCount(waiting);
   if (!device.online) {
-    if (waiting === 0) return m.device_all_on_server();
+    if (waiting === 0) {
+      if (unknown) return unknownText(live);
+      const deletions = deviceProgress(overview, live, device.id) !== undefined;
+      return deletions ? m.device_deletions_waiting() : m.device_all_on_server();
+    }
     return byCount(waiting, m.device_waiting_one, () => m.device_waiting_other({ count }));
   }
   const percent = deviceProgress(overview, live, device.id);
   const local = localChangesText(
-    overview.shares
-      .filter((s) => s.deviceId === device.id)
-      .reduce((sum, s) => sum + (syncProgress(live, s.folderId, device.id)?.localChanges ?? 0), 0),
+    shares.reduce(
+      (sum, s) => sum + (syncProgress(live, s.folderId, device.id)?.localChanges ?? 0),
+      0,
+    ),
   );
   // Below 100 % with nothing to fetch: only deletions are left, which is not "loading 0".
-  if (percent === undefined || waiting === 0) return inSyncWith(m.device_in_sync(), local);
+  if (percent === undefined || waiting === 0) {
+    if (unknown) return unknownText(live);
+    if (unclear > 0) return setupText(unclear);
+    if (shares.some((s) => deviceFailure(live, s.folderId, device))) return m.device_not_in_sync();
+    return inSyncWith(m.device_in_sync(), local);
+  }
   return loadingWith(
     byCount(
       waiting,
@@ -286,10 +328,15 @@ export function shareStatus(
         m.share_offline_waiting_other({ count }),
       );
     }
-    return isWaiting(device, revision) ? m.share_waiting_online() : m.share_offline_complete();
+    if (done && done.percent < 100) return m.share_offline_deletions();
+    if (isWaiting(device, revision)) return m.share_waiting_online();
+    if (standing(live, folderId, device, revision) !== "known") {
+      return live ? m.share_offline_unknown() : "…";
+    }
+    return m.share_offline_complete();
   }
-  const error = live?.devices[device.id]?.folders[folderId]?.error;
-  if (error) return m.share_error({ error });
+  const failed = deviceFailure(live, folderId, device);
+  if (failed) return m.share_error({ error: failureText(failed) });
   // As in deviceSummary: below 100 % with nothing to fetch means only deletions are left.
   const local = localChangesText(done?.localChanges ?? 0);
   if (done && done.percent < 100 && missing > 0) {
@@ -303,6 +350,9 @@ export function shareStatus(
       local,
     );
   }
+  const state = standing(live, folderId, device, revision);
+  if (state === "unknown") return unknownText(live);
+  if (state === "setup") return m.share_setup();
   // Nothing to fetch, but changes of its own the others lack: not "in sync".
   return kept ?? inSyncWith(m.share_in_sync(), local);
 }

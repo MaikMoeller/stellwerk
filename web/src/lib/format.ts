@@ -1,6 +1,9 @@
-import type { Device } from "../api/types";
+import type { ActivityEvent, Device } from "../api/types";
 import { m } from "../paraglide/messages.js";
+import { describeChange } from "./change-event";
 import { byCount, intlLocale } from "./i18n";
+import { formatBytes } from "./live";
+import { withHint } from "./problem";
 
 // Texts the UI builds from data, in the current language.
 
@@ -60,7 +63,7 @@ export const nowSeconds = () => Math.floor(Date.now() / 1000);
 
 /** An activity entry in the UI's language; the stored text is the fallback. */
 export function describeEvent(
-  event: { kind: string; text: string; deviceId: string | null; folderId: string | null },
+  event: Omit<ActivityEvent, "id" | "at">,
   devices: readonly Device[],
   folders: readonly { id: string; label: string }[],
 ): string {
@@ -81,10 +84,28 @@ export function describeEvent(
         () => m.event_changes_other({ device, folder, count }),
       );
     }
+    case "deletions": {
+      const count = Number(event.text);
+      return byCount(
+        count,
+        () => m.event_deletions_one({ device, folder }),
+        () => m.event_deletions_other({ device, folder, count }),
+      );
+    }
     case "error":
-      return m.event_error({ device, text: event.text });
+      return event.folderId
+        ? m.event_error_in({ device, folder, text: withHint(event.text) })
+        : m.event_error({ device, text: withHint(event.text) });
+    case "hub_error":
+      return event.folderId
+        ? m.event_hub_error_in({ folder, text: event.text })
+        : m.event_hub_error({ text: event.text });
+    case "space":
+      return m.event_space({ size: formatBytes(Number(event.text)) });
     case "conflict":
       return m.event_conflict({ folder, text: event.text });
+    case "conflicts":
+      return m.event_conflicts({ folder, count: Number(event.text) });
     case "resolved":
       return m.event_resolved({ folder });
     case "restored":
@@ -98,7 +119,7 @@ export function describeEvent(
       );
     }
     default:
-      return event.text;
+      return describeChange(event, { device, folder }) ?? event.text;
   }
 }
 

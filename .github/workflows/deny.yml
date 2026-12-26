@@ -1,0 +1,51 @@
+# Prüft die Crates mit cargo-deny nach deny.toml: offene Meldungen der RustSec Advisory Database,
+# Lizenzen, die nicht zu LICENSE und NOTICE passen, und Quellen außer crates.io. Offene Meldungen zu den
+# Paketen in bun.lock prüft `bun audit`. Beides auch wöchentlich, denn eine Meldung erscheint, ohne dass
+# sich ein Lockfile ändert. Es steht nicht in ci.yml, denn die ruft release.yml auf: Eine neue Meldung
+# soll kein Release aufhalten.
+name: Abhängigkeiten
+
+on:
+  push:
+    branches: [main]
+    paths: ["Cargo.lock", "**/Cargo.toml", "deny.toml", "bun.lock", "**/package.json", ".github/workflows/deny.yml"]
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+    paths: ["Cargo.lock", "**/Cargo.toml", "deny.toml", "bun.lock", "**/package.json", ".github/workflows/deny.yml"]
+  schedule:
+    - cron: "23 5 * * 1"        # montags früh
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Ein neuer Push auf einen Pull Request bricht dessen veralteten Lauf ab
+concurrency:
+  group: deny-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  deny:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Ein fertiges Binary, wie cargo-nextest in ci.yml
+      - uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
+        with:
+          tool: cargo-deny
+      # --locked: geprüft wird genau das eingecheckte Cargo.lock
+      - run: cargo deny --locked check advisories licenses sources
+
+  audit:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+      # Liest nur bun.lock, installiert wird nichts
+      - run: bun audit

@@ -82,7 +82,7 @@ field (`crates/protocol/src/messages.rs`).
 | Agent → server | `hello` | public key, the one-time code on first contact; hostname, operating system, agent and Syncthing versions, Syncthing device ID; a signature over the nonce and all these fields (`hello_payload`) |
 | Server → agent | `welcome` | the device's ID on the server |
 | Server → agent | `desiredState` | revision, peers (device IDs and addresses), folders with ID, label, mode, path, versioning, ignore patterns, peers |
-| Agent → server | `applied` | revision, per-folder errors |
+| Agent → server | `applied` | revision, per-folder errors, where ignore patterns that a new folder already had are kept |
 | Agent → server | `status` | per folder: state, total files and bytes and those still needed, errors; whether the agent can update itself and explain (`can_update`, `can_explain`); on change, at most about once per second |
 | Server → agent | `waiting` | LAN pairing: the agent is unknown and came without a code; the fingerprint of its key. The socket stays open until the UI decides |
 | Server → agent | `browse` | the folder picker: a request ID and a path (empty for the home directory) |
@@ -150,7 +150,7 @@ SQLite with migrations embedded in the binary (`crates/zentrale/migrations`).
 | `reported_conflicts` | folder_id, path of the conflict copy, as long as it exists |
 | `enrollments` | code_hash, expires_at, used_at, device_id |
 | `config_rev` | a revision number, bumped in the same transaction as every change |
-| `events` | at, device, folder, kind, text (activity log) |
+| `events` | at, device, folder, kind, text, token: the name of the API token that changed the configuration (activity log) |
 | `admin`, `sessions` | login |
 | `api_tokens` | id, name, scope, token_hash, created_at, last_used_at |
 
@@ -171,11 +171,11 @@ and a request with a token gets `403` there. A new password revokes every token.
 | `GET /api/health` | `200` if database and hub Syncthing answer, otherwise `503`; no login | |
 | `GET /api/session`, `POST /api/login`, `POST /api/logout` | login status, sign in, sign out | |
 | `GET /api/overview` | revision, hub, devices (with online state), folders, shares | R |
-| `POST /api/folders`, `PATCH /api/folders/{id}` | create; rename, set ignore patterns or how long the hub keeps versions (`versioning`, only with the browser login: shorter or off deletes old versions) | M |
-| `DELETE /api/folders/{id}` | remove a folder; with `?hubCopy=delete` also its copy on the hub, once the hub has dropped it (at most 30 s, otherwise it stays a leftover) | |
+| `POST /api/folders`, `PATCH /api/folders/{id}` | create; rename, set ignore patterns or how long the hub keeps versions (`versioning`, only with the browser login: shorter deletes old versions, off keeps no new ones); `400` for a name that is empty, longer than 100 characters or taken, ignoring case | M |
+| `DELETE /api/folders/{id}` | remove a folder; with `?hubCopy=delete` also its copy on the hub, once the hub has dropped it (at most 30 s, otherwise it stays a leftover); the answer then says whether the copy is gone (`{"hubCopyDeleted": false}`) | |
 | `GET /api/leftovers` | directories in the hub's folder directory that no folder uses, with their size | R |
 | `DELETE /api/leftovers/{name}` | delete one, with everything in it | |
-| `POST /api/shares` | apply a draft of modes and paths as one revision; `400` when two folders would share a directory on a device (`share_paths.rs`) | M |
+| `POST /api/shares` | apply a draft of modes and paths as one revision; `400` when two folders would share a directory on a device, or a new path on a device with an agent starts neither with `~` nor at a root (`share_paths.rs`) | M |
 | `PATCH`/`DELETE /api/devices/{id}` | rename, block, unblock, remove a device | |
 | `GET /api/devices/{id}/browse?path=` | the folder picker: a directory on a device that is online, asked of its agent (409 offline or without an agent, 504 no answer) | R |
 | `GET /api/devices/{id}/search?q=&path=` | directories on a device that is online whose name matches `q`, below `path` (empty: the home directory); asked of its agent like `browse` | R |
@@ -191,7 +191,7 @@ and a request with a token gets `403` there. A new password revokes every token.
 | `GET /api/folders/{id}/proton-prefixes` | Proton prefixes in the folder on the hub, for the ignore template ([User guide](user-guide.md#settings-rename-ignore-patterns-remove)) | R |
 | `GET /api/events` | activity log | R |
 | `GET /api/status` | live status of devices and hub | R |
-| `GET /api/ws` | WebSocket with one `update` per change: revision, devices online, live status; `alive` after 20 s without one | |
+| `GET /api/ws` | WebSocket with one message per change: revision, devices online, live status. The first is an `update` with everything; with `?patch=1` the later ones are a `patch`, whose `status` is a JSON merge patch (RFC 7386) to the one before, otherwise `update` again. `alive` after 20 s without one | |
 | `GET`/`POST /api/tokens`, `DELETE /api/tokens/{id}` | list, create (the token appears in the response this one time), revoke API tokens | |
 | `POST /mcp` | the MCP server (see below) | R/M |
 
@@ -208,11 +208,20 @@ and one for the hub, as pure functions. The topology is a star:
 - the hub has every approved device as a peer and keeps every folder under
   `<data>/folders/<Syncthing folder ID>`, in mode “Both”, with staggered versioning (one year by
   default), shared with every device that has the folder;
+- Syncthing collects changes for 2 seconds before it reads them in (its default is 10), on the hub and
+  on every device with an agent; a file that keeps changing, and deletions while other files still
+  change, are read in after 60 seconds at the latest, as by default (`WATCHER_DELAY_S` and
+  `WATCHER_TIMEOUT_S` in `crates/engine/src/syncthing_config.rs`);
 - a blocked device gets no desired state and disappears from the hub's peers and folders;
 - a phone without an agent gets no desired state either, only the hub's side: it is a peer of the
   hub and in the folders it has;
 - a Syncthing device ID is one peer, even if two devices report it; the store rejects a device
-  whose Syncthing ID already belongs to another.
+  whose Syncthing ID already belongs to another;
+- two devices that an older version stored with one ID in different spellings are one peer with the
+  folders of both, and the activity log says so;
+- a device whose stored Syncthing ID is invalid is left out on the hub, so that Syncthing does not
+  refuse the folders it shares with others. IDs are checked and stored in their normal form
+  whenever an agent signs in (`crates/engine/src/device_id.rs`).
 
 ## Devices without an agent { #ohne-agent }
 
@@ -275,7 +284,8 @@ token the tools of its scope. A request with an `Origin` from another host is re
 | `tools` | the tools with their annotations (`readOnlyHint`, `destructiveHint`) and what each calls on the server |
 | `schemas` | the JSON schemas of the tools' arguments |
 | `activity` | the activity feed for `list_activity`, with device and folder names |
-| `views` | pure functions: devices and folders by ID or name, and a draft, checked against the configuration, with the paths it gets (the store's default for a new share), and a description with the folder's size |
+| `views` | pure functions: devices and folders by ID or name, and a draft, checked against the configuration, with the paths it gets (the store's default for a new share) |
+| `describe` | the draft in sentences, with the folder's size and how long the server keeps its versions |
 
 `preview_shares` and `apply_shares` take the same draft: cells of folder, device, mode
 (`sendReceive`, `sendOnly`, `receiveOnly`, `off`) and an optional path. The preview runs the same
@@ -295,8 +305,9 @@ about a third smaller; Vitest stays on React, the E2E tests run against the buil
 server's release build embeds `web/dist`; paths outside `/api` fall back to `index.html`. Text
 files go out as gzip to browsers that take it; answers of the API are not compressed.
 
-- **Overview**: devices online, folders, revision; the matrix of folders × devices. Clicks collect
-  in a draft (“3 unsaved changes.”), and **Apply** sends it as one revision. The server's column
+- **Overview**: devices online, folders, revision; the matrix of folders × devices. Changes
+  collect in a draft (“3 unsaved changes.”) with a line on what each one does, and **Apply** sends it
+  as one revision. The server's column
   is fixed: the hub keeps every folder. Cells of a device that is offline and has not yet applied
   the current revision show **waiting**.
 - **Devices**: list with search and filter, rename, block, remove; waiting devices from the LAN;
@@ -307,7 +318,8 @@ files go out as gzip to browsers that take it; answers of the API are not compre
   side; rename, how long the hub keeps versions (off up to three years), ignore patterns (one per
   line, on every device and the hub), remove (keeping or deleting the copy on the hub); leftovers
   on the hub that no folder uses, with size and delete.
-- **Conflicts**: every conflict of every folder in one list.
+- **Conflicts**: every conflict, grouped by folder; **Resolve all** resolves one conflict
+  after the other.
 - **API tokens**: create a token for a script or an assistant (shown once, with the command that
   adds the MCP server to Claude Code), see when each was last used, revoke it.
 
@@ -353,28 +365,48 @@ so do events that Syncthing dropped and about 30 seconds without a full read: co
   as `watch_error`, and the overview lists it under “Needs you”: changes then wait for the next scan.
 - Changes arriving at the hub (`RemoteChangeDetected`, with the short ID of the device that made
   them) come through a request of their own, so a large sync does not push them out of Syncthing's
-  buffer of 1,000 events. They are counted per device and folder over 30 seconds and written to the
+  buffer of 1,000 events. They are counted per device and folder over 30 seconds, deletions apart, and written to the
   activity log (“Laptop changed 18 files in Projects”), as are pairings, connections and disconnections.
+- Changes to shares, folders, devices (renamed, blocked, removed) and API tokens are logged with the
+  name of the API token that made them, `null` for the browser (`crates/zentrale/src/audit.rs`); more than five shares at once are one entry with their
+  number.
+- Also logged are a copy deleted on the server, a device that gave up its own changes, an agent
+  update and a new pairing code (without the code).
+- What the hub's Syncthing refuses three times in a row is logged as an error on the server, each
+  error once until the hub has fully reached its desired state again, at most 21 entries, and once
+  more after a restart (`crates/zentrale/src/hub_troubles.rs`).
 - The activity log stays bounded, so neither time nor a paired device fills the disk: a text is
   cut to 1,000 characters, at most 20 of a device's current errors are listed one by one plus one
   line with the number of the others, and every 100th entry removes everything older than a year or
   beyond the newest 50,000 (`crates/zentrale/src/store/events.rs`).
 - The database remembers what was reported, so an error or conflict that stays is logged once,
-  also across restarts. Per device these are the listed errors, shortened like in the log
-  (`crates/zentrale/src/activity.rs`); when one is fixed, a hidden one takes its place. For
+  also across restarts. Per device these are the listed errors with the folder's Syncthing ID;
+  the log names the folder and shows only what Syncthing said (`crates/zentrale/src/activity.rs`); when one is fixed, a hidden one takes its place. For
   conflicts it is the path of every copy, as long as the copy exists; a folder without its
   `.stfolder` (not mounted) keeps its entries (`crates/zentrale/src/store/conflicts.rs`).
 - When an agent reconnects before its old connection counts as lost, the end of the old one is not
   logged as offline.
 - `last_seen` is written when a device connects, applies or disconnects, and every minute for all
   devices online, phones included (`crates/zentrale/src/presence.rs`), without a new revision.
-- With `--webhook-url`, a new conflict, an agent's error and a device away for longer than the
-  set time also go out as a small JSON by `POST` (`crates/zentrale/src/webhook.rs`). Each notice
+- With `--webhook-url`, new conflicts, an agent's error, a stopped folder, a device away for longer than the set time,
+  many files deleted at once and a server running out of space also go out as a small JSON by `POST` (`crates/zentrale/src/webhook.rs`). Each notice
   is its own task with a 10 s timeout, so a dead receiver only shows up in the log. Which devices
   were reported as away is kept in memory; the first check comes five minutes after the start, so
   that devices can reconnect. Format: [Reference](reference.md#webhook).
-- The UI gets everything via `/api/ws`: an `update` with revision, devices online and the live
-  state per change (throttled to 300 ms). The status goes straight into the Query cache; a new
+- More than five conflicts found in a folder at once are one entry (`conflicts`) and one notice with
+  their number (`crates/zentrale/src/files.rs`).
+- A folder that Syncthing stopped, on the hub or on a device that is online, goes into the activity
+  log and to the webhook when two checks a minute apart find it, once until it runs again
+  (`crates/zentrale/src/stopped.rs`, in memory).
+- The free space where the hub keeps the folders is checked every minute (`crates/zentrale/src/disk.rs`);
+  when it gets low, that goes into the activity log and to the webhook once.
+- What a device could not apply stays in memory until its next `applied` and is part of the live
+  status (`applyErrors`): per folder, or for the whole device. The UI shows it as an error.
+- The UI gets everything via `/api/ws`: revision, devices online and the live state per change,
+  throttled to 300 ms, with very many folders to four times what putting it together takes. After
+  the first message only what changed is sent (`crates/zentrale/src/api/patch.rs`): with 50 devices
+  in 200 folders the whole state is about 2.5 MB. A page from before an update of the server
+  doesn't ask for that and gets everything every time. The status goes straight into the Query cache; a new
   revision or a new online state reloads the overview.
 
 Syncthing keeps events for a mask only from its first request (lib/api/api.go, `getEventSub`),
@@ -387,7 +419,7 @@ every device (`crates/engine/src/files.rs`, `crates/zentrale/src/files.rs`).
 
 - **Conflicts.** Syncthing names a conflict copy
   `name.sync-conflict-YYYYMMDD-HHMMSS-<short ID>.ext` (lib/model/folder_sendrecv.go). The server
-  scans the hub's folders every 30 seconds, notes new conflicts in the activity log and shows both
+  scans the hub's folders every 30 seconds, less often when a scan takes long, notes new conflicts in the activity log and shows both
   sides, with a line-by-line diff for text up to 256 KB. Syncthing's temporary files are not
   conflicts, and symbolic links are neither listed nor read, since a device could sync one that
   points anywhere on the machine. Conflicts are resolved on the hub's disk; the hub then rescans
@@ -399,7 +431,8 @@ every device (`crates/engine/src/files.rs`, `crates/zentrale/src/files.rs`).
   - keep both: the copy becomes `name.<device>.ext` next to the original.
 
   The discarded side is moved to `.stversions` with Syncthing's own naming
-  (`name~YYYYMMDD-HHMMSS.ext`, lib/versioner/util.go), so it appears among the versions.
+  (`name~YYYYMMDD-HHMMSS.ext`, lib/versioner/util.go), so it appears among the versions. A
+  directory that has taken the original's name is never moved there; keeping the copy then fails.
 
   Both names carry a time without a zone. Syncthing writes and reads it as local time
   (`conflictName`; `ParseInLocation(…, time.Local)` in lib/versioner/util.go), and so does
@@ -417,10 +450,30 @@ every device (`crates/engine/src/files.rs`, `crates/zentrale/src/files.rs`).
   first. Before that the server checks every chosen version: its file must still be in
   `.stversions`, since Syncthing archives the current file before it looks for the version
   (`restoreFile`), and no directory on the way may be a symbolic link, since Syncthing follows one.
-  Resolving a conflict checks the same. For the view and the download the server reads the version from `.stversions` itself
+  Resolving a conflict checks the same. Checking and changing happen under one lock per folder,
+  shared by resolving and restoring (`crates/zentrale/src/folder_locks.rs`), in a task of its own, so
+  a request the browser gives up still finishes: two at once would both archive the current file, and
+  only one would find what replaces it.
+
+  Staggered versioning keeps the oldest version of a name and deletes each one too close to the one
+  before it (lib/versioner/staggered.go, `toRemove`), so a version someone discarded on purpose could
+  be gone after an hour. Before the current file is replaced by a conflict copy or an older version,
+  the server therefore also hard-links (or copies) it to
+  `.stversions/.stellwerk-kept/<time>/<path>`, with Syncthing's name for a version
+  (`engine::files::keep_discarded`). As the only version of that path it stays until the maximum age,
+  when Syncthing deletes it. The list shows it with its file, once. For a restore a copy of it goes
+  where Syncthing looks, so that editing the restored file never changes the kept version. Its time is
+  a past second without another version of the file, since path and time identify a version. Syncthing
+  overwrites a version made in the same second (`archiveFile`), so a restore waits until that second
+  is over. A folder without versions gets no second copy: nothing is thinned out there. If one of
+  several chosen versions cannot be prepared, it is left as it is and named in the error; the others
+  are restored.
+
+  For the view and the download the server reads the version from `.stversions` itself
   (`crates/zentrale/src/versions.rs`): Syncthing lists a version with its tag read in local time
   and printed in it, so the clock reading of `versionTime` is the tag, and the name follows
-  `TagFilename` (Go's `filepath.Ext`, where a leading dot starts the extension). Neither the
+  `TagFilename` (Go's `filepath.Ext`, where a leading dot starts the extension). Files such as `.env`
+  that Stellwerk up to 0.5.0 archived as `.env~TAG` are found under that name, too. Neither the
   version nor the current file is read through a symbolic link, not even a directory on the way.
 
 ## Files that are not in sync { #why-not-100 }
@@ -433,7 +486,7 @@ when the device is online and its agent reports `can_explain`, the agent for its
 changes of a folder it only receives (`/rest/db/localchanged`), the failed files
 (`/rest/folder/errors`) and the conflict copies on disk, and looks up both versions of a local
 change or of a path only the hub named with `/rest/db/file` (at most 500 of them; beyond that the
-answer is marked as cut). Local changes
+answer is marked as cut; a path the device's index does not have yet is left to the hub's view). Local changes
 come first, so they are never cut off by the mass of a large transfer; at most 5,000 files per
 answer (`protocol::out_of_sync::MAX_FILES`).
 
@@ -451,8 +504,12 @@ versions of the local changes so the next pull replaces them, and deletes files 
 versioning, so Syncthing deletes what it replaces (lib/model/folder_sendrecv.go,
 `deleteItemOnDisk`). The agent therefore first hard-links, or copies where the file system has no
 links, every changed or added file into `.stversions` under Syncthing's version name
-(`engine::files::keep_copy`), all pages of `/rest/db/localchanged`, and reverts only when every
-copy succeeded; Syncthing never syncs that directory. Setting the device to **Both**
+(`engine::files::keep_copy`), all pages of `/rest/db/localchanged`; a symbolic link is kept as a
+link, a directory needs no copy. It then lists the changes again and reverts only when every file
+listed has its copy, so what Syncthing reads in meanwhile gets one too. A listed file that is not on
+disk is rescanned; if it stays listed, the agent reverts nothing and reports an error. A second revert
+of the same folder is refused while one runs. Syncthing never syncs `.stversions`. The folder's path comes from Syncthing's configuration, where `~` stays as
+it was set; `engine::home` resolves it as Syncthing does (lib/fs/util.go, `ExpandTilde`). Setting the device to **Both**
 instead sends its versions, and a conflict goes to the newer one, the other becoming a conflict
 copy; both ways are tested against the pinned Syncthing in `crates/engine/tests/out_of_sync.rs`
 and end to end in `crates/zentrale/tests/why.rs`.
@@ -462,7 +519,8 @@ and end to end in `crates/zentrale/tests/why.rs`.
 `stellwerk-agent run` loads `agent.json`, starts its Syncthing (on first start it downloads the
 pinned release), starts the monitor and connects to the server. It pings the server every 30
 seconds and considers the connection lost when nothing at all has come back for 90 seconds, so a
-connection that silently dropped (standby, NAT timeout) gets noticed; connecting has the same limit.
+connection that silently dropped (standby, NAT timeout) gets noticed; connecting and every message it
+sends have the same limit.
 A lost connection is retried after 1 second, doubling up to 30 seconds and starting over once the
 server has welcomed the agent; after `rejected` it waits a minute. Syncthing keeps
 running while the server is unreachable, so syncing with the hub continues with the last applied
@@ -477,7 +535,12 @@ every minute. Server and agent can be stopped meanwhile and take their Syncthing
 engine starts it with `STMONITORED`, without the monitor process that would otherwise run Syncthing
 as its child and leave it behind when killed. The page Syncthing serves when a migration takes
 longer than 5 seconds (`migratingAPI` in cmd/syncthing/main.go) answers every path with `200`, so
-only a JSON answer to the ping counts as the API.
+only a JSON answer to the ping counts as the API. The engine asks its own Syncthing directly, even
+where `HTTP_PROXY` is set.
+
+Syncthing writes its log into a pipe, and the engine copies it to `stellwerk-syncthing.log`
+(`process/output_log.rs`), which starts over at 10 MB: Syncthing logs a line for every file it
+syncs, and its own log rotation belongs to the monitor process. On Windows it runs without a console window.
 
 The agent applies the desired state next to the connection (`crates/agent/src/applying.rs`), so a
 slow Syncthing doesn't hold up the heartbeat. A state that arrives meanwhile waits for the running
@@ -494,7 +557,8 @@ passed the function that resolves links): each listed path in a folder becomes a
 escaped pattern for exactly that path, placed before any line that could keep the file
 (`engine::ignore::anchored_pattern`, tested against the pinned Syncthing in
 `crates/engine/tests/anchored_ignores.rs`). The lists are reread every 10 seconds; a changed list
-is applied to the last desired state right away.
+is applied to the last desired state as soon as two readings are the same. An unreadable list is an
+error, never an empty one: without its exclusions the files would be synced.
 
 **Directories on request** (`crates/agent/src/browse.rs`, `search.rs`): `browse` lists a
 directory's subdirectories for the folder picker; `search` goes breadth-first from a start
@@ -502,7 +566,8 @@ directory and returns the directories whose name contains every word of the sear
 start, in that order (“game of thrones” finds `Game.of.Thrones.S01`), without searching below a
 match. It skips hidden directories, follows no symbolic links and stops after 8 levels, 50 matches
 or 10 seconds, and says so (`truncated`). Both run outside the async runtime and side by side, so
-a search holds up neither the folder picker nor a new desired state; an agent that doesn't know a
+a search holds up neither the folder picker nor a new desired state. A disconnected network drive may
+never answer, so when the agent ends it doesn't wait for them (`runtime.rs`); an agent that doesn't know a
 request leaves it unanswered, and after its timeout the server reports that the device did not
 answer and its agent should be updated.
 
@@ -519,14 +584,43 @@ so a replaced binary takes over. The definitions are pure functions with unit te
 |---|---|---|
 | Linux | systemd user unit, `Restart=on-failure` | `systemctl --user enable`, `restart` |
 | macOS | launchd agent with `RunAtLoad`, `KeepAlive` | `launchctl bootout`, `bootstrap gui/<uid>` |
-| Windows | Task Scheduler task at logon, restart on failure, starts `stellwerk-agent-background.exe` | stop file (below), `schtasks /Create /XML`, `/Run` |
+| Windows | Task Scheduler task at logon and every minute, starts `stellwerk-agent-background.exe` unless it runs | stop file (below), `schtasks /Create /XML`, `/Run` |
 
 systemd and launchd stop the agent with `SIGTERM`, on which it shuts down its Syncthing cleanly. A
 Windows task cannot be ended with a signal, so `service uninstall`, and `service install` when an
 agent is running, write a file `stop` into the data directory, which the running agent checks for
 every second, and wait until the agent has exited before they remove or replace the task. A stop
 file older than the agent's start is ignored, so a leftover from an interrupted uninstall cannot
-stop a new agent.
+stop a new agent. They disable the task first, so that it doesn't start the agent again meanwhile.
+
+What starts a Windows agent again after an update or a crash is the task's trigger that repeats
+every minute; with `IgnoreNew` it does nothing while the agent runs. The task's `RestartOnFailure`
+is not relied on: reports say that Task Scheduler counts a run that ends with an error code as
+completed. A self-update replaces only the programs, so at every start the background agent compares
+the task with its own definition and replaces that of an older agent (`service/windows.rs`,
+`refresh_task`), unless someone disabled the task.
+
+A data directory belongs to one agent at a time (`lock.rs`, a file lock that the system releases
+even after a crash). On Windows an agent that was ended hard may leave its Syncthing running, which
+would keep every later one out of its home; holding the lock, the next agent ends a Syncthing whose
+program and `--home` are both in its own data directory. If it cannot read either, or the agent that
+started that Syncthing is still running (those up to v0.5.0 don't take the lock), it leaves it alone.
+On Linux and macOS the service manager ends both. Where there is none, as with an agent in the
+foreground that was killed, nobody reads the pipe of the Syncthing left behind any more, so it ends
+with its next log line (SIGPIPE). Until then a new start fails and names the home that is still in
+use; the engine never ends a Syncthing it did not start.
+
+**Self-update** (`update.rs`, `update_windows.rs`, `updates.rs`, `trial.rs`): one time limit covers
+the whole update, below the server's own. Two requests run one after the other, and the second
+has nothing left to do if the first succeeded. Once the new program is in place the agent exits, whether
+or not the connection that asked for it still exists. The previous program stays next to the new one,
+and `update.json` in the data directory records the versions and counts the starts. A new version that
+ends on its own five times in a row, without running for five minutes or for a minute after the
+server's welcome, puts the previous one back. An agent that runs but cannot reach the server, or that
+is stopped, has not failed. There is no way back when the two versions pin different Syncthing
+versions: the older Syncthing refuses the newer one's configuration and doesn't know its database.
+After going back, the agent updates again only when someone asks for it in the UI, so there is no
+loop.
 
 **Status, tray icon and `status`** (`crates/agent/src/status.rs`, `health.rs`, `text.rs`,
 `status_file.rs`, `tray/`): `status.rs` holds what the agent knows beyond Syncthing's snapshot (the
@@ -558,7 +652,8 @@ stop before it removes `status.json`.
 | `monitor` | event stream, folder status, completion of other devices, incoming changes |
 | `files` | conflict copies and versions in a folder on disk: find, parse, resolve, archive, keep a copy |
 | `out_of_sync` | the files that keep a folder from being complete on this device; revert after keeping a copy of each local change |
-| `peers` | other Syncthings as this one sees them: connections, devices that knocked, device ID check |
+| `peers` | other Syncthings as this one sees them: connections, devices that knocked, device ID check by Syncthing |
+| `device_id` | pure function: checks a device ID and gives its normal form, without asking Syncthing |
 
 ### Reconciler { #reconciler }
 
@@ -570,6 +665,25 @@ stop before it removes `status.json`.
    with `POST /rest/db/ignores?folder={id}` where they differ from `GET` (blank lines and
    surrounding whitespace don't count, since Syncthing trims them too). A new folder always gets
    its patterns written, even none, so a `.stignore` lying in its directory doesn't stay in effect.
+   It is added paused and shared with nobody, and started only once its patterns are written: a
+   folder that runs before that is scanned at once, with the files it should leave out. When one of
+   these steps fails, the rest is left out for this folder, and the next attempt goes on from there,
+   also after the agent ended in between. While the folder waits, its status is an error saying so;
+   with patterns that cannot be set it waits until they are corrected. The reconciler never pauses a
+   folder that runs at its path, and a refused step doesn't keep its other changes from it. A folder that
+   somebody paused in Syncthing by hand is started again: Stellwerk has no pausing. Agents up to
+   v0.5.1 don't know `paused`, but they see the missing devices and start a waiting folder as well.
+   Before a folder is added, a `.stignore` with other patterns in its directory is copied to
+   `replaced-ignores/` in Syncthing's home (`apply/keep_ignores.rs`). It is read from the disk, for
+   at most 30 seconds: if the copy fails, the folder is not added, and the next attempt tries again. A
+   folder with a new path is removed at the old one before that, because there it would miss patterns
+   added since; until the copy succeeds it is not synced at all. The
+   agent reports the copy once, for the activity log. If the connection drops just then, only the
+   agent's log and the directory show it, and for the server's own Syncthing only the server's log and
+   the directory do.
+   Syncthing also accepts patterns it cannot read, with `200` and an `error` in the answer, and then
+   stops the folder. The engine reports that as an error and writes the patterns again with every
+   attempt, so the error stays until they are corrected.
 
 A folder with a new path is removed and added again, so Syncthing starts with a fresh index instead
 of treating the files at the old path as deleted. The reconciler changes only configuration;

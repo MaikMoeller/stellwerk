@@ -1,5 +1,6 @@
 import AxeBuilder from "@axe-core/playwright";
 import { expect, type Page, test } from "@playwright/test";
+import { pickMode } from "./pick-mode";
 
 // Android-Handys ohne Agent (Syncthing-Fork): koppeln über den QR-Code des Servers, Einladungen
 // und Status aus Sicht des Hubs. Die Demo hat pixel-9 und ein klopfendes Galaxy S25.
@@ -30,7 +31,8 @@ test("a phone scans the server's ID, is accepted and backs up its camera", async
   await dialog.getByRole("button", { name: "Fertig" }).click();
   await expect(dialog).toBeHidden();
 
-  await expect(card(page, "Galaxy S25")).toContainText("Android · Syncthing-Fork · ohne Agent");
+  await expect(card(page, "Galaxy S25")).toContainText("Android · Syncthing-Fork");
+  await expect(card(page, "Galaxy S25")).toContainText("ohne Agent");
   await page.getByRole("link", { name: "Übersicht" }).click();
   await expect(
     page.getByRole("button", { name: /^Kamera Galaxy S25 auf Galaxy S25: Senden/ }),
@@ -54,7 +56,6 @@ test("a typed device ID is checked before the phone is added", async ({ page }) 
 
 test("an open invitation shows on the folder and needs someone", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: /^Braucht dich/ }).click();
   const attention = page.getByRole("region", { name: "Braucht dich" });
   await expect(
     attention.getByText("Galaxy S25 wartet auf Freigabe", { exact: false }),
@@ -70,9 +71,8 @@ test("an open invitation shows on the folder and needs someone", async ({ page }
   await expect(cell).toHaveAttribute("title", /In der App: Ordnertyp „Nur empfangen“$/);
 
   await page.getByRole("link", { name: "Documents" }).first().click();
-  const path = page.getByLabel("Pfad auf pixel-9");
-  await expect(path).toBeDisabled();
-  await expect(path).toHaveAttribute("placeholder", "Pfad wählst du in der App");
+  await expect(page.getByLabel("Pfad auf pixel-9")).toHaveCount(0);
+  await expect(page.getByText("Pfad wählst du in der App")).toBeVisible();
   await expect(page.getByText("Einladung offen – in der App annehmen")).toBeVisible();
   await expect(page.getByText("In der App: Ordnertyp „Nur empfangen“")).toBeVisible();
 
@@ -88,12 +88,10 @@ test("an open invitation shows on the folder and needs someone", async ({ page }
 
 test("a phone gets a folder in the matrix without being asked for a path", async ({ page }) => {
   await page.goto("/");
-  await page.getByRole("button", { name: /^Music auf pixel-9: Aus/ }).click();
+  await pickMode(page, "Music auf pixel-9: Aus", "Beides");
   await expect(page.getByText("Wo soll es auf dem Gerät liegen?")).toBeHidden();
   await page.getByRole("button", { name: "Anwenden" }).click();
-  await expect(
-    page.getByText("Angewendet. Alle Geräte haben die neue Konfiguration."),
-  ).toBeVisible();
+  await expect(page.getByText("Gespeichert, wird an die Geräte übertragen.")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Music auf pixel-9: Beides/ })).toBeVisible();
 });
 
@@ -112,7 +110,8 @@ test("a phone's card says the invitation is open and leads to the folder", async
   await expect(pixel).toContainText("Einladung offen");
   await expect(pixel).toContainText("1 Einladung offen – in der App annehmen");
   await expect(pixel).toContainText("Documents: Einladung offen");
-  await expect(pixel).toContainText("Android · Syncthing-Fork · ohne Agent");
+  await expect(pixel).toContainText("Android · Syncthing-Fork");
+  await expect(pixel).toContainText("ohne Agent");
   await expect(pixel).not.toContainText("Agent 0.");
   // Vor den Geräten, mit denen alles in Ordnung ist: Jemand muss in der App annehmen.
   const names = await page
@@ -120,7 +119,7 @@ test("a phone's card says the invitation is open and leads to the folder", async
     .getByRole("heading", { level: 2 })
     .allTextContents();
   expect(names.indexOf("pixel-9")).toBeLessThan(names.indexOf("office-pc"));
-  await pixel.getByRole("link", { name: "Documents ansehen" }).click();
+  await pixel.getByRole("link", { name: "Documents: Einladung offen" }).click();
   await expect(page.getByRole("heading", { name: "Documents", level: 1 })).toBeVisible();
   await expect(page.getByText("Einladung offen – in der App annehmen")).toBeVisible();
 });

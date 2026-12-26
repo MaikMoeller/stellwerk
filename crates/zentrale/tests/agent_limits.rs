@@ -7,7 +7,7 @@ mod common;
 use std::net::SocketAddr;
 use std::time::Duration;
 
-use common::fake_agent::{FakeAgent, add_laptop, laptop_hello, serve};
+use common::fake_agent::{FakeAgent, SYNCTHING_ID, add_laptop, laptop_hello, serve};
 use common::wait_for;
 use futures_util::future::join_all;
 use futures_util::{SinkExt, StreamExt};
@@ -154,9 +154,15 @@ async fn an_overlong_field_in_the_hello_is_rejected() {
     let (app, addr) = serve(dir.path()).await;
     app.set_lan_pairing(true);
     for (field, max, set) in fields {
+        // Nur eine gültige ID kommt durch; die übrigen Felder sind freier Text.
+        let start = if field == "Syncthing ID" {
+            SYNCTHING_ID
+        } else {
+            ""
+        };
         let with = |length: usize| {
             let mut hello = laptop_hello();
-            set(&mut hello, "x".repeat(length));
+            set(&mut hello, format!("{start:x<length$}"));
             hello
         };
         let (_agent, too_long) = answer(addr, with(max + 1)).await;

@@ -50,7 +50,12 @@ function Comparison({ folderId, version }: { folderId: string; version: VersionR
   const current = content.data?.current;
   const old = content.data?.version;
   const lines = useMemo(() => conflictLines(current, old), [current, old]);
-  if (content.error) return <p className="text-sm text-danger">{errorMessage(content.error)}</p>;
+  if (content.error)
+    return (
+      <p role="alert" className="text-sm text-danger">
+        {errorMessage(content.error)}
+      </p>
+    );
   if (!content.data) return null;
   return (
     <div className="grid grid-cols-[repeat(auto-fit,minmax(min(240px,100%),1fr))] gap-3">

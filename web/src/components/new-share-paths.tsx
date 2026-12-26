@@ -36,9 +36,9 @@ export function NewSharePaths({
         return (
           <div
             key={key}
-            className="grid gap-2 sm:grid-cols-[minmax(160px,1fr)_3fr] sm:items-center"
+            className="grid grid-cols-[minmax(0,1fr)] gap-2 sm:grid-cols-[minmax(160px,1fr)_3fr] sm:items-center"
           >
-            <span className="text-sm">{label}</span>
+            <span className="text-sm wrap-anywhere">{label}</span>
             <PathField
               device={device}
               label={label}

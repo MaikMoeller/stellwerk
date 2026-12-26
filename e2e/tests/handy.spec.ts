@@ -107,9 +107,7 @@ test("a share's mode is picked from a list and applied from the bar at the botto
   const apply = page.getByRole("button", { name: "Anwenden" });
   expect(await onScreen(page, apply)).toBe(true);
   await apply.click();
-  await expect(
-    page.getByText("Angewendet. Alle Geräte haben die neue Konfiguration."),
-  ).toBeVisible();
+  await expect(page.getByText("Gespeichert, wird an die Geräte übertragen.")).toBeVisible();
   await expect(apply).toBeHidden();
   await expect(mode).toHaveText("Beides");
 });
@@ -188,6 +186,36 @@ test("a new folder picks its device from a list inside the dialog", async ({ pag
   );
 });
 
+test("the ID of a waiting phone has the width of the screen, its buttons stand below", async ({
+  page,
+}) => {
+  await page.goto("/devices");
+  const waiting = page.getByRole("region", { name: "Wartende Geräte" });
+  const id = await waiting.getByText("Geräte-ID", { exact: false }).last().boundingBox();
+  const accept = await waiting.getByRole("button", { name: "Galaxy S25 annehmen" }).boundingBox();
+  expect(id?.width).toBeGreaterThan(200);
+  expect(accept?.y).toBeGreaterThanOrEqual((id?.y ?? 0) + (id?.height ?? 0));
+});
+
+test("each of several problem folders on a card can be hit with a finger", async ({ page }) => {
+  await page.goto("/devices");
+  const link = page.getByRole("link", { name: "Documents: Fehler" });
+  await expect(link).toBeVisible();
+  // The demo has one such folder per device at most; a second one stands below it.
+  const heights = await link.evaluate((first) => {
+    const line = first.parentElement as HTMLElement;
+    const second = line.appendChild(first.cloneNode(true) as HTMLElement);
+    for (const each of [first as HTMLElement, second]) each.style.flexBasis = "100%";
+    line.scrollIntoView({ block: "center" });
+    return [first, second].map((each) => {
+      const { left, top, height } = each.getBoundingClientRect();
+      const rows = Array.from({ length: Math.round(height) }, (_, y) => top + y + 0.5);
+      return rows.filter((y) => document.elementFromPoint(left + 10, y) === each).length;
+    });
+  });
+  expect(Math.min(...heights)).toBeGreaterThanOrEqual(44);
+});
+
 test("device cards stack in one column", async ({ page }) => {
   await page.goto("/devices");
   const cards = page.getByRole("list", { name: "Geräteliste" }).getByRole("region");
@@ -212,3 +240,18 @@ for (const colorScheme of ["light", "dark"] as const) {
     expect(violations.map((v) => `menu ${v.id}`)).toEqual([]);
   });
 }
+
+test("a long name without a break does not push the draft sideways", async ({ page }) => {
+  const name = "Baustelle_Musterstrasse_12_Dokumentation_Bauabschnitt_3_2026";
+  await page.goto("/");
+  await page.getByRole("button", { name: "Neuer Ordner" }).click();
+  await page.getByLabel("Name", { exact: true }).fill(name);
+  await page.getByRole("button", { name: "Anlegen" }).click();
+  await expect(page.getByRole("dialog")).toBeHidden();
+  const folder = page.getByRole("listitem", { name });
+  await folder.getByRole("button", { name: /ohne diesen Ordner/ }).click();
+  await folder.getByRole("combobox").nth(1).click();
+  await page.getByRole("option", { name: "Empfangen" }).click();
+  const draft = page.getByRole("list", { name: "Das ändert sich" }).locator("xpath=..");
+  expect(await draft.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0);
+});

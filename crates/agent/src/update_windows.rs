@@ -1,14 +1,14 @@
 //! Replacing the two programs of a Windows agent ([`super::WINDOWS_EXES`]). Windows does not
 //! let a running program be overwritten or deleted, but renamed: the running files move aside
-//! to `*.old.exe`, the new ones take their names, and [`clean_up`] removes the old ones at the
-//! next start. Plain renames, so the steps are the same, and tested, on every platform.
+//! to `*.old.exe`, the new ones take their names, and [`clean_up`] removes the old ones once the
+//! new version has proved itself; until then [`go_back`] can swap them again. Plain renames, so the steps are the same, and tested, on every platform.
 
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
 
 use anyhow::Context;
 
-use super::{REPLACING, WINDOWS_EXES, check};
+use super::{WINDOWS_EXES, check, write_program};
 
 /// `stellwerk-agent.exe` as `stellwerk-agent.<tag>.exe`: Windows starts only `.exe` files.
 fn tagged(dir: &Path, name: &str, tag: &str) -> PathBuf {
@@ -48,14 +48,13 @@ pub async fn replace_all(
     files: Vec<(&'static str, Vec<u8>)>,
     version: &str,
 ) -> anyhow::Result<()> {
-    let _replacing = REPLACING.lock().await;
     let mut staged = Vec::new();
     for (name, contents) in files {
         let new = tagged(dir, name, "new");
         staged.push((name, new.clone()));
-        if let Err(err) = tokio::fs::write(&new, contents).await {
+        if let Err(err) = write_program(&new, contents).await {
             discard(&staged);
-            return Err(err).with_context(|| format!("writing {}", new.display()));
+            return Err(err);
         }
     }
     for (_, new) in &staged {
@@ -64,7 +63,17 @@ pub async fn replace_all(
             return Err(err);
         }
     }
-    swap(dir, &staged).inspect_err(|_| discard(&staged))
+    swap(dir, &staged, "old").inspect_err(|_| discard(&staged))
+}
+
+/// Tauscht die beiseitegelegten Programme zurück. Das laufende neue heißt danach `*.new.exe` und
+/// verschwindet beim nächsten Start.
+pub fn go_back(dir: &Path) -> anyhow::Result<()> {
+    let old = WINDOWS_EXES.map(|name| (name, tagged(dir, name, "old")));
+    for (_, file) in &old {
+        anyhow::ensure!(file.exists(), "{} is missing", file.display());
+    }
+    swap(dir, &old, "new")
 }
 
 fn discard(staged: &[(&str, PathBuf)]) {
@@ -73,18 +82,18 @@ fn discard(staged: &[(&str, PathBuf)]) {
     }
 }
 
-/// Moves each program aside and the new one into its place; on an error, back as it was.
-fn swap(dir: &Path, staged: &[(&str, PathBuf)]) -> anyhow::Result<()> {
-    let mut done: Vec<&str> = Vec::new();
-    for (name, new) in staged {
+/// Moves each program to its name with the tag `aside` and the staged one into its place; on an
+/// error, back as it was.
+fn swap(dir: &Path, staged: &[(&str, PathBuf)], aside: &str) -> anyhow::Result<()> {
+    for (done, (name, new)) in staged.iter().enumerate() {
         let exe = dir.join(name);
-        let old = tagged(dir, name, "old");
+        let old = tagged(dir, name, aside);
         // From an earlier update; still running, it stays, and the rename below fails.
         let _ = std::fs::remove_file(&old);
         let moved = !exe.exists() || std::fs::rename(&exe, &old).is_ok();
         let result = if moved {
             std::fs::rename(new, &exe)
-                .with_context(|| format!("putting the new {name} in place"))
+                .with_context(|| format!("putting the other {name} in place"))
                 .inspect_err(|_| {
                     let _ = std::fs::rename(&old, &exe);
                 })
@@ -92,31 +101,31 @@ fn swap(dir: &Path, staged: &[(&str, PathBuf)]) -> anyhow::Result<()> {
             Err(anyhow::anyhow!("could not move {name} aside"))
         };
         if let Err(err) = result {
-            undo(dir, &done);
+            undo(dir, &staged[..done], aside);
             return Err(err);
         }
-        done.push(name);
     }
     Ok(())
 }
 
-/// Puts the old programs back for the ones already swapped; the new ones never ran.
-fn undo(dir: &Path, done: &[&str]) {
-    for name in done {
+/// Swaps the ones already in place back; they never ran.
+fn undo(dir: &Path, done: &[(&str, PathBuf)], aside: &str) {
+    for (name, new) in done {
         let exe = dir.join(name);
-        let _ = std::fs::remove_file(&exe);
-        let _ = std::fs::rename(tagged(dir, name, "old"), &exe);
+        let _ = std::fs::rename(&exe, new);
+        let _ = std::fs::rename(tagged(dir, name, aside), &exe);
     }
 }
 
 /// Removes the programs an earlier update moved aside, where they no longer run.
 pub fn clean_up(dir: &Path) {
     for name in WINDOWS_EXES {
-        let old = tagged(dir, name, "old");
-        if old.exists() {
-            match std::fs::remove_file(&old) {
-                Ok(()) => tracing::info!(file = %old.display(), "removed after an update"),
-                Err(err) => tracing::debug!(%err, file = %old.display(), "still in use"),
+        for file in ["old", "new"].map(|tag| tagged(dir, name, tag)) {
+            if file.exists() {
+                match std::fs::remove_file(&file) {
+                    Ok(()) => tracing::info!(file = %file.display(), "removed after an update"),
+                    Err(err) => tracing::debug!(%err, file = %file.display(), "still in use"),
+                }
             }
         }
     }

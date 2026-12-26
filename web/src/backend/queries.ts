@@ -1,4 +1,5 @@
-import { type QueryClient, queryOptions } from "@tanstack/react-query";
+import { keepPreviousData, type QueryClient, queryOptions } from "@tanstack/react-query";
+import { sortFolders } from "../lib/folder-list";
 import { api } from ".";
 
 // Query keys and options in one place; mutations invalidate through `refresh`.
@@ -13,7 +14,10 @@ export const sessionQuery = queryOptions({
 
 export const overviewQuery = queryOptions({
   queryKey: ["overview"],
-  queryFn: () => api.overview(),
+  queryFn: async () => {
+    const overview = await api.overview();
+    return { ...overview, folders: sortFolders(overview.folders) };
+  },
   refetchInterval: 30_000,
 });
 
@@ -23,11 +27,23 @@ export const statusQuery = queryOptions({
   refetchInterval: 30_000,
 });
 
+/** How much of the activity shows at first, and after each „show more“ up to what the API gives. */
+export const EVENT_STEPS = [8, 50, 200, 500] as const;
+
 export const eventsQuery = queryOptions({
   queryKey: ["events"],
-  queryFn: () => api.events(8),
+  queryFn: () => api.events(EVENT_STEPS[0]),
   refetchInterval: 60_000,
 });
+
+/** More of the activity than {@link eventsQuery}; refreshed with it, as its key starts the same. */
+export const moreEventsQuery = (limit: number) =>
+  queryOptions({
+    queryKey: ["events", limit],
+    queryFn: () => api.events(limit),
+    placeholderData: keepPreviousData,
+    refetchInterval: 60_000,
+  });
 
 export const tokensQuery = queryOptions({
   queryKey: ["tokens"],

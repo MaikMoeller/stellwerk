@@ -38,7 +38,6 @@ rustls.workspace = true
 rustls-native-certs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
 zip.workspace = true
 tokio.workspace = true
 tokio-tungstenite.workspace = true
@@ -51,6 +50,7 @@ tracing-subscriber.workspace = true
 zbus = { version = "6", default-features = false, features = ["default-rt", "proxy", "service"] }
 
 [dev-dependencies]
+sha2.workspace = true
 rcgen.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

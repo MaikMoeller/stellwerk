@@ -25,6 +25,28 @@ pub struct Event {
     pub folder_id: Option<String>,
     pub kind: String,
     pub text: String,
+    /// The API token that changed the configuration; `None` for the browser and other events.
+    pub token: Option<String>,
+}
+
+/// A change of the configuration for the feed ([`crate::audit`]).
+#[derive(Debug, Clone, Copy)]
+pub struct ChangeEntry<'a> {
+    pub kind: &'a str,
+    pub device: Option<&'a str>,
+    pub folder: Option<&'a str>,
+    pub text: &'a str,
+}
+
+impl<'a> ChangeEntry<'a> {
+    pub fn new(kind: &'a str, text: &'a str) -> Self {
+        Self {
+            kind,
+            device: None,
+            folder: None,
+            text,
+        }
+    }
 }
 
 impl Store {
@@ -36,15 +58,33 @@ impl Store {
         kind: &str,
         text: &str,
     ) -> Result<()> {
+        let entry = ChangeEntry {
+            kind,
+            device: device_id,
+            folder: folder_id,
+            text,
+        };
+        self.add_change(at, None, entry).await
+    }
+
+    /// Like [`Self::add_event`], with the API token it was made with.
+    pub async fn add_change(
+        &self,
+        at: i64,
+        token: Option<&str>,
+        entry: ChangeEntry<'_>,
+    ) -> Result<()> {
         let id = sqlx::query(
-            "INSERT INTO events (at, device_id, folder_id, kind, text) VALUES (?, ?, ?, ?, ?)",
+            "INSERT INTO events (at, device_id, folder_id, kind, text, token) \
+             VALUES (?, ?, ?, ?, ?, ?)",
         )
         .bind(at)
-        .bind(device_id)
-        .bind(folder_id)
-        .bind(kind)
-        .bind(shortened(text))
-        .execute(&self.pool)
+        .bind(entry.device)
+        .bind(entry.folder)
+        .bind(entry.kind)
+        .bind(shortened(entry.text))
+        .bind(token)
+        .execute(&self.writer)
         .await?
         .last_insert_rowid();
         if id % PRUNE_EVERY == 0 {
@@ -61,7 +101,7 @@ impl Store {
         )
         .bind(now - MAX_AGE_SECS)
         .bind(MAX_EVENTS)
-        .execute(&self.pool)
+        .execute(&self.writer)
         .await?;
         Ok(())
     }
@@ -69,7 +109,8 @@ impl Store {
     /// The newest events first.
     pub async fn events(&self, limit: u32) -> Result<Vec<Event>> {
         Ok(sqlx::query_as(
-            "SELECT id, at, device_id, folder_id, kind, text FROM events ORDER BY id DESC LIMIT ?",
+            "SELECT id, at, device_id, folder_id, kind, text, token FROM events \
+             ORDER BY id DESC LIMIT ?",
         )
         .bind(limit)
         .fetch_all(&self.pool)
@@ -149,7 +190,7 @@ mod tests {
         )
         .bind(total)
         .bind(now)
-        .execute(&store.pool)
+        .execute(&store.writer)
         .await
         .unwrap();
         store.prune_events(now).await.unwrap();

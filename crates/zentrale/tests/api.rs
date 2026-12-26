@@ -2,7 +2,7 @@
 
 mod common;
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Router;
 use axum::body::{Body, to_bytes};
@@ -378,7 +378,9 @@ async fn the_private_ca_is_served_and_named_in_new_codes() {
         .pem();
     let ca = stellwerk_zentrale::ca::from_pem(pem.clone()).unwrap();
     app.set_ca(ca.clone());
-    assert_eq!(get_ca().await, (StatusCode::OK, pem));
+    // rcgen schreibt unter Windows `\r\n`, die Zentrale überall `\n`.
+    let served = pem.replace("\r\n", "\n");
+    assert_eq!(get_ca().await, (StatusCode::OK, served));
     let (_, enrollment) = browser
         .send(&router, "POST", "/api/enrollments", None)
         .await;
@@ -461,39 +463,130 @@ async fn the_live_socket_refuses_pages_of_other_hosts() {
     assert!(open(None).await.is_ok());
 }
 
+/// Eine Anmeldung in einem frischen Browser: ihr Status und wie lange sie gedauert hat.
+async fn timed_login(router: Router, password: &'static str) -> (StatusCode, Duration) {
+    let started = Instant::now();
+    let login = json!({ "password": password });
+    let (status, _) = Browser::default()
+        .send(&router, "POST", "/api/login", Some(login))
+        .await;
+    (status, started.elapsed())
+}
+
+/// Wird das Passwort gewechselt, während eine Anmeldung noch wartet, gilt für sie das neue.
 #[tokio::test]
-async fn parallel_wrong_logins_are_checked_one_after_another() {
+async fn a_login_still_waiting_does_not_get_in_with_the_old_password() {
     let (router, app, _dir) = app().await;
-    app.store()
-        .set_admin_password_hash(&hash_password(PASSWORD).unwrap())
-        .await
-        .unwrap();
-    let guess = || {
-        let router = router.clone();
-        async move {
-            let wrong = json!({ "password": "wrong password!" });
-            Browser::default()
-                .send(&router, "POST", "/api/login", Some(wrong))
-                .await
-                .0
+    logged_in(&router, &app).await;
+
+    let others = app.login_failures().lock().await;
+    let mut waiting = tokio::spawn(timed_login(router, PASSWORD));
+    // Lange genug, um das gespeicherte Passwort zu lesen; dann hält sie die Prüfung davor auf.
+    let early = tokio::time::timeout(Duration::from_millis(500), &mut waiting).await;
+    assert!(early.is_err(), "the login did not wait");
+    let new = hash_password("another long password").unwrap();
+    app.store().set_admin_password_hash(&new).await.unwrap();
+    drop(others);
+
+    assert_eq!(waiting.await.unwrap().0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn parallel_wrong_logins_are_no_faster_than_serial_ones() {
+    let (router, app, _dir) = app().await;
+    logged_in(&router, &app).await;
+    let guess = || timed_login(router.clone(), "wrong password!");
+
+    let (a, b, c, d) = tokio::join!(guess(), guess(), guess(), guess());
+    let mut answered = [a, b, c, d].map(|(status, after)| {
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+        after
+    });
+    answered.sort();
+    // Nacheinander: 0,5 s nach dem ersten Fehlversuch, dann 1 s, 2 s und 4 s.
+    assert!(answered[3] >= Duration::from_millis(7500), "{answered:?}");
+    // Liefen die Strafzeiten nebeneinander, lägen zwischen den letzten beiden Antworten nur 2 s
+    // und eine Prüfung. 100 ms Spielraum, weil die dritte Antwort etwas nach ihrer Strafzeit kommt.
+    let gap = answered[3].saturating_sub(answered[2]);
+    assert!(gap >= Duration::from_millis(3900), "{answered:?}");
+
+    let (status, _) = timed_login(router, PASSWORD).await;
+    assert_eq!(status, StatusCode::OK);
+}
+
+/// Das richtige Passwort wartet nicht auf die Strafzeiten fremder Fehlversuche (#86).
+#[tokio::test]
+async fn the_right_password_does_not_wait_for_the_delays_of_wrong_ones() {
+    let (router, app, _dir) = app().await;
+    logged_in(&router, &app).await;
+    // Ohne Fehlversuche dauert die Anmeldung so lange wie eine Prüfung mit argon2.
+    let (_, one_check) = timed_login(router.clone(), PASSWORD).await;
+
+    // Zusammen 0,5 + 1 + 2 + 4 + 8 = 15,5 s Strafzeit.
+    let guesses: Vec<_> = (0..5)
+        .map(|_| tokio::spawn(timed_login(router.clone(), "wrong password!")))
+        .collect();
+    // Erst wenn alle fünf geprüft sind, steht keine Prüfung mehr vor der richtigen Anmeldung.
+    let all_checked = async {
+        while *app.login_failures().lock().await < 5 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
         }
     };
+    tokio::time::timeout(Duration::from_secs(60), all_checked)
+        .await
+        .expect("all five wrong logins count");
 
-    let started = std::time::Instant::now();
-    let (a, b) = tokio::join!(guess(), guess());
-    assert_eq!((a, b), (StatusCode::UNAUTHORIZED, StatusCode::UNAUTHORIZED));
-    // 0.5 s after the first failure, then 1 s after the second, one after the other.
-    assert!(started.elapsed() >= std::time::Duration::from_millis(1500));
-
-    let (status, _) = Browser::default()
-        .send(
-            &router,
-            "POST",
-            "/api/login",
-            Some(json!({ "password": PASSWORD })),
-        )
-        .await;
+    let (status, waited) = timed_login(router, PASSWORD).await;
     assert_eq!(status, StatusCode::OK);
+    // Hielten die Strafzeiten die Sperre, wären hier schon alle abgelaufen.
+    assert!(
+        guesses.iter().any(|guess| !guess.is_finished()),
+        "the right login waited for the delays of all wrong ones"
+    );
+    // 2 s Spielraum für langsame Rechner.
+    assert!(
+        waited < one_check * 3 + Duration::from_secs(2),
+        "waited {waited:?}, one check takes {one_check:?}"
+    );
+}
+
+/// Wer die Verbindung während der Prüfung trennt, gibt die Sperre nicht frei: Sonst liefe argon2
+/// für den nächsten Versuch daneben, und der Fehlversuch zählte nicht.
+#[tokio::test]
+async fn an_aborted_wrong_login_is_checked_to_the_end_and_counts() {
+    let (router, app, _dir) = app().await;
+    logged_in(&router, &app).await;
+
+    let guess = tokio::spawn(timed_login(router, "wrong password!"));
+    let checking = async {
+        while app.login_failures().try_lock().is_ok() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(10), checking)
+        .await
+        .expect("the check holds the lock");
+    guess.abort();
+
+    assert_eq!(*app.login_failures().lock().await, 1);
+}
+
+/// Eine richtige Anmeldung beendet die Folge der Fehlversuche: Der nächste Tippfehler wartet
+/// wieder nur kurz.
+#[tokio::test]
+async fn a_right_login_ends_the_row_of_failures() {
+    let (router, app, _dir) = app().await;
+    logged_in(&router, &app).await;
+    for _ in 0..2 {
+        let (status, _) = timed_login(router.clone(), "wrong password!").await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(*app.login_failures().lock().await, 2);
+
+    let (status, _) = timed_login(router, PASSWORD).await;
+    assert_eq!(status, StatusCode::OK);
+
+    assert_eq!(*app.login_failures().lock().await, 0);
 }
 
 /// A script with an API token of the given scope, created by the logged-in admin.
@@ -793,6 +886,8 @@ async fn removing_a_folder_with_its_copy_is_not_reported_as_failed_once_the_fold
         status.is_success(),
         "the folder is gone, but the removal answered {status}: {body}"
     );
+    // Die Kopie liegt noch da: Die Oberfläche muss das sagen können.
+    assert_eq!(body, json!({ "hubCopyDeleted": false }));
 }
 
 /// Angriff: „Fassung vom Server übernehmen“ löscht auf dem Gerät, was nur dort liegt, und
@@ -919,4 +1014,28 @@ async fn a_quiet_live_socket_says_it_is_alive() {
         .unwrap()
         .unwrap();
     assert_eq!(next.to_text().unwrap(), r#"{"type":"alive"}"#);
+}
+
+#[tokio::test]
+async fn the_newer_side_of_a_conflict_is_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = common::app_without_syncthing(dir.path(), "http://127.0.0.1:9").await;
+    let router = router(app.clone());
+    let mut admin = logged_in(&router, &app).await;
+    let folder = app.store().create_folder("Plan", now()).await.unwrap();
+    let on_hub = std::path::Path::new(&app.hub().folders_dir).join(&folder.syncthing_folder_id);
+    std::fs::create_dir_all(&on_hub).unwrap();
+    let copy = "a.sync-conflict-20261221-103000-ABCDEFG.txt";
+    for (name, at) in [("a.txt", 10), (copy, 20)] {
+        let path = on_hub.join(name);
+        std::fs::write(&path, name).unwrap();
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at))
+            .unwrap();
+    }
+    let uri = format!("/api/folders/{}/conflicts/resolve", folder.id);
+    let body = json!({ "path": copy, "keep": "newer" });
+    let (status, answer) = admin.send(&router, "POST", &uri, Some(body)).await;
+    assert!(status.is_success(), "{answer}");
+    assert_eq!(std::fs::read_to_string(on_hub.join("a.txt")).unwrap(), copy);
 }

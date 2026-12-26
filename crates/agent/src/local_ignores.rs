@@ -9,6 +9,8 @@
 
 use std::path::{Component, Path, PathBuf};
 
+use anyhow::Context;
+use stellwerk_engine::home::expand_tilde;
 use stellwerk_engine::ignore::{anchored_pattern, exclusion_position};
 use stellwerk_protocol::DesiredState;
 
@@ -18,24 +20,31 @@ pub fn dir(data_dir: &Path) -> PathBuf {
     data_dir.join(DIR)
 }
 
-/// The text of every `*.list` file, sorted by name: what is compared to see a change. Read
-/// lossily: a line in another encoding matches nothing, the lines next to it still count.
-pub fn read_lists(dir: &Path) -> String {
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return String::new();
+/// The text of every `*.list` file, sorted by name: what is compared to see a change; empty
+/// without a directory. A list that cannot be read is an error, never an empty one: its files
+/// would be synced. Read lossily: a line in another encoding matches nothing, the lines next to
+/// it still count.
+pub fn read_lists(dir: &Path) -> anyhow::Result<String> {
+    let reading = |path: &Path| format!("reading {}", path.display());
+    let entries = match std::fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(err) => return Err(err).with_context(|| reading(dir)),
     };
-    let mut files: Vec<PathBuf> = entries
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|e| e == "list"))
-        .collect();
+    let mut files = entries
+        .map(|entry| entry.map(|e| e.path()))
+        .collect::<Result<Vec<PathBuf>, _>>()
+        .with_context(|| reading(dir))?;
+    files.retain(|p| p.extension().is_some_and(|e| e == "list") && !p.is_dir());
     files.sort();
-    files
+    let texts = files
         .iter()
-        .filter_map(|f| std::fs::read(f).ok())
-        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
-        .collect::<Vec<_>>()
-        .join("\n")
+        .map(|file| {
+            let bytes = std::fs::read(file).with_context(|| reading(file))?;
+            Ok(String::from_utf8_lossy(&bytes).into_owned())
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
+    Ok(texts.join("\n"))
 }
 
 /// The absolute paths in the lists' text; comments, blank and relative lines are skipped. A
@@ -50,17 +59,6 @@ pub fn paths(lists: &str) -> Vec<PathBuf> {
         .map(PathBuf::from)
         .filter(|p| p.is_absolute())
         .collect()
-}
-
-/// A folder path from the Zentrale with `~` expanded, as Syncthing does.
-fn folder_root(path: &str, home: Option<&Path>) -> Option<PathBuf> {
-    match path.strip_prefix('~') {
-        Some(rest) if rest.is_empty() || rest.starts_with('/') => {
-            Some(home?.join(rest.trim_start_matches('/')))
-        }
-        Some(_) => None,
-        None => Some(PathBuf::from(path)),
-    }
 }
 
 /// `path` with `..` resolved by its text.
@@ -124,7 +122,7 @@ pub fn merge_with(
 ) -> DesiredState {
     let mut merged = state.clone();
     for folder in &mut merged.folders {
-        let Some(root) = folder_root(&folder.path, home) else {
+        let Some(root) = expand_tilde(&folder.path, home) else {
             continue;
         };
         let real_root = real(&root);
@@ -204,19 +202,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_home_folder_needs_a_home() {
-        assert_eq!(folder_root("~/Games", None), None);
-        assert_eq!(
-            folder_root("~other/Games", Some(Path::new("/home/t"))),
-            None
-        );
-        assert_eq!(
-            folder_root("~", Some(Path::new("/home/t"))),
-            Some(PathBuf::from("/home/t"))
-        );
-    }
-
     fn games(root: &Path, ignore_patterns: &[&str]) -> DesiredState {
         let mut games = folder("games", root.to_str().unwrap());
         games.ignore_patterns = ignore_patterns.iter().map(ToString::to_string).collect();
@@ -258,7 +243,7 @@ mod tests {
         let mut list = format!("{}\n", good.display()).into_bytes();
         list.extend_from_slice(b"/caf\xe9/old-encoding.sav\n");
         std::fs::write(tmp.path().join("other.list"), list).unwrap();
-        assert!(paths(&read_lists(tmp.path())).contains(&good));
+        assert!(paths(&read_lists(tmp.path()).unwrap()).contains(&good));
     }
 
     #[test]
@@ -274,7 +259,7 @@ mod tests {
     #[test]
     fn every_list_in_the_folder_is_read_in_name_order() {
         let tmp = tempfile::tempdir().unwrap();
-        assert_eq!(read_lists(&tmp.path().join("missing")), "");
+        assert_eq!(read_lists(&tmp.path().join("missing")).unwrap(), "");
         let (a, b) = (tmp.path().join("a"), tmp.path().join("b"));
         std::fs::write(tmp.path().join("b.list"), format!("{}\n", b.display())).unwrap();
         std::fs::write(tmp.path().join("a.list"), format!("{}\n", a.display())).unwrap();
@@ -283,7 +268,7 @@ mod tests {
             format!("{}\n", tmp.path().display()),
         )
         .unwrap();
-        let text = read_lists(tmp.path());
+        let text = read_lists(tmp.path()).unwrap();
         assert_eq!(paths(&text), vec![a, b]);
     }
 }

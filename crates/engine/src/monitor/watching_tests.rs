@@ -195,6 +195,28 @@ async fn an_event_without_a_folder_reads_everything() {
     fake.wait_for(BIG, 2).await;
 }
 
+/// Bei 50 Geräten in 200 Ordnern dauert alles zu lesen Sekunden: Kommt oder geht ein Gerät, zählt nur
+/// seins, und wer nur anklopft, ändert an den Ordnern nichts.
+#[tokio::test]
+async fn an_event_of_one_device_reads_only_how_far_that_device_is() {
+    let fake = Fake::default();
+    let (shown, _changes) = watch_fake(&fake).await;
+    fake.happens("PendingDevicesChanged", json!({ "added": [] }));
+    fake.wait_for("/rest/cluster/pending/devices", 2).await;
+    fake.happens("DeviceDisconnected", json!({ "id": "PHONE" }));
+    fake.wait_for("/rest/cluster/pending/devices", 3).await;
+    assert_eq!((fake.count(BIG), fake.count(SMALL)), (1, 1));
+
+    fake.happens("ClusterConfigReceived", json!({ "device": "LAPTOP" }));
+    fake.wait_for(SMALL, 2).await;
+    assert_eq!(fake.count(BIG), 2);
+    assert_eq!(fake.count("/rest/db/status"), 2, "the folders stay as read");
+    assert_eq!(shown.borrow().completion.len(), 2);
+
+    fake.happens("ConfigSaved", json!({ "version": 37 }));
+    fake.wait_for("/rest/db/status", 4).await;
+}
+
 #[tokio::test]
 async fn a_change_during_the_first_snapshot_is_read() {
     let fake = Fake {

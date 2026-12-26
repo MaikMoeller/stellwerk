@@ -4,12 +4,13 @@ import { useState } from "react";
 import type { Device, Folder, Mode, ShareChange } from "../api/types";
 import { api } from "../backend";
 import { overviewQuery, refresh } from "../backend/queries";
-import { errorMessage } from "../lib/errors";
+import { freeLabel } from "../lib/folder-list";
 import { byCount } from "../lib/i18n";
 import { namedFolder } from "../lib/new-folder";
 import { appFolderType } from "../lib/phones";
 import { m } from "../paraglide/messages.js";
 import { Button } from "./ui/button";
+import { ErrorNote } from "./ui/feedback";
 import { Field, Input } from "./ui/input";
 
 /** A folder the phone gets, with what to set in the app when accepting its invitation. */
@@ -45,13 +46,18 @@ function PhoneFolders({
   const [created, setCreated] = useState<Folder>();
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const label = name.trim() || device.name;
+  // A phone removed and added again has its old camera folder still there.
+  const cameraLabel = freeLabel(
+    (overview?.folders ?? []).filter((f) => f.id !== created?.id),
+    m.phone_camera_folder({ device: label }),
+  );
   const count = picked.size + (camera ? 1 : 0);
 
   const save = useMutation({
     mutationFn: async (): Promise<Invited[]> => {
       if (label !== device.name) await api.updateDevice(device.id, { name: label });
       const cameraFolder = camera
-        ? await namedFolder(api, m.phone_camera_folder({ device: label }), created, setCreated)
+        ? await namedFolder(api, cameraLabel, created, setCreated)
         : undefined;
       const share = (folderId: string, mode: Mode): ShareChange => ({
         folderId,
@@ -114,7 +120,7 @@ function PhoneFolders({
             <span className="flex flex-1 flex-col">
               <span>{m.phone_camera()}</span>
               <span className="text-xs text-muted-foreground">
-                {m.phone_camera_hint({ folder: m.phone_camera_folder({ device: label }) })}
+                {m.phone_camera_hint({ folder: cameraLabel })}
               </span>
             </span>
           </label>
@@ -131,7 +137,7 @@ function PhoneFolders({
           ))}
           <span className="text-xs text-muted-foreground">{m.phone_default_mode()}</span>
         </fieldset>
-        {save.error && <p className="text-sm text-danger">{errorMessage(save.error)}</p>}
+        <ErrorNote error={save.error} />
       </div>
       <div className="flex justify-end gap-2">
         <Button variant="outline" onClick={onDone}>

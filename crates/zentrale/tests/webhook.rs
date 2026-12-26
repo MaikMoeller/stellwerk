@@ -95,6 +95,41 @@ async fn conflicts_already_there_at_the_start_are_not_reported_again() {
     zentrale.stop().await.unwrap();
 }
 
+/// Kommt ein Gerät nach langer Zeit zurück, entstehen viele Konflikte auf einmal: eine Meldung und
+/// ein Eintrag je Ordner, nicht je Datei.
+#[tokio::test]
+async fn many_new_conflicts_are_reported_together() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = common::app_without_syncthing(tmp.path(), "http://127.0.0.1:9").await;
+    let (url, received) = receiver().await;
+    let _watch = webhook::enable(&app, settings(&url, Duration::from_secs(3600))).unwrap();
+    add_laptop(&app, now()).await;
+    let folder = app.store().create_folder("Plan", now()).await.unwrap();
+    let hub_dir = Path::new(&app.hub().folders_dir).join(&folder.syncthing_folder_id);
+    std::fs::create_dir_all(hub_dir.join(".stfolder")).unwrap();
+    for n in 0..40 {
+        let copy = format!("{n}.sync-conflict-20261221-103000-LAPTOP7.txt");
+        std::fs::write(hub_dir.join(copy), "copy").unwrap();
+    }
+    files::scan(&app).await.unwrap();
+    files::scan(&app).await.unwrap();
+
+    let reported = wait_for("the notice", || async {
+        events(&received, "conflict").into_iter().next()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(events(&received, "conflict").len(), 1);
+    assert_eq!(reported["folder"], "Plan");
+    assert_eq!(reported["message"], "40 new conflicts in Plan");
+    let logged = app.store().events(500).await.unwrap();
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert_eq!(
+        (logged[0].kind.as_str(), logged[0].text.as_str()),
+        ("conflicts", "40")
+    );
+}
+
 async fn add_laptop(app: &App, last_seen: i64) -> String {
     let device = app
         .store()
@@ -220,5 +255,89 @@ async fn an_error_names_the_device() {
     assert_eq!(reported["device"], "laptop");
     assert_eq!(reported["folder"], Value::Null);
     assert_eq!(reported["message"], "laptop: Photos: disk full");
+
+    let photos = app.store().create_folder("Photos", now()).await.unwrap();
+    webhook::notify(
+        &app,
+        Event::Error,
+        Some(&laptop),
+        Some(&photos.id),
+        "disk full",
+    )
+    .await;
+    let named = wait_for("the notice with the folder", || async {
+        events(&received, "error").into_iter().nth(1)
+    })
+    .await;
+    assert_eq!(named["folder"], "Photos");
+    assert_eq!(named["message"], "laptop, Photos: disk full");
     zentrale.stop().await.unwrap();
+}
+
+#[tokio::test]
+async fn the_notice_about_deleted_files_knows_the_folders_versions() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = common::app_without_syncthing(tmp.path(), "http://127.0.0.1:9").await;
+    let (url, received) = receiver().await;
+    let _watch = webhook::enable(&app, settings(&url, Duration::from_secs(3600))).unwrap();
+    let folder = app.store().create_folder("Fotos", now()).await.unwrap();
+    webhook::notify(&app, Event::Deleted, None, Some(&folder.id), "120").await;
+    let notice = wait_for("the notice", || async {
+        events(&received, "deleted").pop()
+    })
+    .await;
+    assert_eq!(
+        notice["message"],
+        "A device deleted 120 files in Fotos; the server keeps their versions"
+    );
+}
+
+/// 301 bis 303 machen aus dem POST ein GET ohne Inhalt; am Ziel sähe das wie ein Erfolg aus.
+/// 307 und 308 behalten Methode und Inhalt.
+#[tokio::test]
+async fn a_redirect_is_followed_only_where_the_notice_goes_along() {
+    use axum::http::{Method, StatusCode, header};
+    use axum::routing::any;
+    use std::sync::{Arc, Mutex};
+
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let log = |path: &'static str, status: StatusCode| {
+        let seen = seen.clone();
+        any(move |method: Method, body: String| async move {
+            let filled = !body.is_empty();
+            seen.lock()
+                .unwrap()
+                .push(format!("{method} {path} {filled}"));
+            (status, [(header::LOCATION, "/target")])
+        })
+    };
+    let router = axum::Router::new()
+        .route("/found", log("/found", StatusCode::FOUND))
+        .route("/moved", log("/moved", StatusCode::PERMANENT_REDIRECT))
+        .route("/target", log("/target", StatusCode::OK));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    tokio::spawn(async move { axum::serve(listener, router).await });
+
+    let sent_to = async |path: &str, expected: &[&str]| {
+        let settings = Settings::new(&format!("http://{addr}{path}"), Duration::from_secs(60));
+        let hook = webhook::Webhook::new(settings.unwrap()).unwrap();
+        hook.send(webhook::Notice {
+            event: Event::Error,
+            at: 1,
+            device: None,
+            folder: None,
+            text: "disk full".into(),
+            last_seen: None,
+            message: "disk full".into(),
+        });
+        wait_for("the request", || async {
+            (seen.lock().unwrap().len() >= expected.len()).then_some(())
+        })
+        .await;
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(std::mem::take(&mut *seen.lock().unwrap()), expected);
+    };
+    sent_to("/found", &["POST /found true"]).await;
+    sent_to("/moved", &["POST /moved true", "POST /target true"]).await;
 }

@@ -21,7 +21,7 @@ use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use super::app_without_syncthing;
 
-pub const SYNCTHING_ID: &str = "LAPTOP";
+pub const SYNCTHING_ID: &str = "P56IOI7-MZJNU2Y-IQGDREY-DM2MGTI-MGL3BXN-PQ6W5BM-TBBZ4TJ-XZWICQ2";
 
 /// Eine Zentrale mit der Datenbank in `dir`, ohne Syncthing dahinter.
 pub async fn serve(dir: &Path) -> (App, SocketAddr) {

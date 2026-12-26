@@ -17,6 +17,7 @@ use super::devices::needs_agent;
 use super::error::{ApiError, ApiResult};
 use super::session::Admin;
 use crate::app::App;
+use crate::audit;
 use crate::model::{Config, Device, Folder};
 use crate::why::{Facts, HubMissing, Why, explain};
 
@@ -33,12 +34,12 @@ pub struct WhyQuery {
 #[serde(rename_all = "camelCase")]
 pub struct WhyView {
     #[serde(flatten)]
-    why: Why,
+    pub(super) why: Why,
     /// The device's agent can give up its local changes ([`revert`]).
-    can_revert: bool,
+    pub(super) can_revert: bool,
     /// Why the device itself could not be asked, if it was online and should have answered.
     #[serde(skip_serializing_if = "Option::is_none")]
-    device_error: Option<String>,
+    pub(super) device_error: Option<String>,
 }
 
 /// The folder, the device and how it holds the folder.
@@ -132,7 +133,7 @@ pub async fn why(
 #[derive(Debug, Serialize)]
 pub struct RevertView {
     /// Where the device keeps a copy of each file it gave up, relative to the folder.
-    backups: Vec<String>,
+    pub(super) backups: Vec<String>,
 }
 
 /// `POST /api/folders/{id}/devices/{device}/revert`: the device gives up its own changes in a
@@ -165,6 +166,7 @@ pub async fn revert(
     let reverted = app
         .revert(&device.id, folder.syncthing_folder_id.clone())
         .await?;
+    audit::reverted(&app, &device.id, &folder.id).await;
     Ok(Json(RevertView {
         backups: reverted.backups,
     }))

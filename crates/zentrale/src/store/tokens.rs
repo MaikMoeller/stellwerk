@@ -93,7 +93,7 @@ impl Store {
         .bind(scope.as_str())
         .bind(token_hash)
         .bind(now)
-        .execute(&self.pool)
+        .execute(&self.writer)
         .await?;
         Ok(token)
     }
@@ -112,7 +112,7 @@ impl Store {
     pub async fn delete_api_token(&self, id: &str) -> Result<()> {
         let done = sqlx::query("DELETE FROM api_tokens WHERE id = ?")
             .bind(id)
-            .execute(&self.pool)
+            .execute(&self.writer)
             .await?;
         if done.rows_affected() == 0 {
             return Err(StoreError::NotFound("token"));
@@ -129,7 +129,7 @@ impl Store {
         )
         .bind(now)
         .bind(token_hash)
-        .fetch_optional(&self.pool)
+        .fetch_optional(&self.writer)
         .await?;
         Ok(row.map(ApiToken::from))
     }

@@ -5,16 +5,24 @@ use std::time::Duration;
 
 use stellwerk_engine::Client;
 use stellwerk_engine::monitor::{self, Snapshot};
+use stellwerk_protocol::messages::ApplyError;
 use stellwerk_protocol::status::RemoteChange;
 use tokio::sync::{mpsc, watch};
 
+use crate::activity::readable;
 use crate::app::App;
-use crate::live::summarize_changes;
+use crate::hub_troubles::{Troubles, with_usable_ids};
+use crate::live::{Counted, summarize_changes};
+use crate::model::Config;
+use crate::webhook::{self, Event};
 use crate::{desired, phones, store};
 
 /// Changes arriving at the hub are collected this long before one activity entry per device
 /// and folder is written ("laptop changed 18 files in Projekte").
 pub const ACTIVITY_WINDOW: Duration = Duration::from_secs(30);
+
+/// From this many files deleted within one window on, someone is told.
+const MASS_DELETION: usize = 100;
 
 /// The first retry after a failed hub reconcile; each further one waits twice as long.
 const FIRST_RETRY: Duration = Duration::from_secs(1);
@@ -26,9 +34,10 @@ const MAX_RETRY: Duration = Duration::from_secs(60);
 pub async fn run(app: App, client: Client) {
     let mut revisions = app.revisions();
     let mut retry = None;
+    let mut troubles = Troubles::default();
     loop {
         revisions.borrow_and_update();
-        retry = next_retry(retry, reconcile(&app, &client).await);
+        retry = next_retry(retry, reconcile(&app, &client, &mut troubles).await);
         let changed = match retry {
             None => revisions.changed().await,
             Some(delay) => tokio::select! {
@@ -51,8 +60,9 @@ fn next_retry(previous: Option<Duration>, succeeded: bool) -> Option<Duration> {
     Some(previous.map_or(FIRST_RETRY, |delay| (delay * 2).min(MAX_RETRY)))
 }
 
-/// Brings the hub to its desired state; `false` when anything failed.
-async fn reconcile(app: &App, client: &Client) -> bool {
+/// Brings the hub to its desired state; `false` when anything failed. A device whose Syncthing ID
+/// is unusable is left out, so that it does not hold up the others.
+async fn reconcile(app: &App, client: &Client, troubles: &mut Troubles) -> bool {
     let config = match app.store().config().await {
         Ok(config) => config,
         Err(err) => {
@@ -60,6 +70,8 @@ async fn reconcile(app: &App, client: &Client) -> bool {
             return false;
         }
     };
+    let (config, notices) = with_usable_ids(config);
+    troubles.devices(app, &notices).await;
     let state = desired::for_hub(&config, app.hub());
     match stellwerk_engine::reconcile(client, &state).await {
         Ok(outcome) => {
@@ -71,11 +83,42 @@ async fn reconcile(app: &App, client: &Client) -> bool {
                 calls = outcome.calls.len(),
                 "hub reconciled"
             );
-            outcome.failures.is_empty()
+            let errors: Vec<ApplyError> = outcome
+                .failures
+                .iter()
+                .map(|failure| ApplyError {
+                    folder: failure.call.folder().map(str::to_string),
+                    // Der Ordner und seine Muster scheitern oft am selben Grund: ein Eintrag.
+                    message: readable(&failure.error.to_string()).to_string(),
+                })
+                .collect();
+            troubles.hub(app, &errors, &config.folders).await;
+            // Also after errors: a folder the hub keeps refusing has nothing to do with it.
+            turn_away(app, client, &config).await;
+            errors.is_empty()
         }
         Err(err) => {
             tracing::error!(%err, "could not reconcile the hub");
+            let error = ApplyError {
+                folder: None,
+                message: err.to_string(),
+            };
+            troubles.hub(app, &[error], &config.folders).await;
             false
+        }
+    }
+}
+
+/// Lets the hub turn away the computers removed since the last time ([`App::turn_away`]). Only here,
+/// between two reconciles: it writes the whole configuration of the hub. One that `config` still or
+/// again holds, or that did not work out, waits for the next time.
+async fn turn_away(app: &App, client: &Client, config: &Config) {
+    for id in app.take_turned_away() {
+        if config.devices.iter().any(|d| d.syncthing_id == id) {
+            app.turn_away(&id);
+        } else if let Err(err) = client.ignore_device(&id).await {
+            tracing::warn!(%err, device = %id, "the hub still lists a removed device as knocking");
+            app.turn_away(&id);
         }
     }
 }
@@ -133,24 +176,48 @@ async fn record_activity(
         };
         let at = store::now();
         for (device, folder, count) in summarize_changes(&config, &batch) {
-            let _ = app
-                .store()
-                .add_event(
-                    at,
-                    Some(&device),
-                    Some(&folder),
-                    "changes",
-                    &count.to_string(),
-                )
-                .await;
+            record_counted(&app, at, &device, &folder, count).await;
         }
         app.tick();
     }
 }
 
+/// Changes and deletions as an entry each; many deletions also go to the webhook.
+async fn record_counted(app: &App, at: i64, device: &str, folder: &str, count: Counted) {
+    for (kind, files) in [("changes", count.changed), ("deletions", count.deleted)] {
+        if files > 0 {
+            let _ = app
+                .store()
+                .add_event(at, Some(device), Some(folder), kind, &files.to_string())
+                .await;
+        }
+    }
+    if is_mass_deletion(count) {
+        let files = count.deleted.to_string();
+        webhook::notify(app, Event::Deleted, Some(device), Some(folder), &files).await;
+    }
+}
+
+/// Many files gone at once, perhaps by mistake. A renamed directory counts as as many deleted as
+/// new files and is none, nor is one with a few files deleted besides.
+fn is_mass_deletion(count: Counted) -> bool {
+    count.deleted >= MASS_DELETION
+        && (count.deleted >= count.changed + MASS_DELETION || count.deleted > 2 * count.changed)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn many_deleted_files_stand_out_but_not_a_renamed_directory() {
+        let count = |changed, deleted| Counted { changed, deleted };
+        assert!(is_mass_deletion(count(3, 100)));
+        assert!(!is_mass_deletion(count(0, 99)));
+        assert!(!is_mass_deletion(count(500, 500)), "a renamed directory");
+        assert!(!is_mass_deletion(count(500, 501)), "and one file deleted");
+        assert!(is_mass_deletion(count(500, 600)), "and many files deleted");
+    }
 
     #[test]
     fn failures_are_retried_with_a_growing_delay_until_one_succeeds() {

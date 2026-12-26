@@ -18,6 +18,8 @@ concurrency:
 
 jobs:
   board:
-    uses: Speicherstadt/werkbank/.github/workflows/board.yml@main
+    uses: Speicherstadt/werkbank/.github/workflows/board.yml@9495d5abb440bd5d145075360db60acbb5ee3df3 # main
+    with:
+      werkbank-ref: 9495d5abb440bd5d145075360db60acbb5ee3df3 # main
     secrets:
       PROJECT_TOKEN: ${{ secrets.PROJECT_TOKEN }}

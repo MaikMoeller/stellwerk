@@ -1,20 +1,17 @@
-import { useQuery } from "@tanstack/react-query";
 import { Menu, X } from "lucide-react";
 import { Dialog } from "radix-ui";
 import { type ReactNode, useState } from "react";
 import { type LinkState, useLiveUpdates } from "../backend/live";
-import { statusQuery } from "../backend/queries";
 import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
 import { Brand } from "./brand";
 import { PageTitle } from "./page-title";
 import { ConflictCount, linkDot, linkText, MainNav, SidebarFooter } from "./sidebar";
+import { useLive } from "./use-live";
 
 export function Layout({ children }: { children: ReactNode }) {
-  const { data: live } = useQuery(statusQuery);
-  const conflicts = Object.values(live?.conflicts ?? {}).reduce(
-    (sum, list) => sum + list.length,
-    0,
+  const conflicts = useLive((live) =>
+    Object.values(live?.conflicts ?? {}).reduce((sum, list) => sum + list.length, 0),
   );
   const link = useLiveUpdates();
 

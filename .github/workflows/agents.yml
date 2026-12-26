@@ -30,11 +30,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.target }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
@@ -42,13 +43,35 @@ jobs:
       # v0.1.1. Both from PyPI as prebuilt binaries: seconds instead of compiling cargo-zigbuild.
       - if: matrix.zig
         run: pip install ziglang==0.17.1 cargo-zigbuild==0.25.1
+      # For `stellwerk-agent licenses`: the libraries of this very program. The Linux agents also
+      # carry the C library and the unwinder; zig brings the license texts of both.
+      - name: List the third-party libraries
+        shell: bash
+        run: |
+          python=$([ "$RUNNER_OS" = Windows ] && echo python || echo python3)
+          options=()
+          if [ "${{ matrix.zig }}" = true ]; then
+            zig=$($python -c 'import os, ziglang; print(os.path.dirname(ziglang.__file__))')
+            options=(
+              --text "musl | MIT | https://musl.libc.org=$zig/lib/libc/musl/COPYRIGHT"
+              --text "LLVM libunwind | Apache-2.0 WITH LLVM-exception | https://github.com/llvm/llvm-project=$zig/lib/libunwind/LICENSE.TXT"
+            )
+          fi
+          mkdir -p target
+          $python scripts/third-party-licenses.py stellwerk-agent ${{ matrix.target }} \
+            "${options[@]}" > target/THIRD-PARTY-LICENSES.txt
+          grep '^option-ext .* | MPL-2.0 | https://' target/THIRD-PARTY-LICENSES.txt
       - name: Build
         shell: bash
+        env:
+          STELLWERK_LICENSES: ${{ github.workspace }}/target/THIRD-PARTY-LICENSES.txt
         run: |
           cargo ${{ matrix.zig && 'zigbuild' || 'build' }} --release --locked \
             --target ${{ matrix.target }} -p stellwerk-agent --bins
           mkdir dist
           release=target/${{ matrix.target }}/release
+          # The list is in the program (not every runner can start it)
+          grep -aq '^option-ext .* | MPL-2.0 | https://' "$release/stellwerk-agent${{ matrix.ext }}"
           if [ "${{ matrix.ext }}" = .exe ]; then
             # Both programs under their own names: the service starts the windowless one
             7z a dist/stellwerk-agent-${{ matrix.name }}.zip \
@@ -72,7 +95,7 @@ jobs:
         name: Installer test
         shell: bash
         run: scripts/installer-smoke.sh "dist/stellwerk-agent-setup-${{ matrix.name }}.exe"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: agent-${{ matrix.name }}
           path: dist/*
@@ -82,8 +105,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: agent-*
           merge-multiple: true
@@ -97,7 +120,7 @@ jobs:
             sed "s/{{VERSION}}/$version/g" "installer/$script" > "agents/$script"
           done
           ! grep -l '{{VERSION}}' agents/install.*
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: agents
           path: agents/*

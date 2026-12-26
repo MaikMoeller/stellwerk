@@ -10,6 +10,15 @@ pub mod messages;
 pub mod out_of_sync;
 pub mod status;
 
+/// The SHA-256 of `data` in lowercase hex.
+pub fn sha256_hex(data: impl AsRef<[u8]>) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(data)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 /// A Syncthing device ID in its canonical form (`XXXXXXX-XXXXXXX-…`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(transparent)]

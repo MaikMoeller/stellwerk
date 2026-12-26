@@ -6,7 +6,7 @@ use argon2::password_hash::{PasswordHasher, PasswordVerifier};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use rand::RngExt;
-use sha2::{Digest, Sha256};
+use stellwerk_protocol::sha256_hex;
 
 /// Passwords shorter than this are refused.
 pub const MIN_PASSWORD_LEN: usize = 10;
@@ -46,10 +46,7 @@ pub fn new_token() -> String {
 
 /// What is stored for a session token: its SHA-256, so a leaked database opens no session.
 pub fn token_hash(token: &str) -> String {
-    Sha256::digest(token.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    sha256_hex(token)
 }
 
 /// Constant-time comparison for the CSRF token.

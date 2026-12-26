@@ -3,12 +3,12 @@ import { Radar } from "lucide-react";
 import type { PendingPhone, WaitingDevice } from "../api/types";
 import { api } from "../backend";
 import { refresh, statusQuery } from "../backend/queries";
-import { errorMessage } from "../lib/errors";
 import { nowSeconds, osLabel, since } from "../lib/format";
 import { m } from "../paraglide/messages.js";
 import { PendingPhoneRow } from "./pending-phones";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
+import { ErrorNote } from "./ui/feedback";
 
 /**
  * Devices in the LAN that came without a code (LAN pairing), and phones that knocked at the hub
@@ -75,12 +75,13 @@ function WaitingRow({ device }: { device: WaitingDevice }) {
           {m.waiting_fingerprint()}{" "}
           <span className="font-mono tracking-wide whitespace-nowrap">{device.fingerprint}</span>
         </span>
-        {error && <span className="text-[13px] text-danger">{errorMessage(error)}</span>}
+        <ErrorNote error={error} className="text-[13px]" />
       </div>
       <div className="flex gap-2">
         <Button
           variant="outline"
           size="sm"
+          className="min-w-24"
           disabled={busy}
           onClick={() => reject.mutate()}
           aria-label={m.waiting_reject_device({ device: device.name })}
@@ -89,6 +90,7 @@ function WaitingRow({ device }: { device: WaitingDevice }) {
         </Button>
         <Button
           size="sm"
+          className="min-w-24"
           disabled={busy}
           onClick={() => approve.mutate()}
           aria-label={m.waiting_approve_device({ device: device.name })}

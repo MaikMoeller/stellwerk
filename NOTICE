@@ -19,6 +19,13 @@ A license without the obligations of the AGPL is available via https://teufel-it
 
 Third-party software
 --------------------
+Stellwerk contains third-party libraries. Every release carries the list of them, with version,
+license text, copyright and where to get the source code (for the libraries under the Mozilla
+Public License 2.0 as well):
+- agent: `stellwerk-agent licenses`
+- Docker image: /usr/share/doc/stellwerk/THIRD-PARTY-LICENSES.txt
+- web UI: /third-party-licenses.txt on your server
+
 Stellwerk downloads and runs an unmodified Syncthing binary (https://syncthing.net,
 source: https://github.com/syncthing/syncthing), licensed under the Mozilla Public
 License 2.0. Its license text (LICENSE.txt) is kept next to the binary and shipped with

@@ -39,8 +39,9 @@ docker compose up -d
 docker compose exec -T stellwerk stellwerk set-password <<< 'a long password'
 ```
 
-Open `http://nas.local:8080` and log in with this password. The overview is empty: no devices
-yet, no folders yet.
+Open `http://nas.local:8080` and log in with this password. The overview shows
+**Getting started**, as there are no devices and no folders yet. This page creates the folder first;
+pairing first works just as well.
 
 !!! warning "Warning"
     Port 8080 without TLS is fine for a first try on your own network. Before you open it to the
@@ -84,9 +85,9 @@ Check **Documents** and click **Set up device with 1 folder**.
 
 Back in the **Overview**, the row *Documents* has a cell for the new device in mode
 **Both**. On the device the folder is at `~/Stellwerk/Documents`
-(`%USERPROFILE%\Stellwerk\Documents` on Windows). Put a file in it: after a few seconds the
-activity log reports that the device changed a file in *Documents*, and the file is on the
-server too.
+(`%USERPROFILE%\Stellwerk\Documents` on Windows). Put a file in it: after a few seconds it is
+on the server too, and about half a minute later the activity log reports that the device changed a
+file in *Documents*.
 
 Pair a second device the same way and give it the folder too: files now flow
 device → server → device, even if the two devices are never on at the same time.

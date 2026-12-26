@@ -4,6 +4,9 @@ use sqlx::FromRow;
 
 use super::{Result, Store};
 
+/// So lange bleibt ein abgelaufener Kopplungscode mindestens gespeichert.
+const KEEP_CODES_SECS: i64 = 24 * 60 * 60;
+
 /// A logged-in browser: the session cookie's hash and the CSRF token the UI echoes back.
 #[derive(Debug, Clone, PartialEq, Eq, FromRow)]
 pub struct Session {
@@ -41,21 +44,27 @@ impl Store {
         Ok(())
     }
 
-    pub async fn create_session(&self, session: &Session) -> Result<()> {
-        sqlx::query("INSERT INTO sessions (token_hash, csrf_token, expires_at) VALUES (?, ?, ?)")
-            .bind(&session.token_hash)
-            .bind(&session.csrf_token)
-            .bind(session.expires_at)
-            .execute(&self.pool)
-            .await?;
-        Ok(())
+    /// Legt die Sitzung an, wenn `password_hash`, gegen den die Anmeldung geprüft wurde, noch der
+    /// gespeicherte ist; ein neues Passwort beendet auch Anmeldungen, die gerade noch warten.
+    pub async fn create_session(&self, session: &Session, password_hash: &str) -> Result<bool> {
+        let created = sqlx::query(
+            "INSERT INTO sessions (token_hash, csrf_token, expires_at) \
+             SELECT ?, ?, ? FROM admin WHERE id = 1 AND password_hash = ?",
+        )
+        .bind(&session.token_hash)
+        .bind(&session.csrf_token)
+        .bind(session.expires_at)
+        .bind(password_hash)
+        .execute(&self.writer)
+        .await?;
+        Ok(created.rows_affected() == 1)
     }
 
     /// The session if it exists and has not expired; expired ones are cleared on the way.
     pub async fn session(&self, token_hash: &str, now: i64) -> Result<Option<Session>> {
         sqlx::query("DELETE FROM sessions WHERE expires_at <= ?")
             .bind(now)
-            .execute(&self.pool)
+            .execute(&self.writer)
             .await?;
         Ok(sqlx::query_as(
             "SELECT token_hash, csrf_token, expires_at FROM sessions WHERE token_hash = ?",
@@ -68,16 +77,22 @@ impl Store {
     pub async fn delete_session(&self, token_hash: &str) -> Result<()> {
         sqlx::query("DELETE FROM sessions WHERE token_hash = ?")
             .bind(token_hash)
-            .execute(&self.pool)
+            .execute(&self.writer)
             .await?;
         Ok(())
     }
 
+    /// Speichert einen Kopplungscode und vergisst die, die über einen Tag vor ihm ablaufen: Bis dahin
+    /// kann der Dialog noch fragen, welches Gerät seinen Code benutzt hat.
     pub async fn create_enrollment(&self, code_hash: &str, expires_at: i64) -> Result<()> {
+        sqlx::query("DELETE FROM enrollments WHERE expires_at < ?")
+            .bind(expires_at.saturating_sub(KEEP_CODES_SECS))
+            .execute(&self.writer)
+            .await?;
         sqlx::query("INSERT INTO enrollments (code_hash, expires_at) VALUES (?, ?)")
             .bind(code_hash)
             .bind(expires_at)
-            .execute(&self.pool)
+            .execute(&self.writer)
             .await?;
         Ok(())
     }
@@ -98,6 +113,20 @@ mod tests {
     use crate::store::{Session, test_store};
 
     #[tokio::test]
+    async fn old_pairing_codes_do_not_pile_up() {
+        let (store, _dir) = test_store().await;
+        for (code, expires_at) in [("old", 100), ("fresh", 50_000), ("new", 100_000)] {
+            store.create_enrollment(code, expires_at).await.unwrap();
+        }
+        let codes: Vec<(String,)> =
+            sqlx::query_as("SELECT code_hash FROM enrollments ORDER BY code_hash")
+                .fetch_all(&store.pool)
+                .await
+                .unwrap();
+        assert_eq!(codes, [("fresh".to_string(),), ("new".to_string(),)]);
+    }
+
+    #[tokio::test]
     async fn sessions_expire_and_a_new_password_ends_them() {
         let (store, _dir) = test_store().await;
         let session = |hash: &str, expires_at| Session {
@@ -105,8 +134,10 @@ mod tests {
             csrf_token: "csrf".into(),
             expires_at,
         };
-        store.create_session(&session("live", 100)).await.unwrap();
-        store.create_session(&session("old", 10)).await.unwrap();
+        store.set_admin_password_hash("first").await.unwrap();
+        for session in [session("live", 100), session("old", 10)] {
+            assert!(store.create_session(&session, "first").await.unwrap());
+        }
 
         assert_eq!(store.session("old", 50).await.unwrap(), None);
         assert_eq!(
@@ -120,5 +151,7 @@ mod tests {
             store.admin_password_hash().await.unwrap().as_deref(),
             Some("hash")
         );
+        let late = store.create_session(&session("late", 100), "first").await;
+        assert!(!late.unwrap());
     }
 }

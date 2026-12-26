@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { pickMode } from "./pick-mode";
 
 test.describe("in an English browser", () => {
   test.use({ locale: "en-US" });
@@ -12,7 +13,7 @@ test.describe("in an English browser", () => {
       page.getByRole("row", { name: /Photos/ }).getByText("Syncing · 72 %"),
     ).toBeVisible();
     await expect(page.getByText("workbench changed 18 files in Projects")).toBeVisible();
-    await page.getByRole("button", { name: /^Photos on laptop: Off/ }).click();
+    await pickMode(page, "Photos on laptop: Off", "Both");
     await expect(page.getByText("1 unsaved change.")).toBeVisible();
   });
 });

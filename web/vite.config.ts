@@ -4,6 +4,7 @@ import { redact } from "@tanstack/redact/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vitest/config";
+import { licenses } from "./licenses.mjs";
 
 // `vite` talks to a Zentrale on :8080; `vite --mode demo` uses the fixtures instead.
 export default defineConfig(({ command, mode }) => ({
@@ -25,6 +26,7 @@ export default defineConfig(({ command, mode }) => ({
     // Redact hooks. The E2E tests run the build with Redact.
     ...(mode === "test" ? [] : [redact()]),
     tailwindcss(),
+    licenses(),
   ],
   server: {
     proxy: {

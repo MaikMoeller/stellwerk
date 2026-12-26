@@ -5,7 +5,7 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { Live, Overview } from "../api/types";
 import { demoApi } from "../demo/api";
 import { useLiveUpdates } from "./live";
-import { eventsQuery, overviewQuery } from "./queries";
+import { eventsQuery, overviewQuery, statusQuery } from "./queries";
 
 const holder = vi.hoisted(() => ({ api: {} as Record<string, unknown> }));
 vi.mock(".", () => ({ api: holder.api }));
@@ -45,6 +45,7 @@ async function setup(
     () => ({
       link: useLiveUpdates(),
       overview: useQuery(overviewQuery).data,
+      status: useQuery(statusQuery).data,
       events: useQuery(eventsQuery),
     }),
     { wrapper },
@@ -103,6 +104,19 @@ it("loads again when the answer under way is older than the update", async () =>
   act(() => latest().say(update(next + 1)));
   await after(1_300);
   expect(result.current.overview?.revision).toBe(next + 1);
+});
+
+it("says that the page is too old for updates it cannot read, until it can again", async () => {
+  const { result, update, overview } = await setup(async (now) => now);
+  act(() => latest().onopen?.());
+  act(() => latest().say({ type: "alive" }));
+  expect(result.current.link).toBe("open");
+  act(() => latest().say({ ...update(overview.revision), online: "all" }));
+  expect(result.current.link).toBe("outdated");
+  act(() => latest().say({ type: "alive" }));
+  expect(result.current.link).toBe("outdated");
+  act(() => latest().say(update(overview.revision)));
+  expect(result.current.link).toBe("open");
 });
 
 it("notices a silent connection, reports it and connects again", async () => {
@@ -197,4 +211,27 @@ it("shows an activity that takes longer to load than the pause between two reque
   }
   expect(events.mock.calls.length).toBeLessThanOrEqual(3);
   expect(result.current.events.dataUpdatedAt).toBeGreaterThan(before);
+});
+
+it("puts an update together from what changed since the last one", async () => {
+  const { result, overview, status, update } = await setup(async (now) => now);
+  const shown = () => result.current.status;
+  expect(latest().url).toContain("/api/ws?patch=1");
+  await act(async () => latest().say(update(overview.revision)));
+  const { online } = update(overview.revision);
+  const patch = (changed: unknown) => ({
+    type: "patch",
+    revision: overview.revision,
+    online,
+    status: changed,
+  });
+  await act(async () => latest().say(patch({ devices: { macbook: { at: 7 } } })));
+  await act(async () => latest().say(patch({ devices: { laptop: null } })));
+  await after(0);
+  expect(result.current.link).toBe("open");
+  const { laptop: _, ...devices } = status.devices;
+  expect(shown()).toEqual({
+    ...status,
+    devices: { ...devices, macbook: { ...devices.macbook, at: 7 } },
+  });
 });

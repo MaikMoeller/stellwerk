@@ -5,7 +5,7 @@ import { byCount, intlLocale } from "./i18n";
 import { formatBytes, formatCount } from "./live";
 import type { Sign } from "./sync-files";
 
-// Was die Seite der nicht synchronen Dateien sagt, in Alltagssprache: der Grund je Datei, was für
+// Was die Seite der nicht synchronen Dateien sagt, in Alltagssprache: was für
 // das ganze Gerät gilt und was eine Aktion bewirkt. Reine Funktionen über die Antwort von
 // `GET /api/folders/{id}/devices/{device}/why` (crates/zentrale/src/why.rs).
 
@@ -74,43 +74,7 @@ export function countLabel(sign: Sign, count: number): string {
   }
 }
 
-/** The reason for one file, in a few words. */
-export function reasonText(item: WhyItem, device: Device, devices: readonly Device[]): string {
-  const name = device.name;
-  switch (item.reason) {
-    case "keptLocal":
-      return m.files_reason_changed({ device: name });
-    case "localDeleted":
-      return m.files_reason_deleted({ device: name });
-    case "localOnly":
-      return m.files_reason_only_here({ device: name });
-    case "transferring":
-      return m.files_reason_transferring();
-    case "waiting":
-      return device.online
-        ? m.files_reason_waiting()
-        : m.files_reason_waiting_offline({ device: name });
-    case "deletePending":
-      return m.files_reason_delete_pending({
-        device: name,
-        author: authorName(item.server?.changedBy ?? null, devices),
-      });
-    case "updating":
-      return m.files_reason_updating({ device: name });
-    case "ignored":
-      return m.files_reason_ignored({ device: name });
-    case "failed":
-      return failureText(item, name);
-  }
-}
-
-function failureText(item: WhyItem, device: string): string {
-  if (item.failure === "noPermission") return m.files_reason_no_permission({ device });
-  if (item.failure === "noSpace") return m.files_reason_no_space({ device });
-  return m.files_reason_failed({ device, message: item.message ?? "" });
-}
-
-/** What the box of a side says when it holds no version of the file. */
+/** What a side says when it holds no version of the file. */
 export function missingText(item: WhyItem, side: "server" | "device"): string {
   if (side === "server") return m.files_version_none();
   // Zu löschen ist nur, was es dort noch gibt, auch wenn das Löschen fehlschlug.
@@ -167,9 +131,12 @@ const lastKnownText = (count: number) =>
 
 const OWN_REASONS: WhyItem["reason"][] = ["keptLocal", "localDeleted", "localOnly"];
 
+/** Whether it is a change of the device's own, which the actions are about. */
+export const isOwn = (item: WhyItem) => OWN_REASONS.includes(item.reason);
+
 /** What can be done about a file: only for a device's own change, and what the device can do. */
 export function actionsFor(item: WhyItem, why: Why): Action[] {
-  if (why.mode !== "receiveOnly" || !OWN_REASONS.includes(item.reason)) return [];
+  if (why.mode !== "receiveOnly" || !isOwn(item)) return [];
   return why.canRevert ? ["useDevice", "useServer"] : ["useDevice"];
 }
 
@@ -191,7 +158,7 @@ export const doneText = (action: Action, device: string) =>
 export const ownChanges = (why: Why, live: Live | undefined, folderId: string, deviceId: string) =>
   Math.max(
     live?.devices[deviceId]?.folders[folderId]?.localChanges ?? 0,
-    why.items.filter((i) => OWN_REASONS.includes(i.reason)).length,
+    why.items.filter(isOwn).length,
   );
 
 /** What an action does, asked before it runs: how many files, then two or three sentences. */

@@ -10,7 +10,7 @@ on:
 
 jobs:
   bump:
-    uses: firsttris/workflows/.github/workflows/bump-version.yml@v1
+    uses: firsttris/workflows/.github/workflows/bump-version.yml@4a91e9f4ee6be857a789f09d6a03562d9d8df134 # v1
     with:
       bump: ${{ inputs.bump }}
       version-file: Cargo.toml

@@ -41,7 +41,9 @@ Browser ──HTTPS (proxy)──▶ Server ◀──WSS (proxy)── Agent
   certificate against the system's root certificates, plus a private CA if the server has one
   (`--ca-cert`): the agent fetched it during pairing without trusting the connection, and kept it
   only because its SHA-256 matched the fingerprint in the pairing command, which the admin copied
-  from the UI over a connection they already trust. A server address with `http://` is fine on a
+  from the UI over a connection they already trust. `/ca.crt` needs no login and serves only the
+  first certificate in the file. Versions up to 0.5.0 served the whole file: if yours also held the
+  CA's private key, replace that key. A server address with `http://` is fine on a
   trusted LAN, but then nothing is encrypted, not even the pairing code.
 - **Devices ↔ hub.** Syncthing's own protocol: TLS with each side's certificate, and each side
   accepts only the device IDs (hashes of the certificates) it was given. The server gives every
@@ -53,25 +55,50 @@ Browser ──HTTPS (proxy)──▶ Server ◀──WSS (proxy)── Agent
   environment, not the command line, where any local user could read it (`ps`). Other users on
   the machine could reach the port, but not without the key.
 
+## The data directory { #data-directory }
+
+- A data directory the server creates is readable only by its user (`700`), and so is a new
+  `folders/` inside it. The database `stellwerk.db`, with the password hash and the activity log,
+  gets `600` on every start, in older installations too.
+- A directory that already exists keeps its mode, so other programs on the server that read the
+  hub's copies in `folders/` keep working. If nothing else needs them, close an older one yourself:
+  `chmod 700 /srv/stellwerk`.
+- To let another program read the copies in a new installation, open the data directory and
+  `folders/` to it (`chmod 755` on both, or a common group), and leave `UMask=0077` out of the
+  [systemd unit](installation.md#zentrale-als-programmdatei): otherwise the directory of each new
+  folder is closed to everyone but the server's user. The database stays closed either way.
+
 ## Admin login { #admin-anmeldung }
 
 - One admin, with a password stored as an **argon2id** hash. It is only set on the server
   (`stellwerk set-password`), never over the web.
 - A login creates a random session token. The browser gets it in a cookie that is `HttpOnly`,
-  `SameSite=Strict` and, behind HTTPS (`X-Forwarded-Proto: https`), `Secure`. The database stores
+  `SameSite=Strict` and, behind HTTPS (`X-Forwarded-Proto: https`), `Secure`. Behind several
+  proxies that pass on a list, the first entry counts, for `X-Forwarded-Host` too. The database stores
   only the token's hash. Sessions are valid for 30 days; a new password ends all of them.
 - Every change needs the `X-CSRF-Token` header with a second token from the login, so another
   website can't make your browser change anything.
-- Passwords are checked one after another. A failed login waits half a second, twice as long with
-  each further failure in a row, up to 8 seconds, so guessing in parallel is no faster than
-  guessing in series. There is no lockout; use a long password, and if the login is public,
-  consider restricting it in the proxy (e.g. only from your VPN).
+- Passwords are checked one after another. A wrong one is only answered after a delay: half a
+  second, twice as long with each further failure in a row, up to 8 seconds. These delays run one
+  after another too, so wrong guesses sent in parallel are answered no faster than in series. The
+  right password waits only for the checks ahead of it, not for the delays of others. Many guesses
+  at once can still hold up your login, because each one that arrived earlier is checked first, and
+  a typo of your own waits behind the delays of others: reload the page and try again.
+- The delays don't limit someone who sends the next guess without waiting for the answer; only the
+  checks one after another do. There is no lockout; use a long password, and if the login is
+  public, consider restricting it in the proxy (e.g. only from your VPN).
+- Stellwerk doesn't slow down each sender separately. Behind the proxy, every request comes from
+  the proxy's address. Stellwerk only learns the sender's address if the proxy passes it on in
+  `X-Forwarded-For`, and unless the proxy overwrites that header, a guesser can put a new address
+  in it every time. So Stellwerk would need a setting for which proxy to trust. The proxy knows
+  the real address, so a limit per sender belongs there.
 - The UI's live WebSocket (`/api/ws`) checks the session before every update and closes as soon
   as the session is gone (sign-out, expiry, new password). It refuses (`403`) a page whose
   `Origin` names a different host, even another subdomain of the same domain, where the browser
   still sends the `SameSite=Strict` cookie; behind a proxy, `X-Forwarded-Host` counts as the own
   host, and where the proxy sends `X-Forwarded-Proto`, a page over another scheme (`http` next to
-  `https`) is refused too.
+  `https`) is refused too; `wss` and `ws`, which Traefik sends for a WebSocket, count as `https`
+  and `http`.
 - Behind a TLS proxy, the cookie only gets `Secure` if the proxy sets
   `X-Forwarded-Proto: https` (the examples in
   [Installation](installation.md#reverse-proxy-and-tls) do).
@@ -91,13 +118,20 @@ Browser ──HTTPS (proxy)──▶ Server ◀──WSS (proxy)── Agent
 - Its scope limits it: **Read** sees the overview, the status, the activity, the leftovers on the
   server and the folders on the devices; **Manage** also creates and renames folders, sets ignore
   patterns and applies shares. Removing or blocking devices, pairing, deleting folders or
-  leftovers, conflicts, versions (restoring them and how long the hub keeps them, since shorter or
-  off deletes old ones) and the tokens themselves are denied to every token (`403`), so a leaked
+  leftovers, conflicts, versions (restoring them and how long the hub keeps them, since shorter
+  deletes old ones and off keeps no new ones) and the tokens themselves are denied to every token (`403`), so a leaked
   token can't let a device in, throw one out or thin out the history.
 - A token with **Manage** can still share a folder with any paired device, under any path there:
   treat it like the admin password. Use **Read** where that is enough, give every script and every
   assistant its own token, and revoke the ones you no longer need (the list shows when each was
   last used).
+- A new ignore pattern can't name a file outside the folder (`#include ../…`), with a token or in
+  the browser; one that is already set stays. This doesn't cover what an included file inside the
+  folder leads to: a symbolic link or another `#include` can still make Syncthing read a file
+  elsewhere. Stellwerk therefore leaves lines from included files out of the errors it shows; only a
+  pattern set in Stellwerk itself is quoted.
+- Every change a token makes to folders and shares is in the activity log with the token's name, so
+  give each one a name that says where it is used. Tokens with **Read** see these names too.
 - A new admin password revokes every token, because whoever knew the old one could have created
   one.
 - The MCP server at `/mcp` accepts only API tokens, never the session cookie, and offers a token
@@ -119,7 +153,10 @@ Browser ──HTTPS (proxy)──▶ Server ◀──WSS (proxy)── Agent
   their own. They can still read the code; use HTTPS wherever the network isn't trusted. After the
   first sign-in the code drops away; the key alone identifies the device. Every device must have
   its own Syncthing device ID: a device that reports an ID belonging to another device (a copied
-  Syncthing home) is rejected.
+  Syncthing home) is rejected, and so is one whose ID isn't valid. Its check digits are checked on
+  every sign-in, because the hub's Syncthing refuses a whole folder if one of its devices has an
+  invalid ID. If an older version stored one, the server leaves out only that device and says so in
+  the activity log.
 - **Pairing on the LAN without a code.** A device that arrives without a code only waits. The UI
   shows its key's **fingerprint** (the first 8 bytes of the SHA-256 of the key, e.g.
   `3F2A-91BC-04DE-77A1`), and `join` shows the same one on the device. Approve it only if both
@@ -180,8 +217,8 @@ publish a malicious version, and the agents would trust it.
 - [ ] The web port is reachable from outside only over HTTPS.
 - [ ] The admin password is long and isn't used anywhere else.
 - [ ] Only the API tokens in use exist, each with the narrowest scope that is enough.
-- [ ] The data directory (or volume) is backed up, and the backup is protected as well as the
-      server.
+- [ ] `stellwerk backup` runs regularly ([Backup](installation.md#sichern-und-wiederherstellen)), and
+      the backup, which holds the hub's private key, is protected as well as the server.
 - [ ] Waiting devices are approved only after comparing the fingerprint.
 - [ ] A lost or sold device is **blocked** or **removed** in the UI.
 

@@ -1,5 +1,6 @@
 import type { Device, Live, Mode, PendingPhone, ShareState, WaitingDevice } from "../api/types";
 import { m } from "../paraglide/messages.js";
+import { deviceById } from "./share-index";
 
 // Phones with Syncthing-Fork and no Stellwerk agent: the Zentrale only steers the hub, the phone
 // takes each folder as an invitation in its app. Pure functions.
@@ -64,8 +65,13 @@ export function openInvitations(
   shares: readonly { folderId: string; deviceId: string }[],
 ) {
   return shares.flatMap((share) => {
-    const device = devices.find((d) => d.id === share.deviceId && d.approved && !d.managed);
-    if (!device || invitation(live, share.folderId, device.id) !== "offered") return [];
+    const device = deviceById(devices, share.deviceId);
+    if (
+      !device?.approved ||
+      device.managed ||
+      invitation(live, share.folderId, device.id) !== "offered"
+    )
+      return [];
     return [{ device, folderId: share.folderId }];
   });
 }

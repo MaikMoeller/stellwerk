@@ -2,9 +2,10 @@
 
 use std::collections::BTreeSet;
 
-use stellwerk_protocol::messages::{Applied, ApplyError};
+use stellwerk_protocol::messages::{Applied, ApplyError, ReplacedIgnores};
 
 use crate::app::App;
+use crate::model::Folder;
 use crate::store::events::shortened;
 use crate::store::now;
 use crate::webhook::{self, Event};
@@ -13,7 +14,12 @@ use crate::webhook::{self, Event};
 /// Zeile.
 pub const MAX_ERRORS_PER_DEVICE: usize = 20;
 
-/// Ein Fehler, wie er im Verlauf steht.
+/// So viele Dinge derselben Art stehen einzeln im Verlauf und gehen einzeln an den Webhook, wenn sie
+/// auf einmal kommen; mehr sind ein Eintrag mit ihrer Zahl.
+pub const MAX_ONE_BY_ONE: usize = 5;
+
+/// Ein Fehler, wie er in `devices.apply_errors` als gemeldet steht. Bleibt er gleich, gilt er als
+/// derselbe; deshalb steht hier die Syncthing-ID des Ordners und nicht sein Name.
 fn error_text(error: &ApplyError) -> String {
     let text = match &error.folder {
         Some(folder) => format!("Folder {folder}: {}", error.message),
@@ -42,6 +48,42 @@ pub fn error_texts(errors: &[ApplyError], reported: &BTreeSet<String>) -> Vec<St
         .collect()
 }
 
+/// Syncthings eigene Meldung ohne die Anfrage davor: aus „Syncthing answered POST /rest/… with
+/// 500 …: open .stignore: permission denied“ wird „open .stignore: permission denied“
+/// (`stellwerk_engine::Error::Api`).
+pub(crate) fn readable(message: &str) -> &str {
+    message
+        .strip_prefix("Syncthing answered ")
+        .and_then(|rest| rest.split_once(": "))
+        .map(|(_, said)| said.trim())
+        .filter(|said| !said.is_empty())
+        .unwrap_or(message)
+}
+
+/// Was von einem gemeldeten Fehler im Verlauf steht: der Ordner, wenn es ihn gibt, und der Text.
+pub(crate) fn entry(
+    errors: &[ApplyError],
+    folders: &[Folder],
+    reported: &str,
+) -> (Option<String>, String) {
+    let Some(error) = errors.iter().find(|error| error_text(error) == reported) else {
+        return (None, reported.to_string());
+    };
+    said(error, folders)
+}
+
+/// Ein Fehler zum Anzeigen: die ID seines Ordners, wenn es ihn gibt, und der Text.
+pub(crate) fn said(error: &ApplyError, folders: &[Folder]) -> (Option<String>, String) {
+    let text = shortened(readable(&error.message)).into_owned();
+    let Some(id) = &error.folder else {
+        return (None, text);
+    };
+    match folders.iter().find(|f| &f.syncthing_folder_id == id) {
+        Some(folder) => (Some(folder.id.clone()), text),
+        None => (None, format!("Folder {id}: {text}")),
+    }
+}
+
 /// Vermerkt die angewandte Revision; neue Fehler kommen in den Verlauf und an den Webhook.
 pub async fn record_applied(app: &App, device_id: &str, applied: Applied) {
     let at = now();
@@ -49,6 +91,8 @@ pub async fn record_applied(app: &App, device_id: &str, applied: Applied) {
     if let Err(err) = store.set_applied(device_id, applied.revision, at).await {
         tracing::warn!(%err, "could not record applied revision");
     }
+    record_replaced_ignores(app, device_id, &applied.replaced_ignores).await;
+    app.set_apply_errors(device_id, &applied.errors);
     let update = |reported: &BTreeSet<String>| error_texts(&applied.errors, reported);
     let new = match store.update_apply_errors(device_id, update).await {
         Ok(new) => new,
@@ -57,17 +101,48 @@ pub async fn record_applied(app: &App, device_id: &str, applied: Applied) {
             return;
         }
     };
-    for text in new {
+    if new.is_empty() {
+        return;
+    }
+    let folders = store.config().await.map(|c| c.folders).unwrap_or_default();
+    for reported in new {
+        let (folder, text) = entry(&applied.errors, &folders, &reported);
+        let folder = folder.as_deref();
         let _ = store
-            .add_event(at, Some(device_id), None, "error", &text)
+            .add_event(at, Some(device_id), folder, "error", &text)
             .await;
-        webhook::notify(app, Event::Error, Some(device_id), None, &text).await;
+        webhook::notify(app, Event::Error, Some(device_id), folder, &text).await;
+    }
+}
+
+/// Ein Gerät hatte in einem Ordner schon eigene Muster, etwa von einem Syncthing davor: Was sie
+/// ausschlossen, wird jetzt verteilt, das soll jemand sehen.
+async fn record_replaced_ignores(app: &App, device_id: &str, replaced: &[ReplacedIgnores]) {
+    if replaced.is_empty() {
+        return;
+    }
+    let config = app.store().config().await;
+    let folders = config.map(|c| c.folders).unwrap_or_default();
+    for ReplacedIgnores { folder, kept } in replaced {
+        let known = folders.iter().find(|f| &f.syncthing_folder_id == folder);
+        let folder = known.map(|f| f.id.as_str());
+        let _ = app
+            .store()
+            .add_event(
+                now(),
+                Some(device_id),
+                folder,
+                "ignores_replaced",
+                &shortened(kept),
+            )
+            .await;
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::model::DEFAULT_HUB_VERSIONING;
 
     fn error(n: usize) -> ApplyError {
         ApplyError {
@@ -84,6 +159,47 @@ mod tests {
             ["Folder f0: failed 0", "failed 1"]
         );
         assert!(error_texts(&[], &BTreeSet::new()).is_empty());
+    }
+
+    #[test]
+    fn an_entry_names_the_folder_and_only_what_syncthing_said() {
+        let folder = Folder {
+            id: "docs".into(),
+            label: "Documents".into(),
+            syncthing_folder_id: "auw79-oxmzq".into(),
+            versioning: DEFAULT_HUB_VERSIONING,
+            ignore_patterns: vec![],
+            created_at: 0,
+        };
+        let said = "Syncthing answered POST /rest/db/ignores with 500 Internal Server Error: \
+                    open /home/p/.stignore: permission denied\n";
+        let error = |folder: &str, message: &str| ApplyError {
+            folder: Some(folder.into()),
+            message: message.into(),
+        };
+        let errors = [error("auw79-oxmzq", said), error("gone", "disk full")];
+        let folders = [folder];
+        let entries: Vec<_> = errors
+            .iter()
+            .map(|e| entry(&errors, &folders, &error_text(e)))
+            .collect();
+        let text = "open /home/p/.stignore: permission denied".to_string();
+        assert_eq!(
+            entries,
+            [
+                (Some("docs".to_string()), text),
+                (None, "Folder gone: disk full".to_string()),
+            ]
+        );
+        let rest = "3 more errors not shown";
+        assert_eq!(entry(&errors, &folders, rest), (None, rest.to_string()));
+    }
+
+    #[test]
+    fn a_message_without_a_text_from_syncthing_stays() {
+        let bare = "Syncthing answered GET /rest/config with 502 Bad Gateway: ";
+        assert_eq!(readable(bare), bare);
+        assert_eq!(readable("disk full"), "disk full");
     }
 
     #[test]

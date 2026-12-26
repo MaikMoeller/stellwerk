@@ -13,7 +13,7 @@ Wie `tdd-review`, Schritt 0: Hat diese Session am Text mitgeschrieben, einen fri
 
 ## 1. Holen
 
-- `git fetch origin main <branch>`, dann `git diff --name-only origin/main...<branch>`: Steht dort mehr als Markdown und die Konfiguration der Doku, prüft parallel ein anderer Agent den Code nach `tdd-review`; dieser Skill prüft nur die Markdown-Dateien (`git diff origin/main...<branch> -- '*.md'`).
+- `git fetch origin main <branch>`, dann `git diff --name-only origin/main...<branch>`: Steht dort mehr als Markdown und die Konfiguration der Doku, gilt für den Code zusätzlich `tdd-review` (dort Schritt 0); dieser Skill prüft nur die Markdown-Dateien (`git diff origin/main...<branch> -- '*.md'`).
 - `git diff origin/main...<branch>` und die geänderten Abschnitte ganz lesen, nicht nur die Zeilen: Doppelungen stehen oft im Absatz daneben.
 
 ## 2. Stimmt es?
@@ -63,7 +63,7 @@ Nicht streichen: Fakten, Zahlen, Paragraphen, Links, Befehle, Front Matter, Warn
 
 ## 7. Melden, beheben, mergen
 
-- Ein Kommentar im PR, auch ohne Befund: je Befund das Zitat, der Beleg und was stattdessen gilt.
+- Im Prüfkommentar (Vorlage in Skill `beitrag`, Schritt 6), auch ohne Befund: je Befund das Zitat, der Beleg und was stattdessen gilt.
 - Befunde selbst beheben, je Befund ein Commit (`docs: …`). Commits des Autors nie umschreiben; bei einem fremden Fork nach Skill `fork-pushen`.
 - Den Doku-Build und die Doku-Prüfungen des Projekts, wenn `docs/` oder die Konfiguration der Doku geändert ist (Skill `checks`).
 - Die Beschreibung des PR nachziehen, wenn Fixes dazukamen.

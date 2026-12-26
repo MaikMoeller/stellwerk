@@ -1,41 +1,34 @@
+import { useQuery } from "@tanstack/react-query";
 import {
   createContext,
   type Dispatch,
   type ReactNode,
   type SetStateAction,
   use,
+  useEffect,
+  useMemo,
   useState,
 } from "react";
-import type { CellMode, Draft, DraftPaths } from "../lib/matrix";
+import { overviewQuery } from "../backend/queries";
+import { type Drafts, loadDrafts, saveDrafts, settled } from "../lib/draft-store";
 
-/** What was changed for a device on the folder page; the rest follows the stored state. */
-export type RowEdit = { mode?: CellMode; path?: string };
+type DraftsState = [Drafts, Dispatch<SetStateAction<Drafts>>];
 
-export type MatrixDraft = { cells: Draft; paths: DraftPaths };
-/** By device ID. */
-export type FolderEdits = Readonly<Record<string, RowEdit>>;
+const DraftsContext = createContext<DraftsState | undefined>(undefined);
 
-type Drafts = {
-  matrix: MatrixDraft;
-  /** By folder ID. */
-  folders: Readonly<Record<string, FolderEdits>>;
-  /** What is under way to the server, until its answer is shown. */
-  sending: { matrix?: MatrixDraft | undefined; folders: Readonly<Record<string, FolderEdits>> };
-};
-
-export const EMPTY_MATRIX: MatrixDraft = { cells: new Map(), paths: {} };
-
-const DraftsContext = createContext<[Drafts, Dispatch<SetStateAction<Drafts>>] | undefined>(
-  undefined,
-);
-
-/** Keeps unsaved changes while moving between pages, until they are saved, discarded or the page reloads. */
+/**
+ * Keeps unsaved changes while moving between pages, and in this tab through a reload (as for
+ * another language) and an ended session, until they are saved, discarded or someone else made them.
+ */
 export function DraftsProvider({ children }: { children: ReactNode }) {
-  const drafts = useState<Drafts>({
-    matrix: EMPTY_MATRIX,
-    folders: {},
-    sending: { folders: {} },
-  });
+  const [current, setCurrent] = useState<Drafts>(() => loadDrafts(sessionStorage));
+  useEffect(() => saveDrafts(sessionStorage, current), [current]);
+  // Only listens: the pages load the overview.
+  const { data: overview } = useQuery({ ...overviewQuery, enabled: false });
+  useEffect(() => {
+    if (overview) setCurrent((now) => settled(overview, now));
+  }, [overview]);
+  const drafts = useMemo(() => [current, setCurrent] as DraftsState, [current]);
   return <DraftsContext value={drafts}>{children}</DraftsContext>;
 }
 

@@ -355,3 +355,55 @@ async fn a_folder_shared_with_a_phone_that_is_connected_already_shows_as_offered
     phone.stop().await.unwrap();
     zentrale.stop().await.unwrap();
 }
+
+/// Das Syncthing eines entfernten Computers läuft mit seinem Agenten weiter. Es soll nicht als
+/// Handy erscheinen: Einmal angenommen, ließe sich der Computer nicht mehr koppeln.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_removed_computer_does_not_knock_like_a_phone_and_can_be_paired_again() {
+    let tmp = tempfile::tempdir().unwrap();
+    let zentrale = start_zentrale(tmp.path()).await;
+    let app = zentrale.app.clone();
+    let router = router(app.clone());
+    let mut admin = logged_in(&router, &app).await;
+    let dir = tmp.path().join("laptop");
+    let agent = pair_agent(&zentrale, dir.clone()).await;
+    let connected = || async {
+        let config = app.store().config().await.ok()?;
+        let device = config.devices.into_iter().next()?;
+        let mut hub = app.hub_client().connections().await.ok()?.into_iter();
+        let online = hub.any(|c| c.device == device.syncthing_id && c.connected);
+        online.then_some(device)
+    };
+    let laptop = wait_for("the laptop at the hub", connected).await;
+    let uri = format!("/api/devices/{}", laptop.id);
+    let (status, _) = admin.send(&router, "DELETE", &uri, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    wait_for("the hub to turn the laptop away", || async {
+        let config = app.hub_client().config_raw().await.ok()?;
+        let ignored = config["remoteIgnoredDevices"].as_array()?;
+        let known = |d: &serde_json::Value| d["deviceID"] == laptop.syncthing_id.as_str();
+        ignored.iter().any(known).then_some(())
+    })
+    .await;
+    let pending = async || {
+        let (_, status) = admin.get(&router, "/api/status").await;
+        status["pending"].clone()
+    };
+    // Hat es vorher noch angeklopft, vergisst Syncthing das wieder.
+    wait_for("nobody to knock", || async {
+        (pending().await == json!([])).then_some(())
+    })
+    .await;
+    for _ in 0..15 {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        assert_eq!(pending().await, json!([]));
+    }
+
+    agent.stop().await;
+    let agent = pair_agent(&zentrale, dir).await;
+    let again = wait_for("the laptop to be back", connected).await;
+    assert_eq!(again.syncthing_id, laptop.syncthing_id);
+    agent.stop().await;
+    zentrale.stop().await.unwrap();
+}

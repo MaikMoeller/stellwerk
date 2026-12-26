@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Live } from "../api/types";
 import { demoLive, demoState } from "../demo/fixtures";
-import { needKey, needs } from "./needs";
+import { needKey, needs, urgent } from "./needs";
 
 const now = 1_800_000_000;
 const state = demoState(now);
@@ -23,6 +23,17 @@ describe("needs", () => {
       "kept",
       "invitation",
     ]);
+  });
+
+  it("is urgent with a conflict or an error, not with an invitation", () => {
+    const all = needs(overview, live);
+    expect(urgent(all)).toBe(true);
+    expect(urgent(all.filter((n) => n.kind === "invitation" || n.kind === "waiting"))).toBe(false);
+  });
+
+  it("puts a server that runs out of space first", () => {
+    const low = { ...overview, hub: { ...overview.hub, freeBytes: 3_200_000_000, lowSpace: true } };
+    expect(needs(low, live)[0]).toEqual({ kind: "space", freeBytes: 3_200_000_000 });
   });
 
   it("names a device that only receives and keeps changes the others lack", () => {
@@ -63,7 +74,7 @@ describe("needs", () => {
   });
 
   it("adds the agents older than the Zentrale last, in one row, without unapproved ones or phones", () => {
-    const last = needs({ ...overview, version: "0.2.0" }, live).at(-1);
+    const last = needs({ ...overview, version: "99.0.0" }, live).at(-1);
     expect(last?.kind === "updates" && last.devices.map((d) => d.name)).toEqual(
       state.devices.filter((d) => d.approved && d.managed).map((d) => d.name),
     );
@@ -81,8 +92,21 @@ describe("needs", () => {
     expect(needs({ ...overview, devices: fresh }, quiet).map((n) => n.kind)).toEqual(["never"]);
   });
 
+  it("lists the conflicts of a folder in one row, a file with two copies once", () => {
+    const [first] = state.conflicts.projects ?? [];
+    if (!first) throw new Error("demo without a conflict");
+    const many = Array.from({ length: 400 }, (_, i) => ({ ...first, original: `${i % 399}.txt` }));
+    const music = [{ ...first, original: "a.mp3" }];
+    const listed = needs(overview, { ...live, conflicts: { projects: many, music } });
+    const conflicts = listed.filter((n) => n.kind === "conflict");
+    expect(conflicts.map((n) => [n.folder.id, n.files.length])).toEqual([
+      ["projects", 399],
+      ["music", 1],
+    ]);
+  });
+
   it("keys each case apart", () => {
-    const keys = needs({ ...overview, version: "0.2.0" }, live).map(needKey);
+    const keys = needs({ ...overview, version: "99.0.0" }, live).map(needKey);
     expect(new Set(keys).size).toBe(keys.length);
   });
 });

@@ -14,7 +14,7 @@ jobs:
     if: >-
       github.event_name != 'workflow_run' ||
       (github.event.workflow_run.event != 'pull_request' && github.event.workflow_run.event != 'pull_request_target')
-    uses: firsttris/workflows/.github/workflows/screenshots.yml@v1
+    uses: firsttris/workflows/.github/workflows/screenshots.yml@4a91e9f4ee6be857a789f09d6a03562d9d8df134 # v1
     with:
       command: bun run screenshots
       # Bun of `packageManager` from npm (the Playwright image has no unzip and no jq)

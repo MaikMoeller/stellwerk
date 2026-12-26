@@ -219,7 +219,7 @@ impl Store {
         sqlx::query("UPDATE devices SET last_seen = ? WHERE id = ?")
             .bind(now)
             .bind(id)
-            .execute(&self.pool)
+            .execute(&self.writer)
             .await?;
         Ok(())
     }
@@ -235,7 +235,7 @@ impl Store {
         )
         .bind(now)
         .bind(ids)
-        .execute(&self.pool)
+        .execute(&self.writer)
         .await?;
         Ok(())
     }
@@ -245,7 +245,7 @@ impl Store {
             .bind(i64::try_from(revision).unwrap_or(i64::MAX))
             .bind(now)
             .bind(id)
-            .execute(&self.pool)
+            .execute(&self.writer)
             .await?;
         Ok(())
     }
@@ -278,7 +278,9 @@ impl Store {
             .collect())
     }
 
-    /// Renames, changes the icon or blocks/unblocks. Only blocking changes desired states.
+    /// Renames, changes the icon or blocks/unblocks. Only blocking is a new revision: the name is
+    /// also in the hub's Syncthing, where nobody sees it, and gets there with the next one. A new
+    /// revision for it would have every device that is offline wait for an update.
     pub async fn update_device(&self, id: &str, update: &DeviceUpdate) -> Result<Device> {
         let mut tx = self.write().await?;
         let found = sqlx::query(

@@ -3,11 +3,11 @@ import { Smartphone } from "lucide-react";
 import type { Device, PendingPhone } from "../api/types";
 import { api } from "../backend";
 import { refresh, statusQuery } from "../backend/queries";
-import { errorMessage } from "../lib/errors";
 import { nowSeconds, since } from "../lib/format";
 import { idStart } from "../lib/phones";
 import { m } from "../paraglide/messages.js";
 import { Button } from "./ui/button";
+import { ErrorNote } from "./ui/feedback";
 
 /**
  * A phone that knocked at the hub with its Syncthing ID. It is let in after comparing the ID
@@ -46,7 +46,8 @@ export function PendingPhoneRow({
       <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
         <Smartphone className="size-4" aria-hidden="true" />
       </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+      {/* As in waiting-devices.tsx: on a phone the buttons move below the text. */}
+      <div className="flex min-w-0 flex-1 basis-[220px] flex-col gap-0.5">
         <span className="font-medium">{name}</span>
         <span className="text-[13px] text-muted-foreground">
           {m.phone_knock_meta({
@@ -61,12 +62,13 @@ export function PendingPhoneRow({
             {phone.syncthingId.slice(start.length)}
           </span>
         </span>
-        {error && <span className="text-[13px] text-danger">{errorMessage(error)}</span>}
+        <ErrorNote error={error} className="text-[13px]" />
       </div>
       <div className="flex gap-2">
         <Button
           variant="outline"
           size="sm"
+          className="min-w-24"
           disabled={busy}
           onClick={() => dismiss.mutate()}
           aria-label={m.waiting_reject_device({ device: name })}
@@ -75,6 +77,7 @@ export function PendingPhoneRow({
         </Button>
         <Button
           size="sm"
+          className="min-w-24"
           disabled={busy}
           onClick={() => accept.mutate()}
           aria-label={m.phone_accept_device({ device: name })}

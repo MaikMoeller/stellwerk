@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
@@ -5,7 +6,9 @@ use stellwerk_agent::discover::discover;
 use stellwerk_agent::service::{self, Service};
 use stellwerk_agent::status_file::{self, Reading};
 use stellwerk_agent::text;
-use stellwerk_agent::{Network, Options, default_data_dir, run_until_stopped, tray_wanted};
+use stellwerk_agent::{
+    Network, Options, default_data_dir, run_until_stopped, runtime, tray_wanted,
+};
 
 /// How long `join` listens for a Zentrale in the LAN.
 const DISCOVERY_TIME: std::time::Duration = std::time::Duration::from_secs(4);
@@ -59,7 +62,12 @@ enum Command {
     /// task at logon. Needs no admin rights.
     #[command(subcommand)]
     Service(ServiceCommand),
+    /// Print the third-party libraries in this program and their licenses.
+    Licenses,
 }
+
+/// Written by build.rs.
+const LICENSES: &str = include_str!(concat!(env!("OUT_DIR"), "/licenses.txt"));
 
 #[derive(Subcommand)]
 enum ServiceCommand {
@@ -69,14 +77,24 @@ enum ServiceCommand {
     Uninstall,
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+/// Long enough for `| head` or a pager to close the pipe first, which is no error.
+fn print_licenses() -> anyhow::Result<()> {
+    match std::io::stdout().write_all(LICENSES.as_bytes()) {
+        Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
+fn main() -> anyhow::Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| "info".into()),
         )
         .init();
-    let cli = Cli::parse();
+    runtime::block_on(run_command(Cli::parse()))?
+}
+
+async fn run_command(cli: Cli) -> anyhow::Result<()> {
     let data_dir = match cli.data_dir {
         Some(dir) => dir,
         None => default_data_dir()?,
@@ -123,6 +141,7 @@ async fn main() -> anyhow::Result<()> {
             }
             std::process::exit(status_file::exit_code(&reading).into());
         }
+        Command::Licenses => print_licenses(),
         Command::Service(ServiceCommand::Install) => {
             let service = Service {
                 exe: std::env::current_exe()?,

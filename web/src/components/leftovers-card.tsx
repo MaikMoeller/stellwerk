@@ -4,11 +4,11 @@ import { useId } from "react";
 import type { Leftover } from "../api/types";
 import { api } from "../backend";
 import { leftoversQuery, refresh } from "../backend/queries";
-import { errorMessage } from "../lib/errors";
 import { formatBytes } from "../lib/live";
 import { m } from "../paraglide/messages.js";
 import { Button } from "./ui/button";
 import { Card } from "./ui/card";
+import { ErrorNote } from "./ui/feedback";
 
 /** Directories on the hub that no folder uses any more; only shown when there are any. */
 export function LeftoversCard() {
@@ -61,7 +61,7 @@ function LeftoverRow({ leftover }: { leftover: Leftover }) {
       >
         <Trash2 className="size-4" aria-hidden="true" />
       </Button>
-      {remove.error && <p className="w-full text-sm text-danger">{errorMessage(remove.error)}</p>}
+      <ErrorNote error={remove.error} className="w-full" />
     </li>
   );
 }

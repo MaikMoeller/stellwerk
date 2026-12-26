@@ -3,12 +3,15 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
-use stellwerk_engine::files::{self, Conflict, Keep, safe_relative};
+use stellwerk_engine::files::{self, Conflict, Keep};
+use stellwerk_protocol::Versioning;
 
+use crate::activity::MAX_ONE_BY_ONE;
 use crate::app::App;
+pub use crate::contents::{ConflictContent, FileContent, content};
 use crate::desired::hub_path;
 use crate::local_time;
 use crate::model::{Config, Folder};
@@ -16,13 +19,16 @@ use crate::store::events::shortened;
 use crate::store::{self, InFolder, Store, now};
 use crate::webhook::{self, Event};
 
-/// How often the hub's folders are searched for conflict copies.
+/// How often the hub's folders are searched for conflict copies at most.
 pub const SCAN_INTERVAL: Duration = Duration::from_secs(30);
+/// So selten wird höchstens gesucht, auch wenn eine Suche lange dauert.
+const MAX_SCAN_INTERVAL: Duration = Duration::from_secs(10 * 60);
+/// Eine Suche liest jedes Verzeichnis jedes Ordners. Die Pause danach ist so viel länger als sie,
+/// damit große Ordner auf langsamen Festplatten den Server nicht dauernd beschäftigen.
+const PAUSE_PER_SCAN: u32 = 20;
 /// Syncthings Zeichen, dass ein Ordner da ist (lib/config/folderconfiguration.go,
 /// `DefaultMarkerName`).
 const FOLDER_MARKER: &str = ".stfolder";
-/// Larger files are not shown as text.
-const TEXT_LIMIT: u64 = 256 * 1024;
 
 #[derive(Debug, thiserror::Error)]
 pub enum FilesError {
@@ -140,6 +146,14 @@ struct Searched {
 
 /// Searches every folder on the hub now; new conflicts go into the activity feed.
 pub async fn scan(app: &App) -> Result<()> {
+    scan_with(app, |root| files::scan_conflicts(root, &local_time::offset)).await
+}
+
+/// [`scan`] mit der Suche in einem Ordner als Funktion.
+async fn scan_with(
+    app: &App,
+    find: impl Fn(&Path) -> Vec<Conflict> + Clone + Send + 'static,
+) -> Result<()> {
     let _search = app.begin_conflict_search().await;
     let config = app.store().config().await?;
     let roots: Vec<(String, PathBuf)> = config
@@ -147,25 +161,40 @@ pub async fn scan(app: &App) -> Result<()> {
         .iter()
         .map(|f| (f.id.clone(), root(app, f)))
         .collect();
-    let searched = tokio::task::spawn_blocking(move || {
-        roots
-            .into_iter()
-            .map(|(folder, root)| Searched {
-                folder,
-                conflicts: files::scan_conflicts(&root, &local_time::offset),
-                there: root.join(FOLDER_MARKER).exists(),
-            })
-            .collect::<Vec<_>>()
-    })
-    .await
-    .map_err(|err| FilesError::Failed(err.to_string()))?;
+    let mut searched = Vec::with_capacity(roots.len());
+    for (folder, root) in roots {
+        searched.push(search(app, folder, root, find.clone()).await);
+    }
 
-    for (folder, conflict) in remember(app.store(), &searched).await? {
-        report(app, &config, folder, conflict).await;
+    let new = remember(app.store(), &searched).await?;
+    for in_folder in new.chunk_by(|(a, _), (b, _)| a == b) {
+        report(app, &config, in_folder).await;
     }
     let found = searched.into_iter().map(|s| (s.folder, s.conflicts));
     app.set_conflicts(found.collect());
     Ok(())
+}
+
+/// Sucht in einem Ordner. Scheitert das, bleibt es bei dem, was die letzte Suche dort fand, und
+/// die übrigen Ordner kommen trotzdem dran.
+async fn search(
+    app: &App,
+    folder: String,
+    root: PathBuf,
+    find: impl Fn(&Path) -> Vec<Conflict> + Send + 'static,
+) -> Searched {
+    let found =
+        tokio::task::spawn_blocking(move || (find(&root), root.join(FOLDER_MARKER).exists())).await;
+    let (conflicts, there) = found.unwrap_or_else(|err| {
+        tracing::warn!(%err, folder, "could not search the folder for conflicts");
+        let before = app.conflicts().remove(&folder);
+        (before.unwrap_or_default(), false)
+    });
+    Searched {
+        folder,
+        there,
+        conflicts,
+    }
 }
 
 /// Merkt sich die gefundenen Kopien als gemeldet, vergisst die verschwundenen und gibt die neuen
@@ -207,78 +236,76 @@ async fn remember<'a>(
         .collect())
 }
 
-/// Ein neuer Konflikt kommt in den Verlauf und an den Webhook.
-async fn report(app: &App, config: &Config, folder: &str, conflict: &Conflict) {
-    let device = device_by_short_id(config, &conflict.modified_by).map(|d| d.id.as_str());
-    let original = &conflict.original;
-    let _ = app
-        .store()
-        .add_event(now(), device, Some(folder), "conflict", original)
+/// Die neuen Konflikte eines Ordners kommen in den Verlauf und an den Webhook, viele auf einmal als
+/// einer: Sonst verdrängt ein Gerät, das nach langer Zeit zurückkommt, alles andere aus dem
+/// Verlauf, und der Empfänger der Meldungen sperrt den Server womöglich aus.
+async fn report(app: &App, config: &Config, new: &[(&str, &Conflict)]) {
+    let device_of =
+        |c: &Conflict| device_by_short_id(config, &c.modified_by).map(|d| d.id.as_str());
+    let Some((folder, first)) = new.first() else {
+        return;
+    };
+    if new.len() > MAX_ONE_BY_ONE {
+        let device =
+            device_of(first).filter(|id| new.iter().all(|(_, c)| device_of(c) == Some(id)));
+        let count = new.len().to_string();
+        return tell(app, Event::Conflicts, "conflicts", device, folder, &count).await;
+    }
+    for (folder, conflict) in new {
+        let device = device_of(conflict);
+        tell(
+            app,
+            Event::Conflict,
+            "conflict",
+            device,
+            folder,
+            &conflict.original,
+        )
         .await;
-    webhook::notify(app, Event::Conflict, device, Some(folder), original).await;
-}
-
-/// Scans now, then every [`SCAN_INTERVAL`] and after a conflict was resolved.
-pub async fn watch(app: App) {
-    loop {
-        if let Err(err) = scan(&app).await {
-            tracing::warn!(%err, "could not search for conflicts");
-        }
-        let _ = tokio::time::timeout(SCAN_INTERVAL, app.conflict_search_wanted()).await;
     }
 }
 
-/// A file as the conflict view compares it: text when it is small UTF-8.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct FileContent {
-    pub size: u64,
-    pub modified: i64,
-    pub text: Option<String>,
+async fn tell(app: &App, event: Event, kind: &str, device: Option<&str>, folder: &str, text: &str) {
+    let _ = app
+        .store()
+        .add_event(now(), device, Some(folder), kind, text)
+        .await;
+    webhook::notify(app, event, device, Some(folder), text).await;
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ConflictContent {
-    pub original: Option<FileContent>,
-    pub copy: FileContent,
+/// Die Pause nach einer Suche, die `took` gedauert hat.
+fn pause_after(took: Duration) -> Duration {
+    (took * PAUSE_PER_SCAN).clamp(SCAN_INTERVAL, MAX_SCAN_INTERVAL)
 }
 
-/// A file under `root` for showing it; `None` when it is not there or not a regular file.
-pub(crate) fn read(root: &Path, path: &str) -> Result<Option<FileContent>> {
-    // No symbolic link is followed, not even a directory on the way: a device could make one
-    // point at any file here.
-    let Some((full, meta)) = files::file_within(root, &safe_relative(path)?) else {
-        return Ok(None);
-    };
-    let text = (meta.len() <= TEXT_LIMIT)
-        .then(|| std::fs::read(&full).ok())
-        .flatten()
-        .and_then(|bytes| String::from_utf8(bytes).ok());
-    Ok(Some(FileContent {
-        size: meta.len(),
-        modified: files::modified_secs(&meta),
-        text,
-    }))
-}
-
-/// Both sides of a conflict, for the side-by-side view.
-pub async fn content(app: &App, folder_id: &str, copy: &str) -> Result<ConflictContent> {
-    let config = app.store().config().await?;
-    let folder = folder(&config, folder_id)?;
-    let (original, _, _) = files::conflict_original(copy, &local_time::offset)
-        .ok_or_else(|| FilesError::Invalid(format!("not a conflict copy: {copy}")))?;
-    let root = root(app, folder);
-    Ok(ConflictContent {
-        original: read(&root, &original)?,
-        copy: read(&root, copy)?.ok_or(FilesError::NotFound("conflict copy"))?,
-    })
+/// Scans now, then after a pause ([`pause_after`]) and after a conflict was resolved.
+pub async fn watch(app: App) {
+    loop {
+        let started = Instant::now();
+        if let Err(err) = scan(&app).await {
+            tracing::warn!(%err, "could not search for conflicts");
+        }
+        let _ = tokio::time::timeout(pause_after(started.elapsed()), app.conflict_search_wanted())
+            .await;
+    }
 }
 
 /// Resolves on the hub and takes the conflict off the list. The hub then rescans what changed, so
 /// Syncthing sends it out at once; nobody waits for that, and it is no failure of the resolving:
-/// without it, Syncthing finds the change by its watcher or its next full scan.
+/// without it, Syncthing finds the change by its watcher or its next full scan. Only one change per
+/// folder at a time ([`crate::folder_locks`]).
 pub async fn resolve(app: &App, folder_id: &str, copy: &str, keep: Keep) -> Result<()> {
+    let work = {
+        let (app, folder_id, copy) = (app.clone(), folder_id.to_string(), copy.to_string());
+        async move { resolve_alone(&app, &folder_id, &copy, keep).await }
+    };
+    app.folder_locks()
+        .run(folder_id, work)
+        .await
+        .map_err(|err| FilesError::Failed(err.to_string()))?
+}
+
+async fn resolve_alone(app: &App, folder_id: &str, copy: &str, keep: Keep) -> Result<()> {
     let config = app.store().config().await?;
     let folder = folder(&config, folder_id)?;
     let label = files::conflict_original(copy, &local_time::offset)
@@ -286,14 +313,24 @@ pub async fn resolve(app: &App, folder_id: &str, copy: &str, keep: Keep) -> Resu
         .unwrap_or_else(|| "conflict".into());
     let root = root(app, folder);
     let copy_owned = copy.to_string();
+    let thinned = folder.versioning != Versioning::None;
     let changed = tokio::task::spawn_blocking(move || {
-        files::resolve(&root, &copy_owned, keep, &label, now(), &local_time::offset)
+        files::resolve(
+            &root,
+            &copy_owned,
+            keep,
+            &label,
+            now(),
+            &local_time::offset,
+            thinned,
+        )
     })
     .await
     .map_err(|err| FilesError::Failed(err.to_string()))??;
     let text = match keep {
         Keep::Original => "original",
         Keep::Copy => "copy",
+        Keep::Newer => "newer",
         Keep::Both => "both",
     };
     let _ = app
@@ -320,21 +357,6 @@ async fn rescan(app: App, syncthing_folder_id: String, paths: Vec<String>) {
     }
 }
 
-// The only test needs symbolic links, which Windows creates only with extra rights.
-#[cfg(all(test, unix))]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn reading_does_not_follow_symbolic_links() {
-        let dir = tempfile::tempdir().unwrap();
-        let secret = tempfile::NamedTempFile::new().unwrap();
-        std::fs::write(secret.path(), "secret").unwrap();
-        std::os::unix::fs::symlink(secret.path(), dir.path().join("link.txt")).unwrap();
-        std::fs::write(dir.path().join("plain.txt"), "plain").unwrap();
-
-        assert_eq!(read(dir.path(), "link.txt").unwrap(), None);
-        let plain = read(dir.path(), "plain.txt").unwrap().unwrap();
-        assert_eq!(plain.text.as_deref(), Some("plain"));
-    }
-}
+#[cfg(test)]
+#[path = "files_tests.rs"]
+mod tests;

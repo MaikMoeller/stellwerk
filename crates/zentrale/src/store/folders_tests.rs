@@ -64,10 +64,14 @@ async fn a_draft_is_one_revision_and_an_empty_one_none() {
         store
             .apply_shares(std::slice::from_ref(&both))
             .await
-            .unwrap(),
+            .unwrap()
+            .revision,
         start + 1
     );
-    assert_eq!(store.apply_shares(&[both]).await.unwrap(), start + 1);
+    assert_eq!(
+        store.apply_shares(&[both]).await.unwrap().revision,
+        start + 1
+    );
 
     let config = store.config().await.unwrap();
     assert_eq!(config.shares.len(), 1);
@@ -78,16 +82,23 @@ async fn a_draft_is_one_revision_and_an_empty_one_none() {
         path: Some("/data/fotos".into()),
         ..change(&folder.id, &device.id, None)
     };
-    assert_eq!(store.apply_shares(&[moved]).await.unwrap(), start + 2);
+    assert_eq!(
+        store.apply_shares(&[moved]).await.unwrap().revision,
+        start + 2
+    );
     let off = change(&folder.id, &device.id, None);
     assert_eq!(
         store
             .apply_shares(std::slice::from_ref(&off))
             .await
-            .unwrap(),
+            .unwrap()
+            .revision,
         start + 3
     );
-    assert_eq!(store.apply_shares(&[off]).await.unwrap(), start + 3);
+    assert_eq!(
+        store.apply_shares(&[off]).await.unwrap().revision,
+        start + 3
+    );
     assert!(store.config().await.unwrap().shares.is_empty());
 }
 
@@ -225,7 +236,7 @@ async fn two_folders_never_share_a_directory_on_a_device() {
     let laptop = test_device(&store, "KEY").await;
     let pc = test_device(&store, "OTHER").await;
     let first = store.create_folder("Fotos", 1).await.unwrap();
-    let second = store.create_folder("Fotos", 2).await.unwrap();
+    let second = store.create_folder("Fotos.", 2).await.unwrap();
     let both = Some(FolderMode::SendReceive);
     store
         .apply_shares(&[change(&first.id, &laptop.id, both)])
@@ -263,4 +274,118 @@ async fn two_folders_never_share_a_directory_on_a_device() {
         ])
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn no_two_folders_share_a_name_and_none_is_endless() {
+    let (store, _dir) = test_store().await;
+    let photos = store.create_folder("Übungen", 1).await.unwrap();
+    let music = store.create_folder("Musik", 1).await.unwrap();
+    let rename = |label: &str| FolderUpdate {
+        label: Some(label.into()),
+        ..FolderUpdate::default()
+    };
+    assert!(store.create_folder(" übungen ", 2).await.is_err());
+    assert!(
+        store
+            .update_folder(&music.id, &rename("Übungen"))
+            .await
+            .is_err()
+    );
+    store
+        .update_folder(&photos.id, &rename("übungen"))
+        .await
+        .expect("a folder may change the case of its own name");
+    assert!(store.create_folder(&"ä".repeat(100), 2).await.is_ok());
+    assert!(store.create_folder(&"a".repeat(101), 2).await.is_err());
+}
+
+#[tokio::test]
+async fn folders_that_already_share_a_name_can_still_be_changed() {
+    let (store, _dir) = test_store().await;
+    let folder = store.create_folder("Fotos", 1).await.unwrap();
+    store.create_folder("Fotos 2", 1).await.unwrap();
+    let mut tx = store.write().await.unwrap();
+    sqlx::query("UPDATE folders SET label = 'Fotos'")
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    tx.commit().await.unwrap();
+    let update = FolderUpdate {
+        label: Some("Fotos".into()),
+        ignore_patterns: Some(vec!["*.tmp".into()]),
+        ..FolderUpdate::default()
+    };
+    store.update_folder(&folder.id, &update).await.unwrap();
+    let folders = store.config().await.unwrap().folders;
+    let changed = folders.iter().find(|f| f.id == folder.id).unwrap();
+    assert_eq!(changed.ignore_patterns, ["*.tmp"]);
+}
+
+/// Syncthing löst nur `~` auf; ein anderer relativer Pfad läge dort, wo der Agent gerade läuft.
+#[tokio::test]
+async fn a_device_with_an_agent_takes_only_paths_from_its_home_or_the_root() {
+    let (store, _dir) = test_store().await;
+    let device = test_device(&store, "a").await;
+    let folder = store.create_folder("Fotos", 1).await.unwrap();
+    let to = |path: &str| ShareChange {
+        folder_id: folder.id.clone(),
+        device_id: device.id.clone(),
+        mode: Some(FolderMode::SendReceive),
+        path: Some(path.into()),
+    };
+    for path in ["Fotos", "../etc", "./Fotos", "~bernd/Fotos", "C:\\Fotos"] {
+        let refused = store.apply_shares(&[to(path)]).await;
+        assert!(matches!(refused, Err(StoreError::Invalid(_))), "{path}");
+    }
+    for path in ["~", "~/Fotos", "/data/Fotos"] {
+        store.apply_shares(&[to(path)]).await.unwrap();
+    }
+
+    // Was schon so gespeichert ist, bleibt; nur ein neuer Pfad wird geprüft.
+    sqlx::query("UPDATE shares SET path = 'Fotos'")
+        .execute(&store.writer)
+        .await
+        .unwrap();
+    let mode = ShareChange {
+        mode: Some(FolderMode::SendOnly),
+        path: None,
+        ..to("")
+    };
+    store.apply_shares(&[mode]).await.unwrap();
+}
+
+/// Syncthing meldet eine Zeile, die es nicht versteht, wörtlich zurück (`lib/ignore/ignore.go`,
+/// `parseIgnoreFile`); über `..` kämen so Zeilen aus fremden Dateien heraus.
+#[tokio::test]
+async fn an_include_stays_inside_the_folder() {
+    let (store, _dir) = test_store().await;
+    let folder = store.create_folder("Plan", 1).await.unwrap();
+    let set = async |lines: &[&str]| {
+        let update = FolderUpdate {
+            ignore_patterns: Some(lines.iter().map(ToString::to_string).collect()),
+            ..FolderUpdate::default()
+        };
+        store.update_folder(&folder.id, &update).await
+    };
+    set(&["*.tmp", "#include .stglobalignore", "#include sub/more.txt"])
+        .await
+        .unwrap();
+    for line in [
+        "#include ../../other.txt",
+        "*.tmp\n  #include sub/../../x",
+        r"#include ..\x",
+        "#includes ../x",
+    ] {
+        let refused = set(&[line]).await;
+        assert!(matches!(refused, Err(StoreError::Invalid(_))), "{line}");
+    }
+    let kept = &store.config().await.unwrap().folders[0].ignore_patterns;
+    assert_eq!(kept.len(), 3);
+    // Was schon so in der Datenbank steht, bleibt änderbar.
+    sqlx::query("UPDATE folders SET ignore_patterns = '#include ../shared.txt'")
+        .execute(&store.writer)
+        .await
+        .unwrap();
+    set(&["#include ../shared.txt", "*.tmp"]).await.unwrap();
 }

@@ -5,6 +5,7 @@ import type { ReactNode } from "react";
 import { api } from "../backend";
 import type { LinkState } from "../backend/live";
 import { overviewQuery, sessionQuery } from "../backend/queries";
+import { forgetDrafts } from "../lib/draft-store";
 import { cn } from "../lib/utils";
 import { m } from "../paraglide/messages.js";
 import { Switches } from "./app-switches";
@@ -112,14 +113,20 @@ function DemoNotice() {
 }
 
 export const linkDot = (link: LinkState) =>
-  link === "open" ? "bg-ok" : link === "closed" ? "bg-danger" : "bg-offline";
+  ({
+    open: "bg-ok",
+    closed: "bg-danger",
+    connecting: "bg-offline",
+    outdated: "bg-warn-foreground",
+  })[link];
 
 export const linkText = (link: LinkState) =>
-  link === "open"
-    ? m.server_online()
-    : link === "closed"
-      ? m.server_offline()
-      : m.server_connecting();
+  ({
+    open: m.server_online,
+    closed: m.server_offline,
+    connecting: m.server_connecting,
+    outdated: m.server_outdated,
+  })[link]();
 
 /** Whether the server is reachable, where it is, which revision and version, and logging out. */
 function StatusBox({ link }: { link: LinkState }) {
@@ -132,6 +139,7 @@ function StatusBox({ link }: { link: LinkState }) {
     try {
       await api.logout();
     } finally {
+      forgetDrafts(sessionStorage);
       queryClient.removeQueries({ queryKey: sessionQuery.queryKey });
       await navigate({ to: "/login" });
     }

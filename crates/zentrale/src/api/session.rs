@@ -1,6 +1,7 @@
 //! Login for the one admin: session cookie (HttpOnly, SameSite=Strict) plus a CSRF token the
 //! UI sends back in `X-CSRF-Token` on every change.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::Json;
@@ -12,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::access::bearer;
 use super::error::{ApiError, ApiResult};
+use super::origin::forwarded_https;
 use crate::app::App;
 use crate::auth::{new_token, same_token, token_hash, verify_password};
 use crate::store::{Session, now};
@@ -21,7 +23,7 @@ const CSRF_HEADER: &str = "x-csrf-token";
 const SESSION_LIFETIME_SECS: i64 = 30 * 24 * 60 * 60;
 /// The wait after a first failed login; it doubles with every further failure in a row.
 const FAILED_LOGIN_DELAY: Duration = Duration::from_millis(500);
-/// The longest wait, so the admin is not locked out for long by someone guessing.
+/// Die längste Strafzeit eines Fehlversuchs; die Strafzeiten mehrerer laufen nacheinander.
 const MAX_FAILED_LOGIN_DELAY: Duration = Duration::from_secs(8);
 
 /// How long to wait after the `failures`-th failed login in a row.
@@ -99,10 +101,7 @@ fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
 
 /// `Secure` only behind HTTPS, so a first look over plain HTTP in the LAN still works.
 fn session_cookie(headers: &HeaderMap, value: &str, max_age: i64) -> String {
-    let https = headers
-        .get("x-forwarded-proto")
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|proto| proto.eq_ignore_ascii_case("https"));
+    let https = forwarded_https(headers).unwrap_or(false);
     let secure = if https { "; Secure" } else { "" };
     format!("{COOKIE}={value}; Path=/; HttpOnly; SameSite=Strict; Max-Age={max_age}{secure}")
 }
@@ -110,10 +109,10 @@ fn session_cookie(headers: &HeaderMap, value: &str, max_age: i64) -> String {
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionInfo {
-    logged_in: bool,
-    password_set: bool,
+    pub(super) logged_in: bool,
+    pub(super) password_set: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    csrf_token: Option<String>,
+    pub(super) csrf_token: Option<String>,
 }
 
 pub async fn info(State(app): State<App>, headers: HeaderMap) -> ApiResult<Json<SessionInfo>> {
@@ -130,6 +129,30 @@ pub struct Login {
     password: String,
 }
 
+/// Prüft das Passwort; ein falsches wartet seine Strafzeit ab, bevor die Antwort kommt.
+///
+/// Geprüft wird einzeln. Die Sperre hält die Prüfung selbst: argon2 läuft auch dann zu Ende und
+/// zählt, wenn der Absender die Verbindung vorher trennt (tokio, `spawn_blocking`: „cannot be
+/// aborted“). Die Strafzeit läuft danach unter einer eigenen Sperre: Falsche Anmeldungen warten
+/// nacheinander, parallel geraten kommen ihre Antworten also nicht schneller, und die richtige
+/// wartet nicht hinter ihnen.
+async fn password_accepted(app: &App, password: String, hash: String) -> bool {
+    let mut failures = Arc::clone(app.login_failures()).lock_owned().await;
+    let check = tokio::task::spawn_blocking(move || {
+        let valid = verify_password(&password, &hash);
+        *failures = if valid { 0 } else { failures.saturating_add(1) };
+        *failures
+    });
+    // Bricht die Prüfung ab, gilt das Passwort als falsch.
+    let failures = check.await.unwrap_or(1);
+    if failures == 0 {
+        return true;
+    }
+    let _turn = app.login_penalty().lock().await;
+    tokio::time::sleep(failed_login_delay(failures)).await;
+    false
+}
+
 pub async fn login(
     State(app): State<App>,
     headers: HeaderMap,
@@ -141,27 +164,19 @@ pub async fn login(
             "no password set yet; run `stellwerk set-password` on the server",
         )
     })?;
-    // One check at a time, and the delay after a failure is served while still holding the
-    // lock: many parallel guesses neither run argon2 in parallel nor go faster than one.
-    let mut failures = app.login_failures().lock().await;
-    let password = login.password;
-    let valid = tokio::task::spawn_blocking(move || verify_password(&password, &hash))
-        .await
-        .unwrap_or(false);
-    if !valid {
-        *failures = failures.saturating_add(1);
-        tokio::time::sleep(failed_login_delay(*failures)).await;
-        return Err(ApiError::new(StatusCode::UNAUTHORIZED, "wrong password"));
+    let wrong_password = || ApiError::new(StatusCode::UNAUTHORIZED, "wrong password");
+    if !password_accepted(&app, login.password, hash.clone()).await {
+        return Err(wrong_password());
     }
-    *failures = 0;
-    drop(failures);
     let token = new_token();
     let session = Session {
         token_hash: token_hash(&token),
         csrf_token: new_token(),
         expires_at: now() + SESSION_LIFETIME_SECS,
     };
-    app.store().create_session(&session).await?;
+    if !app.store().create_session(&session, &hash).await? {
+        return Err(wrong_password());
+    }
     let body = SessionInfo {
         logged_in: true,
         password_set: true,
@@ -222,5 +237,19 @@ mod tests {
         let cookie = session_cookie(&headers, "t", 10);
         assert!(cookie.contains("HttpOnly; SameSite=Strict"));
         assert!(cookie.ends_with("; Secure"));
+    }
+
+    #[test]
+    fn behind_two_proxies_the_first_one_says_whether_it_is_https() {
+        for (proto, secure) in [
+            ("https, http", true),
+            ("https,https", true),
+            ("http, https", false),
+        ] {
+            let mut headers = HeaderMap::new();
+            headers.insert("x-forwarded-proto", HeaderValue::from_static(proto));
+            let cookie = session_cookie(&headers, "t", 10);
+            assert_eq!(cookie.contains("Secure"), secure, "{proto}");
+        }
     }
 }

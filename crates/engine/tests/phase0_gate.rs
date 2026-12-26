@@ -261,9 +261,9 @@ async fn file_from_a_arrives_in_b_and_reapplying_changes_nothing() {
         Versioning::Staggered { max_age_days: 30 },
     );
 
-    // First apply: device and folder are created, folder type and ignores are set.
-    assert_eq!(calls_made(a.client(), &want_a).await, 3);
-    assert_eq!(calls_made(b.client(), &want_b).await, 3);
+    // First apply: device and folder are created, ignores are set, the folder is started.
+    assert_eq!(calls_made(a.client(), &want_a).await, 5);
+    assert_eq!(calls_made(b.client(), &want_b).await, 5);
     assert_eq!(
         a.client().ignores(FOLDER).await.unwrap(),
         ["*.tmp", "build/"]
