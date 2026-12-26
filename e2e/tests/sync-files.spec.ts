@@ -98,17 +98,16 @@ test("a file shows both versions, the newer one marked, and the reason", async (
   await expect(newer).toHaveCount(1);
   await expect(newer).toContainText("145.092 B");
   await expect(
-    tree(page).getByText(
-      "auf steamdeck geändert · wird nicht weitergegeben, weil steamdeck nur empfängt",
-    ),
+    tree(page).getByText("steamdeck hat die Datei selbst geändert.", { exact: false }),
   ).toBeVisible();
+  await expect(tree(page).getByText("Der Stand auf steamdeck ist neuer.")).toBeVisible();
 
   // A file on its way has nothing to decide.
   await page.getByRole("button", { name: save }).click();
   await page.getByRole("button", { name: /^game/ }).click();
   await page.getByRole("button", { name: /^Content\/Paks/ }).click();
   await page.getByRole("button", { name: /^file0000\.dll/ }).click();
-  await expect(tree(page).getByText("wartet auf die Übertragung")).toBeVisible();
+  await expect(tree(page).getByText("Sie wartet auf die Übertragung.")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Stand/ })).toHaveCount(0);
 });
 
@@ -150,12 +149,21 @@ test("using the device's version everywhere lets it send too", async ({ page }) 
   ).toBeVisible();
 });
 
-test("a file that cannot be written says why, without an action", async ({ page }) => {
+test("a file that failed says what is wrong and what helps, then the engine's words", async ({
+  page,
+}) => {
   await page.goto("/");
   await page.getByRole("link", { name: "99 % – Dateien ansehen: Documents auf laptop" }).click();
   await expect(page.getByRole("list", { name: "Zusammenfassung" })).toHaveText("2 Fehler");
   await page.getByRole("button", { name: /^tax-return\.pdf/ }).click();
-  await expect(page.getByText("keine Schreibrechte auf laptop")).toBeVisible();
+  await expect(page.getByText("laptop darf die Datei nicht speichern")).toBeVisible();
+  await expect(page.getByText("Was du tun kannst: Gib auf laptop dem Benutzer")).toBeVisible();
+  await page.getByRole("button", { name: /^budget\.xlsx/ }).click();
+  await expect(
+    page.getByText("Die Datei ist auf laptop gerade in einem Programm geöffnet."),
+  ).toBeVisible();
+  await expect(page.getByText("Was du tun kannst: Schließ auf laptop das Programm")).toBeVisible();
+  await expect(page.getByText("file is being used by another process")).toBeVisible();
   await expect(page.getByRole("button", { name: /^Stand/ })).toHaveCount(0);
 });
 

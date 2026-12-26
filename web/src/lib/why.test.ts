@@ -12,7 +12,6 @@ import {
   hasReason,
   missingText,
   ownChanges,
-  reasonText,
   sizes,
 } from "./why";
 
@@ -43,45 +42,7 @@ const save = (patch: Partial<WhyItem> = {}): WhyItem => {
 };
 const only = (...items: WhyItem[]): Why => ({ ...paw, items });
 
-describe("the reason for a file", () => {
-  const text = (patch: Partial<WhyItem>, device = deck) => reasonText(save(patch), device, devices);
-
-  it("is a few plain words for every reason", () => {
-    expect(text({})).toBe(
-      "auf steamdeck geändert · wird nicht weitergegeben, weil steamdeck nur empfängt",
-    );
-    expect(text({ reason: "localDeleted" })).toBe(
-      "auf steamdeck gelöscht · wird nicht weitergegeben, weil steamdeck nur empfängt",
-    );
-    expect(text({ reason: "localOnly" })).toBe(
-      "nur auf steamdeck · wird nicht weitergegeben, weil steamdeck nur empfängt",
-    );
-    expect(text({ reason: "transferring" })).toBe("wird gerade übertragen");
-    expect(text({ reason: "deletePending" })).toBe(
-      "von workbench gelöscht · wird auf steamdeck noch gelöscht",
-    );
-    expect(text({ reason: "ignored" })).toBe("auf steamdeck ausgeschlossen · kommt dort nicht an");
-  });
-
-  it("says when a waiting file comes", () => {
-    expect(text({ reason: "waiting" })).toBe("wartet auf die Übertragung");
-    expect(text({ reason: "waiting" }, byId("office"))).toBe(
-      "kommt, sobald office-pc wieder online ist",
-    );
-  });
-
-  it("names what went wrong", () => {
-    expect(text({ reason: "failed", failure: "noPermission" })).toBe(
-      "keine Schreibrechte auf steamdeck",
-    );
-    expect(text({ reason: "failed", failure: "noSpace" })).toBe(
-      "kein Speicherplatz mehr auf steamdeck",
-    );
-    expect(text({ reason: "failed", failure: "other", message: "file in use" })).toBe(
-      "Fehler auf steamdeck: file in use",
-    );
-  });
-
+describe("the version of a side", () => {
   it("does not claim that a side lacks a file it may still have", () => {
     expect(missingText(save({ reason: "waiting" }), "device")).toBe("noch nicht da");
     expect(missingText(save({ reason: "deletePending" }), "device")).toBe("noch da");

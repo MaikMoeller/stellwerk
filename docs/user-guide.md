@@ -417,16 +417,21 @@ a sign in the column of the side it concerns. An empty cell means: nothing is wr
 | Sign | Meaning |
 |---|---|
 | ≠ different | The device, which only receives, changed the file itself. |
-| ↓ still to come | The file, or its deletion, is on its way. Nothing to do. |
+| ↓ still to come | The file, or its deletion, is on its way. Nothing to do, unless the device only sends in this folder: then it takes nothing over. |
 | ✕ missing | Under the device: deleted there, or excluded by an ignore pattern or a program ([Exclusions from other programs](reference.md#exclusions-from-other-programs)). Under **Server**: only the device has the file. |
 | ⚠ error | The device could not write the file, e.g. without permission or space. Fix the cause there; then it carries on by itself. |
 | ⧉ conflict copy | Two devices changed the file at the same time ([Conflicts](#conflicts)). |
 
 A directory shows its worst sign and how many files have it. Directories where only files are still
-to come start folded. A click on a file shows both versions (date, size, who changed it), which one
-is newer, and the reason. The page lists up to 5,000 files. While the device is offline, does not
-answer or has no current agent, a line at the top says so, and you see the server's view only: the
-device's own changes then show as ↓, and the line says how many it last reported.
+to come start folded. The page lists up to 5,000 files.
+
+A click on a file says what is wrong with it and **what you can do**, then shows both versions (date,
+size, who changed it), which one is newer, and for an error the message of Syncthing. A failed file
+is tried again by itself, within about an hour.
+
+While the device is offline, does not answer or has no current agent, a line at the top says so, and
+you see the server's view only: the device's own changes then show as ↓, and the line says how many
+it last reported. The reason for a file appears once the device answers.
 
 **Changes on a device that only receives** are neither passed on nor overwritten; the matrix shows
 **own** until you decide. Both buttons under such a file need the device online with a current

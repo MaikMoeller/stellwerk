@@ -9,7 +9,7 @@ import { clockTime, nowSeconds } from "../../lib/format";
 import { completion, formatCount } from "../../lib/live";
 import { pathTree } from "../../lib/path-tree";
 import { type SyncFile, searchFiles, signCounts, syncFiles } from "../../lib/sync-files";
-import { type Action, allSynced, deviceNotes, doneText, ownChanges } from "../../lib/why";
+import { type Action, allSynced, deviceNotes, doneText, isOwn, ownChanges } from "../../lib/why";
 import { m } from "../../paraglide/messages.js";
 import { Card } from "../ui/card";
 import { Input } from "../ui/input";
@@ -132,8 +132,9 @@ function Body({
     device,
     devices,
     ownChanges: ownChanges(why, live, folder.id, device.id),
+    stopped: device.online && Boolean(own?.error),
     settled: (item) => done?.items.includes(itemKey(item)) ?? false,
-    onDone: (action) => setDone({ action, items: why.items.map(itemKey) }),
+    onDone: (action) => setDone({ action, items: why.items.filter(isOwn).map(itemKey) }),
   };
   return (
     <>

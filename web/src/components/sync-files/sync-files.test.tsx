@@ -25,6 +25,15 @@ const own = (path: string, modified = version.modified): WhyItem => ({
   newer: "device",
 });
 
+const denied: WhyItem = {
+  ...own("b.txt"),
+  reason: "failed",
+  category: "problem",
+  device: null,
+  newer: null,
+  failure: "noPermission",
+};
+
 it("offers the actions again for a change that comes after one was settled", async () => {
   const demo = demoApi();
   const overview = await demo.overview();
@@ -39,7 +48,7 @@ it("offers the actions again for a change that comes after one was settled", asy
     truncated: false,
     canRevert: true,
   });
-  const answer = { current: why([own("a.sav")]) };
+  const answer = { current: why([own("a.sav"), denied]) };
   Object.assign(holder.api, demo, { why: async () => answer.current, revert: async () => [] });
   const client = new QueryClient();
   render(
@@ -54,6 +63,7 @@ it("offers the actions again for a change that comes after one was settled", asy
   const actions = () => screen.queryAllByRole("button", { name: /^Stand/ }).length;
 
   await userEvent.click(await screen.findByRole("button", { name: /a\.sav/ }));
+  await userEvent.click(screen.getByRole("button", { name: /b\.txt/ }));
   const offered = actions();
   expect(offered).toBeGreaterThan(0);
   await userEvent.click(screen.getByRole("button", { name: "Stand vom Server holen" }));
@@ -61,6 +71,8 @@ it("offers the actions again for a change that comes after one was settled", asy
   await screen.findByRole("status");
   // The device has not caught up yet.
   expect(actions()).toBe(0);
+  // What was decided does not repair another file.
+  expect(screen.getByText(/dem Benutzer, unter dem der Agent läuft, Schreibrechte/)).toBeTruthy();
   // The same file, changed again.
   await next([own("a.sav", version.modified + 60)]);
   await vi.waitFor(() => expect(actions()).toBe(offered));

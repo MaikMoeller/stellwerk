@@ -13,6 +13,7 @@ const context: TreeContext = {
   device,
   devices: [device],
   ownChanges: 1,
+  stopped: false,
   settled: () => false,
   onDone: () => {},
 };

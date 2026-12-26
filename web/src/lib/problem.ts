@@ -12,6 +12,7 @@ const HINTS: readonly [RegExp, () => string][] = [
   [/folder path missing|folder marker missing/i, m.problem_missing],
   [/read-only file system/i, m.problem_read_only],
   [/file name too long/i, m.problem_name_long],
+  [/used by another process|sharing violation|resource busy|text file busy/i, m.problem_in_use],
 ];
 
 /** The error, and behind it what helps, where that is known. */
