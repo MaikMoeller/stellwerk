@@ -23,6 +23,18 @@ const MAX_MESSAGE_MIB: usize = 16;
 /// Was unterwegs in den Puffern von TCP steckt, wenn die Zentrale nicht mehr liest.
 const IN_FLIGHT_MIB: usize = 10;
 
+/// Beide Enden von über 128 Verbindungen liegen in diesem Prozess, macOS erlaubt aber oft nur 256
+/// offene Dateien.
+fn allow_many_connections() {
+    #[cfg(unix)]
+    {
+        use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+        let maximum = getrlimit(Resource::Nofile).maximum;
+        let current = Some(maximum.map_or(4096, |maximum| maximum.min(4096)));
+        setrlimit(Resource::Nofile, Rlimit { current, maximum }).unwrap();
+    }
+}
+
 /// Ob die Zentrale die Verbindung beendet hat oder das gleich tut.
 async fn ended(agent: &mut FakeAgent, within: Duration) -> bool {
     let end = async { while let Some(Ok(_)) = agent.0.next().await {} };
@@ -33,6 +45,7 @@ async fn ended(agent: &mut FakeAgent, within: Duration) -> bool {
 /// aus: Ein gekoppelter Agent kommt herein, und wer schon verbunden ist, bleibt es.
 #[tokio::test]
 async fn silent_connections_are_capped_and_keep_no_paired_agent_out() {
+    allow_many_connections();
     let dir = tempfile::tempdir().unwrap();
     let (app, addr) = serve(dir.path()).await;
     let device = add_laptop(&app).await;
@@ -200,6 +213,7 @@ async fn a_valid_hello_frees_the_place() {
 /// behält seinen, auch wenn sich danach mehr Geräte verbinden und bleiben, als es Plätze gibt.
 #[tokio::test]
 async fn connected_agents_take_no_place_from_those_without_a_hello() {
+    allow_many_connections();
     let dir = tempfile::tempdir().unwrap();
     let (app, addr) = serve(dir.path()).await;
     add_laptop(&app).await;
