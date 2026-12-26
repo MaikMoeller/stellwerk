@@ -43,13 +43,15 @@ pub async fn run_until_stopped(options: Options) -> anyhow::Result<()> {
     let data_dir = options.data_dir.clone();
     let lock = lock::acquire(&data_dir)?;
     let stop = service::stop_requested(data_dir.clone(), std::time::SystemTime::now());
+    // Vor dem Zählen des Starts: Ein Stopp danach darf nicht als ausgefallener Start stehen bleiben.
+    let asked = stellwerk_engine::process::shutdown_signal();
     let trial = trial::begin(&data_dir, trial::Me::current()?, trial::TIMES)?;
     if lock.is_some() {
         service::prepare(&data_dir).await;
     }
     let shutdown = async {
         tokio::select! {
-            () = stellwerk_engine::process::shutdown_signal() => {}
+            () = asked => {}
             () = stop => {}
         }
     };

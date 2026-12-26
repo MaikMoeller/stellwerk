@@ -16,6 +16,40 @@ fn free_ports_are_never_the_standard_ones() {
     }
 }
 
+/// Beide Ports sind frei, bis Syncthing sie öffnet; derselbe zweimal hieße, dass es nicht startet.
+#[test]
+fn the_api_never_gets_the_port_syncthing_listens_on() {
+    let config = "<options>
+        <listenAddress>tcp://127.0.0.1:41000</listenAddress>
+        <listenAddress>quic://0.0.0.0:41001</listenAddress>
+        <listenAddress>default</listenAddress>
+    </options>";
+    let taken = listen_ports(config, "tcp://0.0.0.0:41002");
+    assert_eq!(taken, [41000, 41001, 41002]);
+    let fresh = seed_config("tcp://127.0.0.1:41000", false);
+    assert_eq!(listen_ports(&fresh, "default"), [41000]);
+    let mut offered = [41000, 41001, 41002, 41003].into_iter();
+    let port = api_port(&taken, || Ok(offered.next().unwrap()));
+    assert_eq!(port.unwrap(), 41003);
+}
+
+/// Der Dienst kann stoppen, bevor jemand auf das Ende wartet: Wer das Signal erst beim ersten
+/// Warten abfängt, stirbt daran, statt sauber zu enden.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_stop_before_anyone_waits_is_not_lost() {
+    for name in ["-TERM", "-INT"] {
+        let shutdown = shutdown_signal();
+        let own = std::process::id().to_string();
+        let sent = std::process::Command::new("kill")
+            .args([name, &own])
+            .status();
+        assert!(sent.unwrap().success());
+        let ended = tokio::time::timeout(std::time::Duration::from_secs(10), shutdown).await;
+        assert!(ended.is_ok(), "{name}");
+    }
+}
+
 #[test]
 fn api_keys_are_random() {
     assert_ne!(random_key(), random_key());
