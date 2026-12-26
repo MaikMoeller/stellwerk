@@ -2,16 +2,19 @@
 //! An unknown agent without a code waits on the open socket until it is approved or rejected
 //! in the UI (LAN pairing).
 
+mod heartbeat;
+
 use std::time::Duration;
 
 use tokio::sync::mpsc;
-use tokio::time::Instant;
 
 use axum::extract::ws::{Message, WebSocket};
 use axum::extract::{State, WebSocketUpgrade};
 use axum::response::Response;
 use stellwerk_engine::device_id::canonical;
 use stellwerk_protocol::messages::{AgentMessage, Hello, ServerMessage};
+
+use heartbeat::Heartbeat;
 
 use crate::activity::record_applied;
 use crate::app::App;
@@ -330,20 +333,20 @@ async fn receive(socket: &mut WebSocket) -> Option<AgentMessage> {
 }
 
 /// Like [`receive`], and pings the agent meanwhile; `None` also when nothing arrived for
-/// [`SILENCE_LIMIT`]. Without this a silently dropped link (suspend, NAT timeout, Wi-Fi roam)
+/// [`heartbeat::SILENCE_LIMIT`]. Without this a silently dropped link (suspend, NAT timeout, Wi-Fi roam)
 /// would keep the device "online" until the OS gives up on the TCP connection, hours later.
 /// Agents answer pings by themselves (tokio-tungstenite replies with a pong while reading).
 async fn receive_alive(socket: &mut WebSocket, heartbeat: &mut Heartbeat) -> Option<AgentMessage> {
     loop {
         tokio::select! {
             frame = socket.recv() => {
-                heartbeat.last_heard = Instant::now();
+                heartbeat.heard();
                 if let Some(message) = read(frame?)? {
                     return Some(message);
                 }
             }
-            _ = heartbeat.ping.tick() => {
-                if gone_silent(heartbeat.last_heard.elapsed()) {
+            alive = heartbeat.ping_due() => {
+                if !alive {
                     tracing::info!("agent silent for too long");
                     return None;
                 }
@@ -370,43 +373,9 @@ fn read(frame: Result<Message, axum::Error>) -> Option<Option<AgentMessage>> {
     }
 }
 
-/// How often the Zentrale pings a connected agent.
-const PING_EVERY: Duration = Duration::from_secs(30);
-/// Nothing at all from the agent for this long, not even a pong: the link is gone.
-const SILENCE_LIMIT: Duration = Duration::from_secs(90);
-
-/// When the agent was last heard of, and the timer for the next ping.
-struct Heartbeat {
-    ping: tokio::time::Interval,
-    last_heard: Instant,
-}
-
-impl Heartbeat {
-    fn new() -> Self {
-        let mut ping = tokio::time::interval_at(Instant::now() + PING_EVERY, PING_EVERY);
-        ping.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        Self {
-            ping,
-            last_heard: Instant::now(),
-        }
-    }
-}
-
-fn gone_silent(since_heard: Duration) -> bool {
-    since_heard >= SILENCE_LIMIT
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn an_agent_misses_two_pings_before_it_counts_as_gone() {
-        assert!(!gone_silent(PING_EVERY));
-        assert!(!gone_silent(PING_EVERY * 2));
-        assert!(!gone_silent(SILENCE_LIMIT - Duration::from_secs(1)));
-        assert!(gone_silent(SILENCE_LIMIT));
-    }
 
     #[test]
     fn an_agent_does_not_see_database_errors() {

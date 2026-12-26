@@ -34,6 +34,7 @@ pub mod password_prompt;
 pub mod phones;
 pub mod presence;
 pub mod proton;
+mod revision;
 pub mod server;
 pub mod share_paths;
 pub mod stopped;

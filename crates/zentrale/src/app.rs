@@ -20,6 +20,7 @@ use crate::folder_locks::FolderLocks;
 use crate::live::{DeviceLive, Live};
 use crate::model::{Config, Hub};
 use crate::phones;
+use crate::revision::advance;
 use crate::store::{NewDevice, Result, Store};
 use crate::waiting::{Decision, Place, Refused, Waiting, WaitingView};
 use crate::webhook::Webhook;
@@ -379,28 +380,4 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-}
-
-/// Setzt die gemeldete Revision, aber nie zurück: Von zwei Änderungen, die sich überholen, kann die
-/// spätere ihre schon gemeldet haben. Sagt, ob sie neu ist.
-fn advance(reported: &mut u64, revision: u64) -> bool {
-    let newer = revision > *reported;
-    if newer {
-        *reported = revision;
-    }
-    newer
-}
-
-#[cfg(test)]
-mod tests {
-    use super::advance;
-
-    #[test]
-    fn the_reported_revision_never_goes_back() {
-        let mut reported = 78;
-        assert!(advance(&mut reported, 80));
-        assert!(!advance(&mut reported, 79), "overtaken by 80");
-        assert_eq!(reported, 80);
-        assert!(!advance(&mut reported, 80), "nothing new");
-    }
 }
