@@ -62,8 +62,14 @@ fn answer(path: &str, mime: &str, hash: [u8; 32], data: Vec<u8>, gzip: bool) -> 
     } else {
         "no-cache"
     };
+    // The list of licenses is plain text, which can't name its encoding itself
+    let charset = if mime.starts_with("text/") {
+        "; charset=utf-8"
+    } else {
+        ""
+    };
     let headers = [
-        (header::CONTENT_TYPE, mime.to_string()),
+        (header::CONTENT_TYPE, format!("{mime}{charset}")),
         (header::CACHE_CONTROL, cache.to_string()),
         (header::VARY, "accept-encoding".to_string()),
     ];
@@ -164,6 +170,16 @@ mod tests {
         std::io::Read::read_to_end(&mut flate2::read::GzDecoder::new(&*gzipped), &mut unpacked)
             .unwrap();
         assert_eq!(unpacked, data);
+    }
+
+    #[test]
+    fn text_names_its_encoding() {
+        let sent = |mime: &str| {
+            let response = answer("a", mime, [0; 32], b"Geist \xc2\xa9".to_vec(), false);
+            response.headers()[header::CONTENT_TYPE].clone()
+        };
+        assert_eq!(sent("text/plain"), "text/plain; charset=utf-8");
+        assert_eq!(sent("font/woff2"), "font/woff2");
     }
 
     async fn sent(data: &[u8], gzip: bool) -> (HeaderMap, Bytes) {

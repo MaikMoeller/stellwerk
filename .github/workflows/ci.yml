@@ -75,6 +75,9 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends dbus-daemon
       - if: runner.os == 'Linux'
         run: cargo fmt --all --check
+      # Every crate we ship has a license text for the list that goes with it
+      - if: runner.os == 'Linux'
+        run: scripts/third-party-licenses.test.py
       - run: cargo clippy --all-targets -- -D warnings
       # Every test in its own process, all at once: the integration tests with Syncthing take
       # half a minute each and ran one after the other under `cargo test` (no doc tests exist)
@@ -189,6 +192,9 @@ jobs:
           curl -fsS http://127.0.0.1:8080/api/health
           docker exec stellwerk /usr/local/bin/stellwerk healthcheck
           curl -fsS http://127.0.0.1:8080/api/session | grep -q '"loggedIn":false'
+          docker cp stellwerk:/usr/share/doc/stellwerk/THIRD-PARTY-LICENSES.txt .
+          grep '^axum .* | https://' THIRD-PARTY-LICENSES.txt
+          grep '^@fontsource-variable/geist .* | OFL-1.1 | https://' THIRD-PARTY-LICENSES.txt
       # The UI in the image against its own server (e2e/real), in the runner's Chrome
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:

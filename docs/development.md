@@ -139,6 +139,20 @@ discovery, no relays.
 The reusable parts (bump, “tested on main”, Docker release, screenshots) come from
 [firsttris/workflows](https://github.com/firsttris/workflows).
 
+The list of third-party libraries with their license texts is made with every release build, from
+`Cargo.lock` and `bun.lock`, so a new dependency is in it by itself.
+`scripts/third-party-licenses.py` lists the crates compiled into a program and takes the texts from
+the crates; `web/licenses.mjs` does the same for the web UI during `vite build`. The agent prints
+its list with `stellwerk-agent licenses`, the image has one at
+`/usr/share/doc/stellwerk/THIRD-PARTY-LICENSES.txt`
+([`NOTICE`](https://github.com/Speicherstadt/stellwerk/blob/main/NOTICE)). A library without a
+license text fails CI, except an MIT package of the web UI: it gets the standard text with its author. To see an agent's list from a build of your own:
+
+```sh
+scripts/third-party-licenses.py stellwerk-agent x86_64-unknown-linux-gnu > /tmp/licenses.txt
+STELLWERK_LICENSES=/tmp/licenses.txt cargo run -p stellwerk-agent -- licenses
+```
+
 Actions and shared workflows are pinned to a commit, with the version as a comment behind it
 (`actions/checkout@3d3c… # v7.0.1`), so moving that tag changes nothing here. The workflows of the
 Werkbank need the same commit once more as `werkbank-ref`, because they fetch their scripts from

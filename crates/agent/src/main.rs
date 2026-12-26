@@ -1,3 +1,4 @@
+use std::io::Write;
 use std::path::PathBuf;
 
 use clap::{Parser, Subcommand};
@@ -61,7 +62,12 @@ enum Command {
     /// task at logon. Needs no admin rights.
     #[command(subcommand)]
     Service(ServiceCommand),
+    /// Print the third-party libraries in this program and their licenses.
+    Licenses,
 }
+
+/// Written by build.rs.
+const LICENSES: &str = include_str!(concat!(env!("OUT_DIR"), "/licenses.txt"));
 
 #[derive(Subcommand)]
 enum ServiceCommand {
@@ -69,6 +75,14 @@ enum ServiceCommand {
     Install,
     /// Stop the agent and remove the service; the data directory stays.
     Uninstall,
+}
+
+/// Long enough for `| head` or a pager to close the pipe first, which is no error.
+fn print_licenses() -> anyhow::Result<()> {
+    match std::io::stdout().write_all(LICENSES.as_bytes()) {
+        Err(error) if error.kind() != std::io::ErrorKind::BrokenPipe => Err(error.into()),
+        _ => Ok(()),
+    }
 }
 
 fn main() -> anyhow::Result<()> {
@@ -127,6 +141,7 @@ async fn run_command(cli: Cli) -> anyhow::Result<()> {
             }
             std::process::exit(status_file::exit_code(&reading).into());
         }
+        Command::Licenses => print_licenses(),
         Command::Service(ServiceCommand::Install) => {
             let service = Service {
                 exe: std::env::current_exe()?,

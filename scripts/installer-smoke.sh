@@ -71,6 +71,7 @@ task_repeats() { powershell -NoProfile -Command "$task_xml" | grep '<TimeTrigger
 }
 test -f "$dir/stellwerk-agent.exe"
 test -f "$dir/stellwerk-agent-background.exe"
+"$dir/stellwerk-agent.exe" licenses | grep '^option-ext '
 grep -q ABCD-EFGH-JKLM "$data/agent.json"
 wait_for 30 "task running" task_running
 wait_for 180 "Syncthing started by the agent" syncthing_running

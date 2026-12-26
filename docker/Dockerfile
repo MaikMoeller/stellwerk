@@ -31,6 +31,9 @@ COPY Cargo.toml Cargo.lock ./
 COPY crates crates
 COPY --from=web /src/web/dist web/dist
 RUN cargo build --release --locked -p stellwerk-zentrale
+COPY scripts/third-party-licenses.py scripts/
+RUN scripts/third-party-licenses.py stellwerk-zentrale "$(rustc -vV | sed -n 's/^host: //p')" \
+      --append web/dist/third-party-licenses.txt > THIRD-PARTY-LICENSES.txt
 # Same pin and checksum check as the agents use (crates/engine/src/pin.rs)
 RUN ./target/release/stellwerk fetch-syncthing /opt/syncthing
 
@@ -44,6 +47,7 @@ COPY --from=zentrale /src/target/release/stellwerk /usr/local/bin/stellwerk
 COPY --from=zentrale /opt/syncthing /opt/syncthing
 COPY --from=zentrale --chown=65532:65532 /data-skeleton /data
 COPY LICENSE NOTICE /usr/share/doc/stellwerk/
+COPY --from=zentrale /src/THIRD-PARTY-LICENSES.txt /usr/share/doc/stellwerk/
 
 ENV STELLWERK_DATA=/data \
     STELLWERK_LISTEN=0.0.0.0:8080 \

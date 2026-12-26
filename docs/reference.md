@@ -88,6 +88,7 @@ stellwerk-agent run [--name NAME] [--syncthing PATH]
 stellwerk-agent status [--json]              how the running agent is doing
 stellwerk-agent service install              run in the background from login on
 stellwerk-agent service uninstall            stop and remove the background service
+stellwerk-agent licenses                     the third-party libraries in it and their licenses
 ```
 
 | Option | Applies to | What it does |
