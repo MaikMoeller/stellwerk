@@ -2,15 +2,29 @@
 // what Stellwerk builds on, plus the "Dependency Dashboard" issue listing what is open. Their own
 // pull requests: Syncthing (crates/engine/src/pin.rs, the one version agent, hub and tests run
 // with), the zig toolchain the Linux agents are cross-built with, Bun (image and package.json) and
-// the cargo-chef of the image. Rust (rust:1-bookworm, dtolnay stable) floats on purpose.
+// the cargo-chef of the image. Rust (rust:1-bookworm, `toolchain: stable` in the workflows) floats on
+// purpose.
 // Everything else (the other packages, the actions, the images) comes with the shared settings of
 // firsttris/workflows (renovate/default.json5): minor and patch updates once a month in one pull
 // request that merges itself when CI is green, majors on request in the dashboard.
+// Every action and shared workflow is pinned to a commit, with its version as a comment behind it: so
+// moving that tag changes nothing here. What a shared workflow uses itself can only be pinned in its
+// repository. Renovate raises both together and pins new ones.
 // Check with `bunx --package renovate renovate-config-validator .github/renovate.json5`.
 {
   $schema: "https://docs.renovatebot.com/renovate-schema.json",
-  extends: ["github>firsttris/workflows//renovate/default.json5"],
+  extends: ["github>firsttris/workflows//renovate/default.json5", "helpers:pinGitHubActionDigests"],
   customManagers: [
+    {
+      // The shared workflows of the Werkbank fetch their scripts from this commit (default: `main`);
+      // the commit behind `uses:` covers only the workflow itself
+      customType: "regex",
+      managerFilePatterns: ["/^\\.github/workflows/[^/]+\\.yml$/"],
+      matchStrings: ["werkbank-ref: (?<currentDigest>[0-9a-f]{40}) # (?<currentValue>\\S+)"],
+      depNameTemplate: "Speicherstadt/werkbank",
+      datasourceTemplate: "github-digest",
+      versioningTemplate: "exact",
+    },
     {
       // Syncthing: Renovate changes SYNCTHING_VERSION only; the workflow syncthing-pin.yml then
       // sets the SHA-256 of every platform's archive and the version in the file's doc link and
@@ -50,6 +64,22 @@
       // Stellwerk's own image moves with its releases.
       matchPackageNames: ["rust", "docker.io/tristanteu/**", "tristanteu/**"],
       enabled: false,
+    },
+    {
+      // These have no releases, only a branch or a tag that moves. They wait three days
+      // like the rest, counted from the newest commit.
+      // Some of them publish the release, so a person looks at the changes. The shared settings turn
+      // firsttris/workflows off, for the projects that follow its tag.
+      matchManagers: ["github-actions", "custom.regex"],
+      matchPackageNames: ["firsttris/workflows", "Speicherstadt/werkbank", "dtolnay/rust-toolchain"],
+      enabled: true,
+      groupName: "shared workflows",
+      groupSlug: "shared-workflows",
+      prBodyNotes: [
+        "Pinned commits without a release. Before merging: read the changes between the two commits. `release.yml` and `bump.yml` do not run on pull requests: if they changed, start **Actions → Release → Run workflow** on `main` after the merge (it publishes the image as `edge` only). The GitHub release, closing issues and the version bump run only in a real release: for them reading the changes is the only check.",
+      ],
+      schedule: ["* 0-5 * * 1"],
+      automerge: false,
     },
     {
       matchPackageNames: ["syncthing/syncthing"],

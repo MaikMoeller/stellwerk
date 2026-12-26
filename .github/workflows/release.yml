@@ -18,7 +18,7 @@ on:
 
 jobs:
   tested:
-    uses: firsttris/workflows/.github/workflows/tested-on-main.yml@v1
+    uses: firsttris/workflows/.github/workflows/tested-on-main.yml@4a91e9f4ee6be857a789f09d6a03562d9d8df134 # v1
     permissions:
       actions: read
       contents: read
@@ -46,7 +46,7 @@ jobs:
       && needs.tested.result == 'success'
       && (needs.checks.result == 'success' || needs.checks.result == 'skipped')
       && needs.agents.result == 'success' }}
-    uses: firsttris/workflows/.github/workflows/github-release.yml@v1
+    uses: firsttris/workflows/.github/workflows/github-release.yml@4a91e9f4ee6be857a789f09d6a03562d9d8df134 # v1
     with:
       version-file: Cargo.toml
       release-artifact: agents
@@ -65,7 +65,7 @@ jobs:
       && (needs.checks.result == 'success' || needs.checks.result == 'skipped')
       && needs.agents.result == 'success'
       && (needs.attach.result == 'success' || !startsWith(github.ref, 'refs/tags/v')) }}
-    uses: firsttris/workflows/.github/workflows/docker-release.yml@v1
+    uses: firsttris/workflows/.github/workflows/docker-release.yml@4a91e9f4ee6be857a789f09d6a03562d9d8df134 # v1
     with:
       image: tristanteu/stellwerk
       description: Central web UI to manage Syncthing on all your devices
@@ -87,10 +87,11 @@ jobs:
   issues-schliessen:
     needs: [attach, docker]
     if: ${{ !cancelled() && needs.attach.result == 'success' && needs.docker.result == 'success' }}
-    uses: Speicherstadt/werkbank/.github/workflows/issues-schliessen.yml@main
+    uses: Speicherstadt/werkbank/.github/workflows/issues-schliessen.yml@9495d5abb440bd5d145075360db60acbb5ee3df3 # main
     permissions:
       contents: read
       issues: write
       pull-requests: read
     with:
+      werkbank-ref: 9495d5abb440bd5d145075360db60acbb5ee3df3 # main
       tag: ${{ github.ref_name }}

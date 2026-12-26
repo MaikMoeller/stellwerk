@@ -15,7 +15,9 @@ concurrency:
 
 jobs:
   kommentar:
-    uses: Speicherstadt/werkbank/.github/workflows/pr-regeln-kommentar.yml@main
+    uses: Speicherstadt/werkbank/.github/workflows/pr-regeln-kommentar.yml@9495d5abb440bd5d145075360db60acbb5ee3df3 # main
+    with:
+      werkbank-ref: 9495d5abb440bd5d145075360db60acbb5ee3df3 # main
     permissions:
       actions: read
       contents: read

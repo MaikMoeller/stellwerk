@@ -139,6 +139,13 @@ discovery, no relays.
 The reusable parts (bump, “tested on main”, Docker release, screenshots) come from
 [firsttris/workflows](https://github.com/firsttris/workflows).
 
+Actions and shared workflows are pinned to a commit, with the version as a comment behind it
+(`actions/checkout@3d3c… # v7.0.1`), so moving that tag changes nothing here. The workflows of the
+Werkbank need the same commit once more as `werkbank-ref`, because they fetch their scripts from
+there. Renovate raises all of it: third-party actions once a month, the shared workflows in a pull
+request of their own that waits for a person. The actions a shared workflow uses itself still
+follow tags; they can only be pinned in its own repository.
+
 ## Making a release { #ein-release-machen }
 
 1. **Actions → Bump version → patch/minor/major.** This sets the version in `Cargo.toml`,

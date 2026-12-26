@@ -31,7 +31,7 @@ jobs:
       web: ${{ steps.diff.outputs.web }}
       docker: ${{ steps.diff.outputs.docker }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           filter: blob:none
@@ -52,21 +52,22 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: stable
           components: rustfmt, clippy
       # Saved on main only: pull requests read it and do not crowd it out with their own
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The pinned Syncthing for the integration tests; the key changes with the pin
-      - uses: actions/cache@v6
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .syncthing-cache
           key: syncthing-${{ runner.os }}-${{ hashFiles('crates/engine/src/pin.rs') }}
       # A prebuilt binary, seconds instead of a minute of `cargo install`
-      - uses: taiki-e/install-action@v2
+      - uses: taiki-e/install-action@22bcfa50df7492e061fabef284e558f934ac863e # v2.91.9
         with:
           tool: cargo-nextest
       # Der Test des Tray-Icons (crates/agent/tests/tray.rs) startet einen eigenen Session-Bus
@@ -104,8 +105,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
@@ -123,8 +124,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
@@ -140,7 +141,7 @@ jobs:
       image: ${{ steps.playwright.outputs.image }}
     steps:
       - id: playwright
-        uses: firsttris/workflows/actions/playwright-image@v1
+        uses: firsttris/workflows/actions/playwright-image@4a91e9f4ee6be857a789f09d6a03562d9d8df134 # v1
         with:
           lockfile: bun.lock
 
@@ -152,7 +153,7 @@ jobs:
       image: ${{ needs.e2e-image.outputs.image }}
       options: --ipc=host
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The npm package brings the binary without curl or unzip, which the image lacks; node reads
       # the version from `packageManager`, as setup-bun does elsewhere (the image has no jq)
       - run: npm install --global "bun@$(node -p "require('./package.json').packageManager.split('@')[1]")"
@@ -171,8 +172,8 @@ jobs:
       contents: read
       packages: write   # keeps the build cache in ghcr.io/speicherstadt/stellwerk-buildcache
     steps:
-      - uses: actions/checkout@v7
-      - uses: firsttris/workflows/actions/docker-build@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: firsttris/workflows/actions/docker-build@4a91e9f4ee6be857a789f09d6a03562d9d8df134 # v1
         with:
           dockerfile: docker/Dockerfile
           tags: stellwerk:ci
@@ -189,7 +190,7 @@ jobs:
           docker exec stellwerk /usr/local/bin/stellwerk healthcheck
           curl -fsS http://127.0.0.1:8080/api/session | grep -q '"loggedIn":false'
       # The UI in the image against its own server (e2e/real), in the runner's Chrome
-      - uses: oven-sh/setup-bun@v2
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version-file: package.json
       - run: bun install --frozen-lockfile
